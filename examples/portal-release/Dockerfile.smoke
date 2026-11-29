@@ -1,0 +1,4 @@
+FROM python:3.12-alpine
+WORKDIR /smoke
+COPY smoke.py fixture.py ./
+CMD ["python", "smoke.py"]

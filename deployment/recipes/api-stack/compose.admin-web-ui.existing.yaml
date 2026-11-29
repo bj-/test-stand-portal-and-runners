@@ -1,0 +1,18 @@
+# UI-only installation for an existing API on a controlled external Docker network.
+services:
+  admin-web-ui:
+    image: ${ADMIN_WEB_UI_IMAGE:?Set the locally built image with an immutable revision tag}
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      ADMIN_API_UPSTREAM: ${ADMIN_API_UPSTREAM:?Set the API network alias and port}
+    ports:
+      - '${ADMIN_WEB_UI_BIND_IP:-127.0.0.1}:${ADMIN_WEB_UI_HTTPS_PORT:-0}:8443'
+    volumes:
+      - ${API_STACK_RECIPE}/nginx.admin-web-ui.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ${ADMIN_WEB_UI_TLS_DIR:?Set TLS directory}:/etc/nginx/tls:ro
+    networks: [api]
+networks:
+  api:
+    name: ${ADMIN_API_NETWORK:?Set existing stand network}
+    external: true

@@ -6,7 +6,7 @@ Repository registration and project permissions are checked separately by the AP
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from ipaddress import IPv4Address, IPv4Network
 import json
 import os
@@ -14,7 +14,7 @@ from pathlib import Path
 import subprocess
 
 from .registry import _valid_code
-from .stand_contract import SHA, StandError, identifier, obj, ref_name, string, version
+from .stand_contract import SHA, StandError, identifier, obj, ref_name, relative_path, string, version
 
 
 class CatalogError(ValueError):
@@ -30,6 +30,7 @@ class Host:
     repositories: dict[str, dict[str, Path]]
     ref_source: str = "local"
     publish_ip: str = "127.0.0.1"
+    backups: dict[str, dict[str, dict[str, str]]] = field(default_factory=dict)
 
 
 PUBLISH_NETWORKS = tuple(map(IPv4Network, ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
@@ -71,7 +72,7 @@ def load_hosts() -> dict[str, Host]:
         hosts = {}
         for entry in data["hosts"]:
             obj(entry, ("id", "title", "port_range", "repositories"),
-                ("ref_source", "publish_ip"))
+                ("ref_source", "publish_ip", "backups"))
             host_id = identifier(entry["id"], "host")
             title = string(entry["title"], "host title")
             ports = entry["port_range"]
@@ -98,8 +99,23 @@ def load_hosts() -> dict[str, Host]:
             if ref_source not in ("local", "origin"):
                 raise CatalogError("Некорректный источник ревизий стендов")
             publish_ip = publish_address(entry.get("publish_ip", "127.0.0.1"))
+            backups = entry.get("backups", {})
+            if not isinstance(backups, dict) or (backups and not IPv4Address(publish_ip).is_loopback):
+                raise CatalogError("Источники бэкапов доступны только на локальном хосте")
+            for project, sources in backups.items():
+                if project not in repositories or not isinstance(sources, dict):
+                    raise CatalogError("Некорректный каталог бэкапов")
+                for source, metadata in sources.items():
+                    identifier(source, "backup source ID")
+                    obj(metadata, ("title", "sha256"), label="backup source")
+                    label = string(metadata["title"], "backup title")
+                    if (not label.strip() or not label.isprintable() or len(label) > 200
+                            or not isinstance(metadata["sha256"], str)
+                            or len(metadata["sha256"]) != 64
+                            or any(c not in "0123456789abcdef" for c in metadata["sha256"])):
+                        raise CatalogError("Некорректный каталог бэкапов")
             hosts[host_id] = Host(host_id, title, ports[0], ports[1], repositories,
-                                  ref_source, publish_ip)
+                                  ref_source, publish_ip, backups)
         return hosts
     except (OSError, UnicodeError, ValueError, TypeError, RecursionError):
         raise CatalogError("Некорректный каталог хостов стендов") from None
@@ -202,3 +218,15 @@ def resolve_ref(host: Host, project: str, repository: str, ref: str) -> str:
     if not SHA.fullmatch(resolved):
         raise CatalogError("Ссылка на ветку, тег или коммит репозитория стенда недоступна или неоднозначна")
     return resolved.lower()
+
+
+def verify_source(host: Host, project: str, repository: str, sha: str, subtree: str, compose: str | None):
+    path = _clone(host, project, repository)
+    treeish = f"{sha}:{relative_path(subtree, 'component.source_path').as_posix()}"
+    try:
+        if _git(path, "cat-file", "-t", treeish) == "tree" and (compose is None or
+                _git(path, "cat-file", "-t", f"{treeish}/{relative_path(compose, 'compose path').as_posix()}") == "blob"):
+            return
+    except CatalogError:
+        pass
+    raise CatalogError("В выбранной ревизии нет каталога компонента или файла Compose")

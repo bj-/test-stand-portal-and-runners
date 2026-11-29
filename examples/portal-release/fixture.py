@@ -1,0 +1,7 @@
+"""Публичные данные только для изолированного release-стенда."""
+PROJECT = "release-fixture"
+RUN = "portal-release-fixture-run"
+BUG = "BUG-RELEASE-0001"
+PASSWORD = "Portal-release-test-only-2026"
+ADMIN_TOKEN = "portal-release-test-only-admin-token-2026"
+VIEWER_TOKEN = "portal-release-test-only-viewer-token-2026"

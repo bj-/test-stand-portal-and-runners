@@ -19,7 +19,7 @@ import tempfile
 import time
 import uuid
 
-from . import stand
+from . import backup_inputs, stand
 
 
 PUBLISH_NETWORKS = tuple(map(IPv4Network, ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
@@ -140,6 +140,8 @@ def environment(root, snapshot, output_dir=None):
     env.update(OUTPUT_DIR=str(output_dir or root / "results"), COMPOSE_DISABLE_ENV_FILE="1", COMPOSE_ANSI="never")
     generated = set()
     for prefix, values in (("CONTEXT_", {c["id"]: str(root / "contexts" / c["id"]) for c in snapshot["components"]}),
+                           ("STAND_SHA_", {c["id"]: c["sha"] for c in snapshot["components"]}),
+                           ("STAND_REF_", {c["id"]: c["requested_ref"] for c in snapshot["components"]}),
                            ("STAND_PARAM_", snapshot["parameters"])):
         for name, value in values.items():
             key = prefix + re.sub(r"[^A-Za-z0-9_]", "_", name).upper()
@@ -158,7 +160,7 @@ def check_binding_names(template, env):
         if normalized in seen:
             stand.fail("runtime: output binding names collide ignoring case")
         seen.add(normalized)
-        if normalized in controlled or normalized.startswith(("DOCKER_", "COMPOSE_", "CONTEXT_", "STAND_PARAM_")):
+        if normalized in controlled or normalized.startswith(("DOCKER_", "COMPOSE_", "CONTEXT_", "STAND_PARAM_", "STAND_SHA_", "STAND_REF_")):
             stand.fail("runtime: output binding collides with controlled environment")
     if "BASEURL" in seen and "BASE_URL" in seen:
         stand.fail("runtime: baseUrl and BASE_URL binding aliases collide")
@@ -306,6 +308,17 @@ def prefix(root, compose_path, project, override=None):
     return argv
 
 
+def local_tmpfs(options):
+    # Refuse additional mount flags, arbitrary devices and bind mount options.
+    if not isinstance(options, dict) or set(options) != {"type", "device", "o"}:
+        return False
+    opts = options["o"]
+    if options["type"] != "tmpfs" or options["device"] != "tmpfs" or not isinstance(opts, str):
+        return False
+    match = re.fullmatch(r"size=([1-9][0-9]{0,5})([kmg]),mode=0[0-7]{3}", opts)
+    return bool(match and int(match[1]) * {"k": 1024, "m": 1024**2, "g": 1024**3}[match[2]] <= 8 * 1024**3)
+
+
 def validate_config(config, root, selected, project, *, fixed=None, publish_ip="127.0.0.1"):
     if not isinstance(config, dict) or not isinstance(config.get("services"), dict):
         stand.fail("runtime: Compose config must contain services")
@@ -317,7 +330,8 @@ def validate_config(config, root, selected, project, *, fixed=None, publish_ip="
             value = value or {}
             if value.get("external") or (value.get("name") and value["name"] != f"{project}_{key}"):
                 stand.fail(f"runtime: external or fixed-name {kind} are forbidden")
-            if kind == "volumes" and (value.get("driver_opts") or value.get("driver", "local") != "local"):
+            if kind == "volumes" and (value.get("driver", "local") != "local"
+                                      or value.get("driver_opts") and not local_tmpfs(value["driver_opts"])):
                 stand.fail("runtime: volume drivers/options can escape workspace")
     for name, service in services.items():
         if name not in selected:
@@ -484,12 +498,36 @@ def binding_urls(executor, compose, template, log, ports=None, *, publish_ip="12
     return urls
 
 
+def validate_restore_service(template, commands, services, selected):
+    service = template["backup_restore"]["argv"][6]
+    restore = services[service]
+    if restore.get("ports") or restore.get("depends_on") or any(
+            m.get("target", "").rstrip("/") in {"/portal-backup", "/portal-backup/archive.age", "/portal-backup/identity.agekey"}
+            for m in restore.get("volumes") or []):
+        stand.fail("runtime: restore service must have private one-off mounts and no ports or dependencies")
+    if any(service in (services[name].get("depends_on") or {}) for name in selected if name != service):
+        stand.fail("runtime: restore service cannot be a dependency")
+    for stage, stage_commands in commands.items():
+        if stage == "build":
+            continue
+        for argv in stage_commands:
+            if (argv[0] == "up" and service in argv
+                    or argv[0] == "run" and next(arg for arg in argv[1:] if not arg.startswith("-")) == service):
+                stand.fail("runtime: restore service may run only during backup restoration")
+
+
 def run(workspace, retry=False, timeout=900, *, ports=None, progress=None, cancel=None, publish_ip="127.0.0.1",
-        test_data=None, data_context=None, managed_run_overlays=None):
+        test_data=None, data_context=None, managed_run_overlays=None, backup=None):
     publish_ip = publish_address(publish_ip)
     if ports is None and publish_ip != "127.0.0.1":
         stand.fail("runtime: publishing beyond the default loopback requires reserved ports")
     root, snapshot, compose_path = load(workspace)
+    backup_source = snapshot["parameters"].get("backup_source")
+    if backup_source:
+        if not isinstance(backup, backup_inputs.Backup) or backup.source != backup_source or not IPv4Address(publish_ip).is_loopback:
+            stand.fail("runtime: restore requires the approved backup on a loopback-only host")
+    elif backup is not None:
+        stand.fail("runtime: backup was not requested")
     entries = stand.validate_test_data(snapshot["template"], snapshot["profile"], [] if test_data is None else test_data)
     if entries:
         if not isinstance(data_context, dict) or set(data_context) != {"project", "stand", "target_host"}:
@@ -541,6 +579,7 @@ def run(workspace, retry=False, timeout=900, *, ports=None, progress=None, cance
             probes = {name: normalize(command, "liveness", selected)
                       for name, command in template.get("liveness", {}).items() if name in selected}
             executor = Executor(root, environment(root, snapshot, output_dir), timeout, cancel=cancel)
+            restore_mounts = backup.mounts(executor.checkpoint) if backup is not None else []
             check_binding_names(template, executor.env)
             log = logs / "preflight.log"
             executor.docker_check(log)
@@ -549,6 +588,8 @@ def run(workspace, retry=False, timeout=900, *, ports=None, progress=None, cance
             compose = prefix(root, compose_path, state["project_name"])
             config = json_output(executor.call([*compose, "config", "--format", "json", "--no-env-resolution"], log, capture=True), "Compose config")
             services = validate_config(config, root, selected, state["project_name"])
+            if "backup_restore" in template:
+                validate_restore_service(template, {**commands, "liveness": probes.values()}, services, selected)
             resources = template["profiles"][snapshot["profile"]]["resources"]
             override = safe_path(root, root / "runtime.override.json", exists=False)
             atomic_json(override, {"services": {name: {"cpus": resources["cpus"], "mem_limit": f"{resources['memory_mb']}m",
@@ -575,6 +616,16 @@ def run(workspace, retry=False, timeout=900, *, ports=None, progress=None, cance
                 if progress:
                     progress(dict(record))
                 failures = []
+                if stage == "migrate" and restore_mounts:
+                    restore = template["backup_restore"]["argv"]
+                    with (logs / "migrate.log").open("a", encoding="utf-8") as stream:
+                        stream.write("backup restore: importing the approved source\n")
+                    # Do not upload any output from the restore container, including Docker
+                    # errors that can reveal private source paths or imported data.
+                    executor.call([*compose, *restore[2:6], *restore_mounts, *restore[6:]],
+                                  logs / "migrate.log", capture=True, capture_stderr=True)
+                    with (logs / "migrate.log").open("a", encoding="utf-8") as stream:
+                        stream.write("backup restore: success\n")
                 stage_commands = probes.items() if stage == "liveness" else ((None, argv) for argv in commands[stage])
                 for name, argv in stage_commands:
                     if name is not None:
@@ -823,9 +874,17 @@ def control(workspace, *, stand_id, project, target_host, action, timeout=900, c
                     or not re.fullmatch(r"[a-f0-9]{64}", str(container.get("Id", "")))):
                 stand.fail("runtime: stand control found an unexpected container")
         if action == "logs":
-            return {"logs": [(container["Config"]["Labels"]["com.docker.compose.service"],
-                              executor.call(["docker", "container", "logs", "--tail", "100", "--timestamps", container["Id"]],
-                                            log, capture=True, capture_stderr=True)[-24000:]) for container in containers]}
+            logs = []
+            for container in containers:
+                service = container["Config"]["Labels"]["com.docker.compose.service"]
+                driver = (container.get("HostConfig") or {}).get("LogConfig") or {}
+                if driver.get("Type") == "none":
+                    value = "Журнал контейнера отключен настройками стенда."
+                else:
+                    value = executor.call(["docker", "container", "logs", "--tail", "100", "--timestamps",
+                                           container["Id"]], log, capture=True, capture_stderr=True)[-24000:]
+                logs.append((service, value))
+            return {"logs": logs}
         if action == "restart":
             executor.checkpoint()
             required, initializers = restart_targets(snapshot["template"], effective, selected)
@@ -833,7 +892,12 @@ def control(workspace, *, stand_id, project, target_host, action, timeout=900, c
             ids = [ident for ident, service in owned_services.items() if service not in initializers]
             if not ids or not required.issubset(owned_services.values()):
                 stand.fail("runtime: required deployed containers are missing")
-            executor.call(["docker", "container", "restart", *ids], log, capture=True)
+            if any(local_tmpfs(volume.get("driver_opts")) for volume in (effective.get("volumes") or {}).values()):
+                # Do not stop the last consumer of a shared in-memory volume.
+                for ident in ids:
+                    executor.call(["docker", "container", "restart", ident], log, capture=True)
+            else:
+                executor.call(["docker", "container", "restart", *ids], log, capture=True)
             while True:
                 executor.checkpoint()
                 if time.monotonic() >= executor.deadline:

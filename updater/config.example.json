@@ -1,9 +1,9 @@
 {
-  "repository": "https://git.example.invalid/portal.git",
-  "ref": "refs/heads/main",
+  "repository": "https://github.com/bj-/test-stand-portal-and-runners.git",
+  "ref": "refs/heads/release",
   "state_dir": "/srv/data/portal/updates",
   "work_dir": "/srv/data/portal/updater",
-  "adapter": ["/opt/test-portal-updater/adapter.py", "--profile", "main"],
+  "adapter": ["/opt/test-portal-updater/adapter.py", "--config", "/etc/test-portal-updater/host.json"],
   "interval_seconds": 3600,
   "auto_apply": true,
   "git_timeout_seconds": 60,

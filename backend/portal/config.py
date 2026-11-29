@@ -68,7 +68,7 @@ class ProjectConfig:
         return next((s.name for s in self.stands if env in s.environments), None)
 
     def can_run_stand(self, stand: StandConfig) -> bool:
-        return (self.runner == "newman" and self.tests is not None and stand.source == "database"
+        return (self.runner in ("newman", "pytest") and self.tests is not None and stand.source == "database"
                 and stand.state in ("ready", "limited") and bool(stand.target_host and stand.build_info and stand.output_bindings))
 
 

@@ -238,6 +238,7 @@ function StandDetail({ me, project, id }: { me: Me; project: string; id: string 
         <div><dt>Владелец</dt><dd>{instance.owner_login}</dd></div>
         <div><dt>Хост</dt><dd>{instance.target_host}</dd></div>
         <div><dt>Профиль ресурсов</dt><dd>{instance.profile}</dd></div>
+        {instance.backup_source && <div><dt>Исходный бэкап</dt><dd>{instance.backup_source}</dd></div>}
         <div><dt>Срок работы</dt><dd>{instance.mode === "ephemeral" ? <>Временный стенд{instance.expires ? <> · до <time dateTime={instance.expires}>{formatDate(instance.expires)}</time></> : " · срок не указан"}</> : instance.expires ? <>До <time dateTime={instance.expires}>{formatDate(instance.expires)}</time></> : "Постоянный стенд"}</dd></div>
         {instance.data_bundle && <div><dt>Тестовые данные</dt><dd>{instance.data_bundle.title}<ul>{instance.data_bundle.entries.map((entry) => <li key={entry.module}>{entry.module} · {entry.title} · версия {entry.version}</li>)}</ul></dd></div>}
         <div><dt>Окружения</dt><dd>{instance.environments.join(", ") || "Не указаны"}</dd></div>

@@ -1,0 +1,1 @@
+{"format": "api-stack-environment-v1", "environment": {"safeFailedLogins": 3}, "secretEnvironment": {"apiKey": "AUTH_SECRET"}, "caFile": "/stand-secrets/admin-tls-cert.pem"}

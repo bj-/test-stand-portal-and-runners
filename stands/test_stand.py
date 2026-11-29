@@ -128,6 +128,24 @@ class ContractTests(unittest.TestCase):
 
 
 class GitPreparationTests(unittest.TestCase):
+    def test_source_path_exports_only_the_pinned_git_subtree(self):
+        with tempfile.TemporaryDirectory(prefix="stand-subtree-") as work:
+            root = Path(work)
+            repo = root / "clone"
+            repo.mkdir()
+            git(repo, "init", "-q", "-b", "main")
+            subtree = repo / "Portal"
+            subtree.mkdir()
+            (subtree / "compose.yaml").write_text("services: {}\n", encoding="utf-8")
+            (repo / "outside.txt").write_text("not part of the application", encoding="utf-8")
+            sha = commit(repo, "fixture")
+            (subtree / "compose.yaml").write_text("dirty", encoding="utf-8")
+            stand.export_commit(repo, sha, root / "export", "Portal")
+            self.assertEqual(sorted(p.name for p in (root / "export").iterdir()), ["compose.yaml"])
+            self.assertEqual((root / "export" / "compose.yaml").read_text(encoding="utf-8"), "services: {}\n")
+            with self.assertRaises(stand.StandError):
+                stand.export_commit(repo, sha, root / "invalid", "outside.txt")
+
     @classmethod
     def setUpClass(cls):
         cls.base = tempfile.TemporaryDirectory(prefix="stand-fixture-")

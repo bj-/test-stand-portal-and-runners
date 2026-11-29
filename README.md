@@ -25,6 +25,12 @@
   управляют стендами. Образ Newman собирается из `runner/Dockerfile`.
 - [Обновлятор](updater/README.md) фиксирует Git-ревизию и передаёт её адаптеру
   установки для сборки, резервного копирования и активации.
+- [Хостовая установка](deployment/site/README.md) и [рецепт API с опциональным UI](deployment/recipes/api-stack/README.md)
+  отделяют общий код от внешнего манифеста, секретов и ресурсов конкретного сайта.
+
+Для Linux доступна [установка службы автообновления](updater/INSTALL.md).
+Разработка идет в `main`, установленные порталы получают проверенные ревизии
+из `release`. Переключение старого хоста описано отдельно от чистой установки.
 
 В портале доступен мастер создания стенда из зарегистрированного шаблона;
 очередь исполняет `stands.worker` через локальный [Compose executor](stands/RUNTIME.md).
@@ -69,9 +75,11 @@ FastAPI и SQLAlchemy. Веб-интерфейс собирается коман
 | `stands/` | Контракт шаблона, Git SHA, Compose executor и host-worker |
 | `agent/`, `runner/` | Клиент очереди и образ исполнителя Newman |
 | `updater/` | Обновления по выбранному Git ref |
+| `deployment/` | Инструменты внешней установки и нейтральные рецепты |
 | `examples/template-demo/` | Учебный lifecycle с SQLite и smoke/Allure |
 | `examples/http-smoke/` | Нейтральный маленький стенд и runner |
 | `docs/` | План, состояние и журнал проекта |
 
 Начните с `projects.example.yaml` и добавьте свои проекты через конфигурацию
-рабочего каталога. [Решение по структуре проекта](docs/decisions/0002-unified-platform.md).
+рабочего каталога. [Решение по структуре проекта](docs/decisions/0002-unified-platform.md)
+и [граница кода и конфигурации](docs/decisions/0006-external-installation-code-boundary.md).

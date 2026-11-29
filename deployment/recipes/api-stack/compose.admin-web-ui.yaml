@@ -1,0 +1,20 @@
+# docker compose -f compose.yaml -f compose.admin-web-ui.yaml ...
+services:
+  admin-web-ui:
+    build:
+      context: ${CONTEXT_ADMIN_WEB_UI:?Set CONTEXT_ADMIN_WEB_UI}
+      dockerfile: ${API_STACK_RECIPE}/Dockerfile.admin-web-ui
+  admin-gateway:
+    environment: {ADMIN_WEB_UI_ENABLED: 'true'}
+    ports:
+      - {target: 3444, published: '0', host_ip: 127.0.0.1, protocol: tcp}
+    depends_on:
+      admin-web-ui: {condition: service_healthy}
+  admin-web-ui-smoke:
+    build: {context: '${API_STACK_RECIPE}', dockerfile: Dockerfile.tools}
+    profiles: [checks]
+    environment: {OUTPUT_DIR: /results, SMOKE_CONFIG: /config/smoke-ui.json}
+    volumes:
+      - credentials:/stand-secrets:ro
+      - ${API_STACK_CONFIG}:/config:ro
+      - ${OUTPUT_DIR}/ui-smoke:/results

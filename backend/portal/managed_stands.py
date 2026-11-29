@@ -19,7 +19,7 @@ from .db import get_session
 from .git_servers import get_server, server_url
 from .models import ApiToken, Job, Project, StandBuild, StandInstance, StandPortReservation, StandRepository, StandTemplate, User
 from .registry import RegistryError, _db_project, _valid_code, load_registry
-from .stand_catalog import CatalogError, list_refs, load_hosts, public_host, resolve_ref
+from .stand_catalog import CatalogError, list_refs, load_hosts, public_host, resolve_ref, verify_source
 from .stand_contract import ID, StandError, binding_titles, canonical, identifier, template_hash, validate_request, validate_template
 from .stand_git import GitSourceError, parse_git_url
 from .stands import _project, ensure_project, lock_key, locks
@@ -286,6 +286,7 @@ def _template_out(row):
     spec = row.spec
     # Explicit projection: commands, compose paths and secret references are private.
     return {"id": row.key, "version": row.version, "title": row.title,
+            **({"supports_backup_restore": True} if "backup_restore" in spec else {}),
             "name_ref_exclusions": row.name_ref_exclusions or [],
             "technical_components": row.technical_components or [],
             "output_binding_titles": binding_titles(spec, row.output_binding_titles),
@@ -350,9 +351,18 @@ def put_data_bundle(code: str, body: BundleIn, _=Depends(data_managers), session
 
 
 @router.get("/stand-hosts")
-def hosts(_=Depends(readers)):
+def hosts(project: str | None = None, principal: Principal = Depends(readers)):
     try:
-        return [public_host(host) for host in load_hosts().values()]
+        results = []
+        for host in load_hosts().values():
+            if project is not None and not host.repositories.get(project):
+                continue
+            public = public_host(host)
+            if project is not None and principal.role == ADMIN:
+                public["backups"] = [{"id": key, "title": metadata["title"]}
+                                     for key, metadata in sorted(host.backups.get(project, {}).items())]
+            results.append(public)
+        return results
     except CatalogError:
         raise HTTPException(422, "каталог хостов недоступен или некорректен") from None
 
@@ -619,12 +629,22 @@ def _prepare(session: Session, code: str, body: InstanceIn, principal: Principal
     if template["secret_refs"]:
         raise HTTPException(422, "исполнитель ссылок на секреты ещё не подключён")
     host = _host(body.target_host)
+    source = parameters.get("backup_source")
+    if source and (principal.role != ADMIN or source not in host.backups.get(code, {})):
+        raise HTTPException(422, "Этот бэкап недоступен для проекта и выбранного хоста")
     observed = []
+    subtrees = {c["id"]: c["source_path"] for c in template["components"] if "source_path" in c}
     for component in selected:
         try:
             sha = resolve_ref(host, code, component["repository"], component["requested_ref"])
         except CatalogError:
             raise HTTPException(422, "ref отсутствует в разрешённом локальном репозитории") from None
+        if component["id"] in subtrees:
+            path = template["compose"]["path"] if component["id"] == template["compose"]["component"] else None
+            try:
+                verify_source(host, code, component["repository"], sha, subtrees[component["id"]], path)
+            except CatalogError as exc:
+                raise HTTPException(422, str(exc)) from None
         observed.append({**component, "observed_sha": sha})
     if _name_conflict(project, body.name) is not None:
         raise HTTPException(409, "имя стенда уже используется")
@@ -686,6 +706,7 @@ def _instance_out(session, row, principal=None):
             "ports": dict(job.spec.get("ports", {})) if job and not row.deleted_at else {},
             "job_message": job.message if job else None,
             "data_bundle": public_bundle(job.spec.get("test_data")) if job and principal and principal.role in (ADMIN, TESTER, DEVELOPER) else None,
+            **({"backup_source": row.parameters["backup_source"]} if row.parameters.get("backup_source") else {}),
             "deployed_build_id": row.deployed_build_id,
             "output_binding_titles": binding_titles(record.spec, record.output_binding_titles) if record else {},
             "deletion_job_id": deletion.id if deletion else None,
@@ -734,7 +755,7 @@ def create_instance(code: str, body: InstanceIn, response: Response,
             result = _instance_out(session, existing, principal)
             session.rollback()
             return result
-        project, template, selected, parameters, host, _, ports, allocations = _prepare(session, code, body, principal)
+        project, template, selected, parameters, host, observed, ports, allocations = _prepare(session, code, body, principal)
         bundle = applicable_bundle(session, code, template, body.profile, body.install_test_data)
         ensure_project(session, project)
         moment = now()
@@ -761,7 +782,10 @@ def create_instance(code: str, body: InstanceIn, response: Response,
                       "profile": body.profile, "components": copy.deepcopy(row.refs), "parameters": parameters},
                   "target_host": host.id, "environments": list(body.environments), "ports": ports, "lock": True,
                   **({"test_data": bundle} if bundle["entries"] else {}),
-                  **({"publish_ip": host.publish_ip} if host.publish_ip != "127.0.0.1" else {})})
+                  **({"publish_ip": host.publish_ip} if host.publish_ip != "127.0.0.1" else {}),
+                  **({"backup_sha256": host.backups[code][parameters["backup_source"]]["sha256"],
+                      "backup_refs": {component["id"]: component["observed_sha"] for component in observed}}
+                     if parameters.get("backup_source") else {})})
         session.add(job)
         session.flush()
         _project(session, code)

@@ -75,6 +75,8 @@ function StandCreateWizard({ me }: { me: Me }) {
   const frozen = operation === "checking" || operation === "creating" || uncertain;
   const templateGroups = useMemo(() => groupTemplates(templates), [templates]);
   const template = templates.find((item) => templateId(item) === draft.template);
+  const backupOptions = hosts.find((host) => host.id === draft.host)?.backups ?? [];
+  const backupSource = draft.parameters.backup_source ?? "";
   const services = template?.profiles[draft.profile]?.services ?? [];
   const profileData = (dataBundle?.entries ?? []).filter((entry) => {
     const module = template?.data_modules?.[entry.module];
@@ -116,14 +118,9 @@ function StandCreateWizard({ me }: { me: Me }) {
     let active = true;
     setInitialLoading(true);
     setLoadError("");
-    Promise.all([getJson<Project[]>("/api/projects"), getJson<StandHost[]>("/api/stand-hosts")]).then(([projectItems, hostItems]) => {
+    getJson<Project[]>("/api/projects").then((projectItems) => {
       if (!active) return;
       setProjects(projectItems);
-      setHosts(hostItems);
-      if (hostItems.length === 1) {
-        invalidate();
-        setDraft((previous) => ({ ...previous, host: hostItems[0].id }));
-      }
     }).catch((failure: unknown) => { if (active) setLoadError(errorText(failure)); }).finally(() => { if (active) setInitialLoading(false); });
     return () => { active = false; };
   }, [reload]);
@@ -131,6 +128,7 @@ function StandCreateWizard({ me }: { me: Me }) {
     let active = true;
     setTemplates([]);
     setRepositories([]);
+    setHosts([]);
     setDataBundle(null);
     setCatalogError("");
     if (!draft.project) { setCatalogLoading(false); return; }
@@ -139,16 +137,22 @@ function StandCreateWizard({ me }: { me: Me }) {
       getJson<StandTemplate[]>(apiPath(draft.project, "stand-templates")),
       getJson<StandRepository[]>(apiPath(draft.project, "stand-repositories")),
       getJson<StandDataBundle>(apiPath(draft.project, "stand-data-bundle")),
-    ]).then(([items, repos, bundle]) => {
+      getJson<StandHost[]>(`/api/stand-hosts?${new URLSearchParams({ project: draft.project })}`),
+    ]).then(([items, repos, bundle, availableHosts]) => {
       if (active) {
         setTemplates(items);
         setRepositories(repos);
         setDataBundle(bundle);
+        setHosts(availableHosts);
         const groups = groupTemplates(items);
-        if (groups.length === 1) {
-          invalidate();
-          setDraft((previous) => previous.template ? previous : { ...previous, ...templateDefaults(groups[0][0], repos) });
-        }
+        invalidate();
+        setDraft((previous) => {
+          const host = availableHosts.find((entry) => entry.id === previous.host) ?? (availableHosts.length === 1 ? availableHosts[0] : undefined);
+          const value = !previous.template && groups.length === 1 ? { ...previous, ...templateDefaults(groups[0][0], repos) } : previous;
+          const parameters = value.parameters.backup_source && !host?.backups?.some((source) => source.id === value.parameters.backup_source)
+            ? { ...value.parameters, backup_source: "" } : value.parameters;
+          return { ...value, host: host?.id ?? "", parameters };
+        });
       }
     }).catch((failure: unknown) => { if (active) setCatalogError(errorText(failure)); }).finally(() => { if (active) setCatalogLoading(false); });
     return () => { active = false; };
@@ -177,7 +181,7 @@ function StandCreateWizard({ me }: { me: Me }) {
 
   function chooseProject(project: string) {
     setConfirmedName(null);
-    update({ project, template: "", profile: "", components: {}, parameters: {}, environments: "", installTestData: true });
+    update({ project, template: "", profile: "", host: "", components: {}, parameters: {}, environments: "", installTestData: true });
   }
   function chooseTemplate(selected?: StandTemplate) {
     update(selected ? templateDefaults(selected, repositories) : { template: "", components: {}, parameters: {}, profile: "" });
@@ -213,6 +217,7 @@ function StandCreateWizard({ me }: { me: Me }) {
     }
     if (upTo < 2) return "";
     if (!owns(template.profiles, draft.profile)) return "Выберите профиль ресурсов.";
+    if (backupSource && !backupOptions.some((source) => source.id === backupSource)) return "Выбранный бэкап недоступен на этом хосте.";
     for (const [name, spec] of Object.entries(template.parameters)) {
       const raw = draft.parameters[name] ?? "";
       if (spec.enum) {
@@ -371,7 +376,7 @@ function StandCreateWizard({ me }: { me: Me }) {
           </>}
         </>}
         {step === 1 && <>
-          <label>Хост<select aria-label="Хост" value={draft.host} onChange={(event) => update({ host: event.target.value })}><option value="">Выберите хост</option>{hosts.map((host) => <option key={host.id} value={host.id}>{host.title} ({host.id})</option>)}</select></label>
+          <label>Хост<select aria-label="Хост" value={draft.host} onChange={(event) => update({ host: event.target.value, parameters: { ...draft.parameters, ...(template?.supports_backup_restore ? { backup_source: "" } : {}) } })}><option value="">Выберите хост</option>{hosts.map((host) => <option key={host.id} value={host.id}>{host.title} ({host.id})</option>)}</select></label>
           {hosts.length === 1 && <p className="sub">Единственный доступный хост выбран автоматически: {hosts[0].title}.</p>}
           {hosts.length === 0 && adminHelp("Нет доступных хостов для размещения стенда.")}
           {template && <ComponentSources key={JSON.stringify([draft.project, draft.host, draft.template])} project={draft.project} host={draft.host} template={template} repositories={repositories} choices={componentChoices} onChange={(components) => update({ components })} adminHelp={adminHelp} />}
@@ -380,7 +385,14 @@ function StandCreateWizard({ me }: { me: Me }) {
         {step === 2 && template && <>
           <label>Профиль ресурсов<select aria-label="Профиль ресурсов" value={draft.profile} onChange={(event) => update({ profile: event.target.value })}>{Object.entries(template.profiles).map(([name, profile]) => <option key={name} value={name}>{name} · {profile.resources.cpus} CPU, {profile.resources.memory_mb} МБ на контейнер</option>)}</select></label>
           <p className="sub">Лимиты применяются к каждому контейнеру, а не ко всему стенду. Сервисы: {template.profiles[draft.profile]?.services.join(", ") || "—"}.</p>
-          {Object.entries(template.parameters).map(([name, spec]) => <label key={name}>{spec.title ?? name}{!owns(spec, "default") ? " (обязательный)" : ""}
+          {template.supports_backup_restore && <label>Исходные данные
+            <select value={backupSource} onChange={(event) => update({ parameters: { ...draft.parameters, backup_source: event.target.value } })}>
+              <option value="">Чистая база</option>
+              {backupOptions.map((source) => <option key={source.id} value={source.id}>Бэкап · {source.title}</option>)}
+            </select>
+            <span className="sub">{backupOptions.length ? "Выбранный снимок будет восстановлен до применения миграций." : "Для выбранного хоста нет доступных бэкапов."}</span>
+          </label>}
+          {Object.entries(template.parameters).filter(([name]) => name !== "backup_source").map(([name, spec]) => <label key={name}>{spec.title ?? name}{!owns(spec, "default") ? " (обязательный)" : ""}
             {spec.enum ? <select aria-label={`${spec.title ?? name}${!owns(spec, "default") ? " (обязательный)" : ""}`} value={draft.parameters[name] ?? ""} onChange={(event) => update({ parameters: { ...draft.parameters, [name]: event.target.value } })}><option value="">Выберите значение</option>{spec.enum.map((value, index) => <option key={index} value={String(index)}>{String(value)}</option>)}</select>
               : spec.type === "boolean" ? <select aria-label={`${spec.title ?? name}${!owns(spec, "default") ? " (обязательный)" : ""}`} value={draft.parameters[name] ?? ""} onChange={(event) => update({ parameters: { ...draft.parameters, [name]: event.target.value } })}><option value="">Выберите значение</option><option value="true">Да</option><option value="false">Нет</option></select>
               : <input aria-label={`${spec.title ?? name}${!owns(spec, "default") ? " (обязательный)" : ""}`} value={draft.parameters[name] ?? ""} inputMode={spec.type === "integer" ? "numeric" : spec.type === "number" ? "decimal" : "text"} autoComplete="off" onChange={(event) => update({ parameters: { ...draft.parameters, [name]: event.target.value } })} />}
@@ -410,12 +422,13 @@ function StandCreateWizard({ me }: { me: Me }) {
             <dt>Хост</dt><dd>{hosts.find((host) => host.id === draft.host)?.title} ({draft.host})</dd>
             <dt>Профиль</dt><dd>{draft.profile}: {template.profiles[draft.profile]?.resources.cpus} CPU, {template.profiles[draft.profile]?.resources.memory_mb} МБ на каждый контейнер</dd>
             <dt>Окружения</dt><dd>{[...new Set(draft.environments.split(/[,\n]/).map((item) => item.trim()).filter(Boolean))].join(", ") || "Не заданы"}</dd>
+            {template.supports_backup_restore && <><dt>Исходные данные</dt><dd>{backupOptions.find((source) => source.id === backupSource)?.title || "Чистая база"}</dd></>}
             <dt>Тестовые данные</dt><dd>{!draft.installTestData ? "Без установки комплекта" : profileData.length > 0
               ? `${checked?.data_bundle?.title ?? dataBundle?.title} · ${(checked?.data_bundle?.entries ?? profileData).map((entry) => template.data_modules?.[entry.module]?.title ?? entry.module).join(", ")}`
               : "Комплект не настроен для профиля"}</dd>
             <dt>Срок</dt><dd>{draft.mode === "permanent" ? "Постоянный" : `По ${new Date(`${draft.expires}T00:00:00`).toLocaleDateString("ru-RU")} включительно`}</dd>
             {template.components.map((component) => <SummaryComponent key={component.id} id={component.id} choice={componentChoices[component.id]} />)}
-            {Object.entries(template.parameters).map(([name, spec]) => <SummaryParameter key={name} name={spec.title ?? name} value={spec.enum ? String(spec.enum[Number(draft.parameters[name])]) : spec.type === "boolean" ? draft.parameters[name] === "true" ? "Да" : "Нет" : draft.parameters[name]} />)}
+            {Object.entries(template.parameters).filter(([name]) => name !== "backup_source").map(([name, spec]) => <SummaryParameter key={name} name={spec.title ?? name} value={spec.enum ? String(spec.enum[Number(draft.parameters[name])]) : spec.type === "boolean" ? draft.parameters[name] === "true" ? "Да" : "Нет" : draft.parameters[name]} />)}
             <dt>Порты</dt><dd>Автоматический выбор. Проверка покажет предварительные порты; окончательное резервирование — при создании.</dd>
             {Object.keys(template.output_binding_titles ?? {}).length > 0 && <><dt>Адреса сервисов</dt><dd>{Object.values(template.output_binding_titles ?? {}).join(", ")}. Адреса появятся после развёртывания.</dd></>}
           </dl>

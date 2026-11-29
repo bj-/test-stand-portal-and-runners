@@ -1,0 +1,31 @@
+services:
+  qa-runner:
+    image: ${QA_RUNNER_IMAGE:?Укажите стандартный образ runner}
+    restart: unless-stopped
+    environment:
+      PORTAL_URL: http://portal:8080
+      AGENT_CAPABILITIES: pytest
+      AGENT_MANAGED_STAND_HOST: ${QA_HOST_ID:-local}
+      AGENT_MANAGED_STAND_LOOPBACK_HOST: ${QA_LOOPBACK_HOST:-host.docker.internal}
+      AGENT_WORK: /stand-mirrors/runs
+      AGENT_PYTEST_VENV_ROOT: /qa-venvs
+      AGENT_GIT_MODE: local-results
+      PYTHONUNBUFFERED: "1"
+      PYTHONUTF8: "1"
+    volumes:
+      - ${QA_MIRRORS:?Укажите каталог agent/mirrors}:/stand-mirrors
+      - ${QA_TOKEN_FILE:?Укажите отдельный токен pytest-агента}:/run/secrets/qa-token:ro
+      - ${QA_AGENT_SOURCE:?Укажите каталог agent комплекта}:/opt/stand-agent:ro
+      - qa-venvs:/qa-venvs
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        export AGENT_TOKEN="$$(tr -d '\r\n' < /run/secrets/qa-token)"
+        exec python3 /opt/stand-agent/agent.py
+networks:
+  default:
+    external: true
+    name: ${QA_PORTAL_NETWORK:?Укажите сеть локального Portal}
+volumes:
+  qa-venvs: {}

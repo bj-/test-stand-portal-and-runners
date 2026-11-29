@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "id": "portal-release",
+  "version": "1.0.1",
+  "components": [
+    {"id":"portal","repository":"stand-platform","default_ref":"main","dependencies":[]},
+    {"id":"recipe","repository":"portal-release-recipe","default_ref":"main","dependencies":["portal"]}
+  ],
+  "compose":{"component":"recipe","path":"compose.yaml","required_services":["postgres","portal"]},
+  "profiles":{"laptop":{"services":["postgres","portal","smoke","reporter"],"resources":{"cpus":2,"memory_mb":1024}}},
+  "lifecycle":{
+    "build":[{"component":"recipe","argv":["docker","compose","build"]}],
+    "deploy":[{"component":"recipe","argv":["docker","compose","up","-d","--wait","--wait-timeout","120","postgres","portal"]}],
+    "migrate":[],
+    "seed":[{"component":"recipe","argv":["docker","compose","run","--rm","--no-deps","-T","portal","python","/recipe/seed.py"]}],
+    "healthcheck":[{"component":"recipe","argv":["docker","compose","up","-d","--wait","--wait-timeout","120","postgres","portal"]}],
+    "smoke":[
+      {"component":"recipe","argv":["docker","compose","run","--rm","--no-deps","-T","smoke"]},
+      {"component":"recipe","argv":["docker","compose","run","--rm","--no-deps","-T","reporter"]}
+    ]
+  },
+  "parameters":{},
+  "secret_refs":[],
+  "smoke":{"runner":"recipe","env":"portal-release","suite":"smoke.py"},
+  "output_bindings":{"baseUrl":{"service":"portal","port":8080,"scheme":"http","path":"/"}}
+}

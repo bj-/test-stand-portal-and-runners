@@ -1,0 +1,161 @@
+# Supply absolute, exported source directories. This file contains no repository URLs.
+x-app-environment: &app-environment
+  TZ: UTC
+  PORT: "3000"
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  REDIS_HOST: valkey
+  REDIS_PORT: "6379"
+
+x-app-volumes: &app-volumes
+  - credentials:/stand-secrets:ro
+  - ${API_STACK_RECIPE:?Set API_STACK_RECIPE}:/recipe:ro
+  - ${API_STACK_CONFIG:?Set API_STACK_CONFIG}:/config:ro
+  - ${OUTPUT_DIR:?Set OUTPUT_DIR}:/outputs:ro
+
+x-app-dependencies: &app-dependencies
+  credentials: {condition: service_completed_successfully}
+  postgres: {condition: service_healthy}
+  valkey: {condition: service_healthy}
+  minio: {condition: service_started}
+
+x-app-health: &app-health
+  test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+  interval: 5s
+  timeout: 5s
+  start_period: 30s
+  retries: 60
+
+services:
+  credentials:
+    build: {context: '${API_STACK_RECIPE}', dockerfile: Dockerfile.tools}
+    command: [node, credentials.mjs]
+    volumes:
+      - credentials:/stand-secrets
+      - miniodata:/minio-data
+      - ${API_STACK_CONFIG}:/config:ro
+
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:18.4-alpine}
+    entrypoint: [/bin/sh, /recipe/with-env.sh, postgres]
+    volumes:
+      - credentials:/stand-secrets:ro
+      - pgdata:/var/lib/postgresql
+      - ${API_STACK_RECIPE}:/recipe:ro
+    depends_on:
+      credentials: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD-SHELL, '. /stand-secrets/runtime.env; pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  valkey:
+    image: ${VALKEY_IMAGE:-valkey/valkey:9.1.2-alpine}
+    entrypoint: [/bin/sh, /recipe/with-env.sh, valkey]
+    volumes:
+      - credentials:/stand-secrets:ro
+      - valkeydata:/data
+      - ${API_STACK_RECIPE}:/recipe:ro
+    depends_on:
+      credentials: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD-SHELL, '. /stand-secrets/runtime.env; REDISCLI_AUTH="$$REDIS_PASSWORD" valkey-cli ping | grep -qx PONG']
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  minio:
+    image: ${MINIO_IMAGE:-dhi.io/minio:0.20251015.172955}
+    command: [server, /data, --address, ':9000']
+    environment:
+      MINIO_CONFIG_ENV_FILE: /stand-secrets/minio.env
+    volumes:
+      - credentials:/stand-secrets:ro
+      - miniodata:/data
+    ports:
+      - {target: 9000, published: "0", host_ip: 127.0.0.1, protocol: tcp}
+    depends_on:
+      credentials: {condition: service_completed_successfully}
+
+  mailpit:
+    image: ${MAILPIT_IMAGE:-axllent/mailpit:v1.32.0}
+    environment:
+      MP_DATABASE: /data/mailpit.db
+      MP_MAX_MESSAGES: "1000"
+    volumes: [maildata:/data]
+
+  migrations:
+    build:
+      context: ${CONTEXT_MIGRATIONS:?Set CONTEXT_MIGRATIONS}
+      dockerfile: ${API_STACK_RECIPE}/Dockerfile.migrations
+    entrypoint: [node, /recipe/launcher.mjs, migrate]
+    command: [node, node_modules/typeorm/cli-ts-node-commonjs.js, 'migration:run', '-d', src/data-source.ts]
+    environment: {POSTGRES_HOST: postgres, POSTGRES_PORT: '5432'}
+    volumes:
+      - credentials:/stand-secrets
+      - ${API_STACK_RECIPE}:/recipe:ro
+      - ${API_STACK_CONFIG}:/config:ro
+    depends_on:
+      credentials: {condition: service_completed_successfully}
+      postgres: {condition: service_healthy}
+
+  admin-api:
+    build:
+      context: ${CONTEXT_ADMIN_API:?Set CONTEXT_ADMIN_API}
+      dockerfile: ${API_STACK_RECIPE}/Dockerfile.app
+      args: {BUILD_SCRIPT: '${API_BUILD_SCRIPT:-build}'}
+    entrypoint: [node, /recipe/launcher.mjs, app]
+    command: [node, dist/main]
+    environment: *app-environment
+    volumes: *app-volumes
+    depends_on: *app-dependencies
+    healthcheck: *app-health
+
+  mobile-api:
+    build:
+      context: ${CONTEXT_MOBILE_API:?Set CONTEXT_MOBILE_API}
+      dockerfile: ${API_STACK_RECIPE}/Dockerfile.app
+      args: {BUILD_SCRIPT: '${API_BUILD_SCRIPT:-build}'}
+    entrypoint: [node, /recipe/launcher.mjs, app]
+    command: [node, dist/main]
+    environment: *app-environment
+    volumes: *app-volumes
+    depends_on: *app-dependencies
+    healthcheck: *app-health
+    ports:
+      - {target: 3000, published: "0", host_ip: 127.0.0.1, protocol: tcp}
+
+  admin-gateway:
+    build: {context: '${API_STACK_RECIPE}', dockerfile: Dockerfile.tools}
+    command: [node, admin-proxy.mjs]
+    volumes:
+      - credentials:/stand-secrets
+      - ${API_STACK_CONFIG}:/config:ro
+      - ${OUTPUT_DIR}:/outputs:ro
+    ports:
+      - {target: 3443, published: "0", host_ip: 127.0.0.1, protocol: tcp}
+    depends_on:
+      credentials: {condition: service_completed_successfully}
+      admin-api: {condition: service_started}
+    healthcheck:
+      test: [CMD, node, -e, "require('node:https').get('https://127.0.0.1:3443/',{ca:require('node:fs').readFileSync('/stand-secrets/admin-tls-cert.pem'),servername:'localhost',timeout:3000},r=>{r.resume();r.on('end',()=>process.exit(r.statusCode===200?0:1))}).on('error',()=>process.exit(1)).on('timeout',()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  smoke:
+    build: {context: '${API_STACK_RECIPE}', dockerfile: Dockerfile.tools}
+    profiles: [checks]
+    environment: {OUTPUT_DIR: /results}
+    volumes:
+      - credentials:/stand-secrets:ro
+      - ${API_STACK_CONFIG}:/config:ro
+      - ${OUTPUT_DIR}:/results
+
+volumes:
+  credentials:
+  pgdata:
+  valkeydata:
+  miniodata:
+  maildata:

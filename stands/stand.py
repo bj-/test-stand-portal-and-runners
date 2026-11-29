@@ -130,7 +130,8 @@ def validate_command(command, components):
 
 def validate_template(t):
     obj(t, ("schema_version", "id", "version", "components", "compose", "profiles",
-            "lifecycle", "parameters", "secret_refs", "smoke", "output_bindings"), ("liveness", "data_modules"), label="template")
+            "lifecycle", "parameters", "secret_refs", "smoke", "output_bindings"),
+        ("liveness", "data_modules", "backup_restore"), label="template")
     version(t["schema_version"], "template")
     identifier(t["id"], "template.id")
     if not isinstance(t["version"], str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.+-]{0,127}", t["version"]):
@@ -139,9 +140,11 @@ def validate_template(t):
         fail("components: expected nonempty array")
     components = {}
     for c in t["components"]:
-        obj(c, ("id", "repository", "default_ref", "dependencies"), label="component")
+        obj(c, ("id", "repository", "default_ref", "dependencies"), ("source_path",), label="component")
         cid = identifier(c["id"], "component.id")
         relative_path(cid, "component.id")
+        if "source_path" in c:
+            relative_path(c["source_path"], "component.source_path")
         identifier(c["repository"], "component.repository")
         ref_name(c["default_ref"])
         strings(c["dependencies"], "dependencies")
@@ -217,6 +220,18 @@ def validate_template(t):
                 typed(value, spec["type"], "parameter.enum")
         if "default" in spec:
             validate_parameter(spec["default"], spec, name)
+    if "backup_restore" in t:
+        command = t["backup_restore"]
+        validate_command(command, components)
+        argv = command["argv"]
+        if (len(argv) < 7 or argv[:6] != ["docker", "compose", "run", "--rm", "--no-deps", "-T"]
+                or identifier(argv[6], "backup_restore service") in required
+                or any(argv[6] not in profile["services"] for profile in t["profiles"].values())):
+            fail("backup_restore: expected a dedicated one-off Compose service in every profile")
+        if t["parameters"].get("backup_source") != {"type": "string", "default": ""}:
+            fail("backup_restore: backup_source must be an optional string with an empty default")
+    elif "backup_source" in t["parameters"]:
+        fail("backup_source: requires backup_restore")
     strings(t["secret_refs"], "secret_refs")
     for name in t["secret_refs"]:
         identifier(name, "secret reference name")
@@ -311,6 +326,8 @@ def validate_test_data(template, profile, entries):
 
 def validate_parameter(value, spec, name):
     typed(value, spec["type"], f"parameter {name}")
+    if name == "backup_source" and value != "":
+        identifier(value, "backup source ID")
     if "enum" in spec and value not in spec["enum"]:
         fail(f"parameter {name}: value outside enum")
 
@@ -462,9 +479,14 @@ def check_workspace(workspace, repositories):
     return target
 
 
-def export_commit(path, sha, destination):
+def export_commit(path, sha, destination, source_path=None):
     # Read Git objects, never the checkout: dirty files, HEAD and index are irrelevant.
-    tree = git(path, "ls-tree", "-rz", "--full-tree", sha, binary=True)
+    treeish = sha
+    if source_path is not None:
+        treeish = f"{sha}:{relative_path(source_path, 'component.source_path').as_posix()}"
+        if git(path, "cat-file", "-t", treeish) != "tree":
+            fail("component.source_path: committed directory required")
+    tree = git(path, "ls-tree", "-rz", "--full-tree", treeish, binary=True)
     entries, seen = [], {}
     for record in tree.split(b"\0"):
         if not record:
@@ -503,9 +525,10 @@ def publish(snapshot, repositories, workspace):
     try:
         contexts = stage / "contexts"
         contexts.mkdir()
+        sources = {c["id"]: c.get("source_path") for c in snapshot["template"]["components"]}
         for component in snapshot["components"]:
             export_commit(repositories[component["repository"]]["path"], component["sha"],
-                          contexts / component["id"])
+                          contexts / component["id"], sources[component["id"]])
         compose = snapshot["template"]["compose"]
         if not (contexts / compose["component"] / compose["path"]).is_file():
             fail("compose.path: committed file is missing from selected component")

@@ -19,7 +19,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-from . import runtime, stand, data_modules
+from . import backup_inputs, runtime, stand, data_modules
 
 
 class LeaseLost(stand.StandError):
@@ -49,7 +49,7 @@ def private_path(value, label, *, directory=False):
 
 def validate_config(value):
     stand.obj(value, ('schema_version', 'portal_url', 'token_file', 'host_id', 'work_root', 'catalogs'),
-              ('fetch', 'poll_seconds', 'timeout', 'ref_source', 'publish_ip', 'managed_run_overlays'), label='worker config')
+              ('fetch', 'poll_seconds', 'timeout', 'ref_source', 'publish_ip', 'managed_run_overlays', 'backups'), label='worker config')
     stand.version(value['schema_version'], 'worker config')
     config = dict(value)
     url = urllib.parse.urlsplit(stand.string(config['portal_url'], 'portal_url'))
@@ -102,6 +102,8 @@ def validate_config(value):
     if config['ref_source'] not in ('local', 'origin') or (config['fetch'] and config['ref_source'] != 'origin'):
         stand.fail('ref_source: local or origin required; fetch requires origin')
     config['publish_ip'] = runtime.publish_address(config.get('publish_ip', '127.0.0.1'))
+    config['backups'] = backup_inputs.catalogue(config.get('backups', {}), config['catalogs'],
+                                               [*roots, config['work_root']], config['publish_ip'])
     for key, default in (('poll_seconds', 2), ('timeout', 900)):
         config.setdefault(key, default)
         number = config[key]
@@ -321,7 +323,8 @@ class Worker:
 
     def prepare(self, spec, workspace):
         stand.obj(spec, ('schema_version', 'stand', 'project', 'template', 'template_sha256', 'request', 'target_host',
-                        'environments', 'ports', 'lock', 'parent_job_id'), ('snapshot', 'publish_ip', 'test_data'), label='stand job spec')
+                        'environments', 'ports', 'lock', 'parent_job_id'),
+                  ('snapshot', 'publish_ip', 'test_data', 'backup_sha256', 'backup_refs'), label='stand job spec')
         stand.version(spec['schema_version'], 'stand job spec')
         if type(spec['lock']) is not bool or not isinstance(spec['environments'], list):
             stand.fail('worker: invalid stand metadata')
@@ -340,6 +343,14 @@ class Worker:
             stand.fail('worker: project has no local repository catalog')
         repositories = stand.validate_catalog(catalog)
         selected, parameters = stand.validate_request(template, spec['request'], repositories)
+        backup = backup_inputs.resolve(self.config, spec['project'], parameters, spec.get('backup_sha256'))
+        pinned = spec.get('backup_refs', {})
+        if backup:
+            stand.obj(pinned, [c['id'] for c in selected], label='backup refs')
+            if any(not isinstance(sha, str) or not stand.SHA.fullmatch(sha) or sha != sha.lower() for sha in pinned.values()):
+                stand.fail('worker: backup refs must be exact commit SHAs')
+        elif 'backup_refs' in spec:
+            stand.fail('worker: unexpected pinned backup refs')
         entries = stand.validate_test_data(template, spec['request']['profile'], spec.get('test_data', []))
         for entry in entries:
             module = template['data_modules'][entry['module']]
@@ -364,6 +375,8 @@ class Worker:
             if (snapshot['template_sha256'] != spec['template_sha256'] or snapshot['profile'] != spec['request']['profile']
                     or snapshot['parameters'] != parameters or actual != expected):
                 stand.fail('worker: retry snapshot differs from frozen request')
+            if backup and {c['id']: c['sha'] for c in snapshot['components']} != pinned:
+                stand.fail('worker: retry snapshot differs from pinned backup refs')
             if workspace.exists():
                 prior = stand.read_json(metadata) if metadata.exists() else {}
                 prior.setdefault('target_host', self.config['host_id'])  # Older owned workspaces predate the host field.
@@ -385,7 +398,7 @@ class Worker:
                 path = repositories[component['repository']]['path']
                 ref_source = self.config.get('ref_source', 'origin' if self.config['fetch'] else 'local')
                 resolver = fetched_ref if ref_source == 'origin' else stand.resolve_ref
-                component['sha'] = resolver(path, component['requested_ref'])
+                component['sha'] = resolver(path, pinned.get(component['id'], component['requested_ref']))
             snapshot = {'schema_version': 1, 'template_sha256': spec['template_sha256'], 'template': template,
                         'components': selected, 'profile': spec['request']['profile'], 'parameters': parameters,
                         'secret_refs': template['secret_refs']}
@@ -436,7 +449,9 @@ class Worker:
                                 publish_ip=self.config.get('publish_ip', '127.0.0.1'),
                                 test_data=spec.get('test_data', []),
                                 data_context={'project': spec['project'], 'stand': spec['stand'], 'target_host': self.config['host_id']},
-                                managed_run_overlays=self.config.get('managed_run_overlays'))
+                                managed_run_overlays=self.config.get('managed_run_overlays'),
+                                backup=backup_inputs.resolve(self.config, spec['project'], snapshot['parameters'],
+                                                             spec.get('backup_sha256')))
             self.check()
             self.logs(workspace)
             self.upload_artifacts(workspace, state, required=state.get('status') != 'limited')
@@ -546,7 +561,8 @@ class Worker:
                 while not self.stopped():
                     try:
                         job = self.api.request('POST', 'claim', {'capabilities': ['stand-template-v1', 'stand-template-v1-delete',
-                            'stand-template-v1-liveness', 'stand-template-v1-control', 'stand-template-v1-data'], 'host_id': self.config['host_id']})
+                            'stand-template-v1-liveness', 'stand-template-v1-control', 'stand-template-v1-data',
+                            backup_inputs.INPUTS_CAPABILITY], 'host_id': self.config['host_id']})
                     except LeaseLost:
                         if once:
                             raise

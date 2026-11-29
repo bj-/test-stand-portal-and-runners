@@ -1,0 +1,16 @@
+# syntax=docker/dockerfile:1
+ARG NODE_IMAGE=node:26-alpine
+FROM ${NODE_IMAGE}
+ARG PNPM_VERSION=11.11.0
+ARG NPM_REGISTRY_SCOPE=
+ARG NPM_REGISTRY_URL=
+RUN apk add --no-cache libatomic && npm install --global --no-fund --no-audit pnpm@${PNPM_VERSION}
+RUN if [ -n "${NPM_REGISTRY_URL}" ]; then npm config set "${NPM_REGISTRY_SCOPE:+${NPM_REGISTRY_SCOPE}:}registry" "${NPM_REGISTRY_URL}"; fi
+WORKDIR /app
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml* ./
+RUN --mount=type=secret,id=npmrc,target=/root/.npmrc pnpm install --frozen-lockfile
+COPY --chown=node:node tsconfig.json ./
+COPY --chown=node:node src ./src
+ENV TZ=UTC NODE_ENV=production
+USER node
+CMD ["node", "node_modules/typeorm/cli-ts-node-commonjs.js", "migration:run", "-d", "src/data-source.ts"]

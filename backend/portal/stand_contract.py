@@ -16,6 +16,7 @@ STAGES = ("build", "deploy", "migrate", "seed", "healthcheck", "smoke")
 LIVENESS_STAGE = "liveness"
 LIVENESS_CAPABILITY = "stand-template-v1-liveness"
 DATA_CAPABILITY = "stand-template-v1-data"
+INPUTS_CAPABILITY = "stand-template-v1-inputs"
 DATA_FORMAT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}\Z")
 ID = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,127}\Z")
 SHA = re.compile(r"(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})\Z")
@@ -158,7 +159,8 @@ def validate_data_modules(modules, services, bindings):
 
 def validate_template(t):
     obj(t, ("schema_version", "id", "version", "components", "compose", "profiles",
-            "lifecycle", "parameters", "secret_refs", "smoke", "output_bindings"), (LIVENESS_STAGE, "data_modules"), label="template")
+            "lifecycle", "parameters", "secret_refs", "smoke", "output_bindings"),
+        (LIVENESS_STAGE, "data_modules", "backup_restore"), label="template")
     version(t["schema_version"], "template")
     identifier(t["id"], "template.id")
     if not isinstance(t["version"], str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.+-]{0,127}", t["version"]):
@@ -167,9 +169,11 @@ def validate_template(t):
         fail("components: expected nonempty array")
     components = {}
     for c in t["components"]:
-        obj(c, ("id", "repository", "default_ref", "dependencies"), label="component")
+        obj(c, ("id", "repository", "default_ref", "dependencies"), ("source_path",), label="component")
         cid = identifier(c["id"], "component.id")
         relative_path(cid, "component.id")
+        if "source_path" in c:
+            relative_path(c["source_path"], "component.source_path")
         identifier(c["repository"], "component.repository")
         ref_name(c["default_ref"])
         strings(c["dependencies"], "dependencies")
@@ -246,6 +250,18 @@ def validate_template(t):
                 typed(value, spec["type"], "parameter.enum")
         if "default" in spec:
             validate_parameter(spec["default"], spec, name)
+    if "backup_restore" in t:
+        command = t["backup_restore"]
+        _validate_command(command, components)
+        argv = command["argv"]
+        if (len(argv) < 7 or argv[:6] != ["docker", "compose", "run", "--rm", "--no-deps", "-T"]
+                or identifier(argv[6], "backup_restore service") in required
+                or any(argv[6] not in profile["services"] for profile in t["profiles"].values())):
+            fail("backup_restore: expected a dedicated one-off Compose service in every profile")
+        if t["parameters"].get("backup_source") != {"type": "string", "default": ""}:
+            fail("backup_restore: backup_source must be an optional string with an empty default")
+    elif "backup_source" in t["parameters"]:
+        fail("backup_source: requires backup_restore")
     strings(t["secret_refs"], "secret_refs")
     for name in t["secret_refs"]:
         identifier(name, "secret reference name")
@@ -288,6 +304,8 @@ def binding_titles(template, overrides=None):
 
 def validate_parameter(value, spec, name):
     typed(value, spec["type"], f"parameter {name}")
+    if name == "backup_source" and value != "":
+        identifier(value, "backup source ID")
     if "enum" in spec and value not in spec["enum"]:
         fail(f"parameter {name}: value outside enum")
 

@@ -254,6 +254,7 @@ def test_artifact_upload_and_download(web, session, installation):
 
     url = f"/api/agent/jobs/{job_id}/artifact"
     assert worker.put(f"{url}/{run_id}/allure-report.html", content=b"<html>").status_code == 204
+    assert worker.put(f"{url}/TEST-LIBRARY-20260101-100000-x/allure-report.html", content=b"<html>").status_code == 204
     assert worker.put(f"{url}/{run_id}/evil.sh", content=b"x").status_code == 422
     assert worker.put(f"{url}/bad..id/allure-report.html", content=b"x").status_code == 422
     assert (installation / "artifacts" / run_id / "allure-report.html").read_bytes() == b"<html>"

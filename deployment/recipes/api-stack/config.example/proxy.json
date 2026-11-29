@@ -1,0 +1,9 @@
+{
+  "api": {"hostname": "admin-api", "port": 3000},
+  "ui": {"hostname": "admin-web-ui", "port": 8080},
+  "apiPrefix": "/api",
+  "apiListenPort": 3443,
+  "uiListenPort": 3444,
+  "publicBindings": ["adminUrl"],
+  "certificateHosts": ["localhost", "127.0.0.1", "admin-gateway"]
+}

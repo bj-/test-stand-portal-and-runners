@@ -17,7 +17,7 @@ from .config import ProjectConfig, StandConfig, artifacts_dir
 from .db import get_session
 from .models import ApiToken, Job, JobLog, StandBuild, StandInstance
 from .registry import RegistryError, load_registry
-from .stand_contract import DATA_CAPABILITY, LIVENESS_CAPABILITY, LIVENESS_STAGE
+from .stand_contract import DATA_CAPABILITY, INPUTS_CAPABILITY, LIVENESS_CAPABILITY, LIVENESS_STAGE
 from .stands import _project, deleting_stands, ensure_project, lock_key, locks, product_on, require_executor
 from .test_catalog import suite_metadata, test_catalog
 
@@ -29,7 +29,7 @@ SAFE_TAG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:_.-]{0,79}$")
 # Подстрока пути теста для точечного запуска: печатные символы, в т. ч. кириллица и пробелы; уходит движку как --test=...
 SAFE_TEST = re.compile(r"^[^\x00-\x1f\x7f]{1,120}$")
 MAX_TESTS = 30
-SAFE_RUN_ID = re.compile(r"^[A-Z0-9]+-\d{8}-\d{6}-[A-Za-z0-9._-]+$")
+SAFE_RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,31}-[0-9]{8}-[0-9]{6}-[A-Za-z0-9._-]+")
 ARTIFACTS = {"allure-report.html"}
 MAX_ARTIFACT = 64 * 1024 * 1024
 JOB_STATES = ("queued", "running", "done", "failed", "cancelled")
@@ -38,6 +38,7 @@ TERMINAL_STATES = ("done", "failed", "cancelled")
 CLAIM_LOCK_NAMESPACE = 0x54504F52
 CLAIM_LOCK_KEY = 1
 MANAGED_RUN_CAPABILITY = "managed-newman-v1"
+MANAGED_PYTEST_CAPABILITY = "managed-pytest-v1"
 
 people = Depends(require_read(*USER_ROLES))
 runners = require(ADMIN, TESTER, DEVELOPER)
@@ -584,7 +585,7 @@ def _claim(data, response, principal, session, parent_id=None):
     token = session.scalar(select(ApiToken).where(ApiToken.name == principal.name,
         ApiToken.role == AGENT, ApiToken.active.is_(True)))
     bound_host = token.stand_host if token and token.stand_host == data.host_id else None
-    if bound_host and set(data.capabilities) & {"stand-template-v1", "stand-template-v1-delete", "stand-template-v1-control", LIVENESS_CAPABILITY, DATA_CAPABILITY}:
+    if bound_host and set(data.capabilities) & {"stand-template-v1", "stand-template-v1-delete", "stand-template-v1-control", LIVENESS_CAPABILITY, DATA_CAPABILITY, INPUTS_CAPABILITY}:
         token.last_seen = now()
     projects = registry.projects
     key = lambda job: lock_key(projects.get(job.project), job)  # noqa: E731
@@ -624,7 +625,8 @@ def _claim(data, response, principal, session, parent_id=None):
             continue
         run_target = (job.spec or {}).get("stand_target") if job.kind == "run" else None
         if run_target:
-            if not bound_host or bound_host != run_target["host_id"] or MANAGED_RUN_CAPABILITY not in data.capabilities:
+            capability = MANAGED_PYTEST_CAPABILITY if (job.spec or {}).get("runner") == "pytest" else MANAGED_RUN_CAPABILITY
+            if not bound_host or bound_host != run_target["host_id"] or capability not in data.capabilities:
                 continue
             try:
                 stand = _run_stand(project, job.target, run_target["binding"])
@@ -660,6 +662,11 @@ def _claim(data, response, principal, session, parent_id=None):
                 continue
         if required_capability(project, job) not in data.capabilities:
             continue
+        if job.kind == "stand-build":
+            template = (job.spec or {}).get("template", {})
+            if (("backup_restore" in template or any("source_path" in c for c in template.get("components", ())))
+                    and INPUTS_CAPABILITY not in data.capabilities):
+                continue
         has_test_data = job.kind == "stand-build" and bool((job.spec.get("test_data") or {}).get("entries"))
         if has_test_data and DATA_CAPABILITY not in data.capabilities:
             continue
@@ -790,7 +797,7 @@ async def upload_artifact(
     job = _agent_job(session, job_id, principal)
     if job.kind != "run":
         raise HTTPException(403, "артефакты доступны только прогонам")
-    if name not in ARTIFACTS or not SAFE_RUN_ID.match(run_id):
+    if name not in ARTIFACTS or not SAFE_RUN_ID.fullmatch(run_id):
         raise HTTPException(422, "недопустимый файл")
     body = await request.body()
     if len(body) > MAX_ARTIFACT:

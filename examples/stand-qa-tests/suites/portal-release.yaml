@@ -1,0 +1,2 @@
+name: Test Portal · QA релиза
+paths: [tests/test_platform.py]

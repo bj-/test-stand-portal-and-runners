@@ -101,6 +101,64 @@ def counts(session):
     return tuple(session.scalar(select(func.count()).select_from(model)) for model in (StandInstance, Job, StandPortReservation, StandBuild))
 
 
+def test_backup_sources_are_project_local_admin_only_and_hash_is_frozen(client, session, monkeypatch):
+    from pathlib import Path
+    import os
+    from portal.stand_contract import INPUTS_CAPABILITY
+    path = Path(os.environ["PORTAL_STAND_HOSTS"])
+    data = json.loads(path.read_text(encoding="utf-8"))
+    host = data["hosts"][0]
+    host["backups"] = {"ONE": {"snapshot": {"title": "Approved backup", "sha256": "a" * 64}}}
+    data["hosts"].append({**host, "id": "lan", "publish_ip": "192.168.1.20", "backups": {}})
+    path.write_text(json.dumps(data), encoding="utf-8")
+    spec = template()
+    spec["profiles"]["laptop"]["services"].append("restore")
+    spec["parameters"]["backup_source"] = {"type": "string", "default": ""}
+    spec["backup_restore"] = {"component": "api", "argv": ["docker", "compose", "run", "--rm", "--no-deps", "-T", "restore"]}
+    register(client, spec=spec)
+
+    hosts = client.get("/api/stand-hosts", params={"project": "ONE"}).json()
+    assert hosts[0]["backups"] == [{"id": "snapshot", "title": "Approved backup"}]
+    assert hosts[1]["backups"] == []
+    assert client.get("/api/stand-hosts", params={"project": "TWO"}).json()[0]["backups"] == []
+    assert "sha256" not in json.dumps(hosts)
+    assert client.get("/api/projects/ONE/stand-templates").json()[0]["supports_backup_restore"]
+    payload = body(parameters={"backup_source": "snapshot"})
+    assert create(client, {**payload, "target_host": "lan"}).status_code == 422
+    assert create(client, body(parameters={"backup_source": "../private"})).status_code == 422
+    client.cookies.set(auth.COOKIE, "tester")
+    assert "backups" not in client.get("/api/stand-hosts", params={"project": "ONE"}).json()[0]
+    assert create(client, payload).status_code == 422
+    client.cookies.set(auth.COOKIE, "admin")
+    response = create(client, payload)
+    assert response.status_code == 201, response.text
+    instance = response.json()
+    job = session.get(Job, instance["job_id"])
+    assert job.spec["backup_sha256"] == "a" * 64
+    assert set(job.spec["backup_refs"]) == {"api"}
+    assert instance["backup_source"] == "snapshot"
+    assert "backup_sha256" not in instance
+    agent_token = auth.create_token(session, "backup-worker", "agent")
+    from portal.models import ApiToken
+    session.get(ApiToken, auth.token_hash(agent_token)).stand_host = "local"
+    session.commit()
+    client.cookies.clear()
+    client.headers["Authorization"] = "Bearer " + agent_token
+    claim = {"host_id": "local", "capabilities": ["stand-template-v1"]}
+    assert client.post("/api/agent/claim", json=claim).status_code == 204
+    claim["capabilities"].append(INPUTS_CAPABILITY)
+    assert client.post("/api/agent/claim", json=claim).json()["id"] == job.id
+
+
+def test_preflight_validates_git_subtree_and_compose(client):
+    spec = template()
+    spec["components"][0]["source_path"] = "absent"
+    register(client, spec=spec)
+    response = client.post("/api/projects/ONE/stand-instances/preflight", json=body())
+    assert response.status_code == 422
+    assert "каталога компонента" in response.json()["detail"]
+
+
 def test_instance_name_check_tracks_names_ids_races_and_deleted_records(client, session):
     register(client)
     original = create(client).json()

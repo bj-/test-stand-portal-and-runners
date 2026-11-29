@@ -69,6 +69,13 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(logs[-4:], ['--tail', '100', '--timestamps', 'a' * 64])
         self.assertFalse(any('restart' in argv or 'down' in argv for argv in self.resource_calls))
 
+    def test_logs_skip_containers_with_disabled_logging(self):
+        self.prepare()
+        self.containers[0]['HostConfig'] = {'LogConfig': {'Type': 'none'}}
+        result = self.control('logs')
+        self.assertEqual(result, {'logs': [('api', 'Журнал контейнера отключен настройками стенда.')]})
+        self.assertFalse(any(argv[:3] == ['docker', 'container', 'logs'] for argv in self.resource_calls))
+
     def test_foreign_host_config_or_profile_is_refused_before_restart(self):
         self.prepare()
         for field, value in [('target_host', 'foreign'), ('profile', 'foreign'), ('ports', {'baseUrl': 33333})]:

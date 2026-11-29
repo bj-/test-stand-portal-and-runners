@@ -47,12 +47,15 @@ MANAGED_STAND_HOST = os.environ.get("AGENT_MANAGED_STAND_HOST", "").strip()
 MANAGED_STAND_LOOPBACK_HOST = os.environ.get("AGENT_MANAGED_STAND_LOOPBACK_HOST", "").strip()
 if MANAGED_STAND_HOST and "managed-newman-v1" not in CAPABILITIES:
     CAPABILITIES.append("managed-newman-v1")
+if MANAGED_STAND_HOST and "pytest" in CAPABILITIES and "managed-pytest-v1" not in CAPABILITIES:
+    CAPABILITIES.append("managed-pytest-v1")
 WORK = Path(os.environ.get("AGENT_WORK", "/srv/data/portal/agent"))
 ENGINE = os.environ.get("AGENT_ENGINE", "/opt/test-engine")
 LIBRARY_API_NAMES = ("AUTOTEST_LIBRARY_API_URL", "AUTOTEST_LIBRARY_API_KEY_FILE", "AUTOTEST_LIBRARY_API_KEY")
 IMAGE = os.environ.get("RUNNER_IMAGE", "test-portal-runner")
 AFTER_JOB = os.environ.get("AFTER_JOB")
 ENV_DIR = Path(os.environ.get("AGENT_ENV_DIR", "/srv/data/portal/agent-env"))
+PYTEST_VENV_ROOT = os.environ.get("AGENT_PYTEST_VENV_ROOT")
 PUBLIC_URL = os.environ.get("PORTAL_PUBLIC_URL", "")  # адрес портала для людей - попадает в манифест прогона
 GIT_MODE = os.environ.get("AGENT_GIT_MODE", "remote")
 if GIT_MODE not in ("remote", "local-results"):
@@ -538,7 +541,7 @@ def runtime_environment(job_id: int, spec: dict) -> dict[str, str]:
 
 def pytest_venv(log: Log, project: str, tests: Path) -> Path:
     """venv проекта; зависимости ставятся заново, только когда меняется requirements.txt."""
-    venv = WORK / project / "venv"
+    venv = Path(PYTEST_VENV_ROOT) / project if PYTEST_VENV_ROOT else WORK / project / "venv"
     python = venv / "bin" / "python"
     requirements = tests / "requirements.txt"
     digest = hashlib.sha256(requirements.read_bytes()).hexdigest() if requirements.exists() else "none"
@@ -611,13 +614,15 @@ def write_pytest_run(spec: dict, job_id: int, results: Path, tests: Path, execut
     counts = {k: sum(1 for e in executions if e["verdict"] == k) for k in VERDICTS}
     commit, dirty = git_head(tests)
     device = env.get("DEVICE_NAME") or env.get("DEVICE_UDID") or ""
+    deployed = spec.get("product") or {}
     manifest = {
         "id": run_id, "project": spec["project"], "modules": [suite_stem], "kind": "pytest",
         "trigger": {"type": "portal", "user": spec["requested_by"], "job": job_id, "url": PUBLIC_URL or None},
         "who": f"portal:{spec['requested_by']}", "started": started.isoformat(timespec="seconds"),
         "finished": finished.isoformat(timespec="seconds"), "suite": spec["suite"], "gate": None, "gate_failed": False,
         "stand": {"environment": spec["env"], "url": env.get("STAND_URL"), "kind": "device" if device else None},
-        "product": {"build": env.get("APP_BUILD") or "unknown", "device": device or None},
+        "product": {"build": deployed.get("build") or env.get("APP_BUILD") or "unknown",
+                    "commits": deployed.get("commits", {}), "device": device or None},
         "tests": {"repo": spec["tests_url"].rstrip("/").rsplit("/", 1)[-1].removesuffix(".git"), "commit": commit,
                   "dirty": dirty, "branch": spec["ref"], "tag": None},
         "engine": {"version": "pytest", "commit": None},
@@ -691,6 +696,11 @@ def run_pytest(log: Log, job_id: int, spec: dict, tests: Path, results: Path) ->
     env.update({"AUTOTEST_ENV": spec["env"], "AUTOTEST_DESTRUCTIVE": "yes" if spec["destructive"] else "no",
                 "AUTOTEST_PORTAL_USER": spec["requested_by"], "AUTOTEST_PORTAL_JOB": str(job_id),
                 "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"})
+    if "stand_target" in spec:
+        variables = managed_newman_variables(spec)
+        env["AUTOTEST_BASE_URL"] = variables["baseUrl"]
+        env["AUTOTEST_STAND_BINDINGS"] = json.dumps(variables, ensure_ascii=False)
+        project_env["STAND_URL"] = variables["baseUrl"]
     if spec["groups"]:
         log.write(f"== группы {spec['groups']} для pytest не применяются\n")
     with tempfile.TemporaryDirectory(prefix=f"portal-job-{job_id}-") as tmp:

@@ -9,6 +9,7 @@ export type StandDataModule = { title: string; service: string; format: string }
 export type StandDataEntry = { module: string; dataset_id: number; version: number; title: string; key: string; format: string };
 export type StandDataBundle = { title: string; entries: StandDataEntry[] };
 export type StandTemplate = {
+  supports_backup_restore?: boolean;
   id: string; version: string; title: string;
   components: { id: string; repository: string; default_ref: string; dependencies: string[] }[];
   profiles: Record<string, { services: string[]; resources: { cpus: number; memory_mb: number } }>;
@@ -21,7 +22,7 @@ export type StandTemplate = {
 export type StandDeploymentConfiguration = {
   stand: string; title: string; refs: { name: string; title: string; default: string }[];
 };
-export type StandHost = { id: string; title: string; port_range: [number, number] };
+export type StandHost = { id: string; title: string; port_range: [number, number]; backups?: { id: string; title: string }[] };
 export type StandRef = { name: string; kind: "branch" | "tag" };
 export type StandNameCheck = { conflict: { name: string; suggested_name: string } | null };
 export type StandCreateRequest = {
@@ -41,6 +42,7 @@ export type StandPreflight = {
   data_bundle?: StandDataBundle | null;
 };
 export type StandInstance = {
+  backup_source?: string;
   id: string; name: string; project: string; owner_login: string;
   status: "created" | "waiting" | "building" | "deploying" | "checking" | "ready" | "limited" | "failed" | "stopped" | "deleting" | "deleted";
   target_host: string; template_key: string; template_version: string; profile: string;

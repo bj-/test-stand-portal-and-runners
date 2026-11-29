@@ -1,0 +1,2 @@
+name: Test-Library · API smoke
+paths: [tests/test_library.py]

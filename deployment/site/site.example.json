@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "targets": {
+    "portal": {
+      "portal": true,
+      "project": "stand-portal",
+      "project_directory": "@platform",
+      "active_release": "data/updater/current.env",
+      "compose_files": ["@platform/docker-compose.yaml"],
+      "env_files": ["portal.env"],
+      "environment": {"PORTAL_BIND": "127.0.0.1:18080"},
+      "paths": {
+        "PORTAL_DATA": "data",
+        "RESULTS_ROOT": "data/results",
+        "PROJECTS_FILE": "projects.yaml"
+      },
+      "backup": {"directory": "backups"}
+    }
+  }
+}

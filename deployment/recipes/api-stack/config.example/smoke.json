@@ -1,0 +1,5 @@
+{"checks": [
+  {"name": "Mobile API", "url": "http://mobile-api:3000/", "status": 200},
+  {"name": "Admin HTTPS", "url": "https://admin-gateway:3443/", "status": 200, "caFile": "/stand-secrets/admin-tls-cert.pem"},
+  {"name": "Admin OpenAPI", "url": "https://admin-gateway:3443/api/doc-json", "status": 200, "caFile": "/stand-secrets/admin-tls-cert.pem", "openApi": true}
+]}

@@ -1,0 +1,8 @@
+ARG NODE_IMAGE=node:22-alpine
+FROM ${NODE_IMAGE}
+RUN apk add --no-cache openssl
+ARG ALLURE_VERSION=3.33.0
+RUN npm install --global --no-fund --no-audit allure@${ALLURE_VERSION}
+WORKDIR /recipe
+COPY *.mjs allurerc.json ./
+CMD ["node", "smoke.mjs"]

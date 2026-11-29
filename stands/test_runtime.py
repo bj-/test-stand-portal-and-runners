@@ -10,7 +10,7 @@ import time
 import unittest
 from unittest import mock
 
-from stands import runtime, stand
+from stands import backup_inputs, runtime, stand
 
 
 class RuntimeTests(unittest.TestCase):
@@ -127,6 +127,75 @@ class RuntimeTests(unittest.TestCase):
         self.template["liveness"] = {"api": {"component": "smoke", "argv": [
             "docker", "compose", "run", "runner", "probe"]}}
         self.write_snapshot()
+
+    def enable_backup(self):
+        for profile in self.template["profiles"].values():
+            profile["services"].append("restore")
+        self.template["lifecycle"]["deploy"][0]["argv"].append("api")
+        self.template["backup_restore"] = {"component": "api", "argv": [
+            "docker", "compose", "run", "--rm", "--no-deps", "-T", "restore"]}
+        self.template["parameters"]["backup_source"] = {"type": "string", "default": ""}
+        self.snapshot["parameters"]["backup_source"] = "example"
+        self.write_snapshot()
+        private = self.root.parent / "private backup"
+        private.mkdir()
+        archive, key = private / "archive.age", private / "identity.agekey"
+        archive.write_bytes(b"abc")
+        key.write_bytes(b"synthetic fixture")
+        digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        self.config_mutation = lambda cfg: cfg["services"].update(restore={"image": "example:restore"})
+        return backup_inputs.Backup("example", digest, archive, key)
+
+    def test_backup_runs_between_deploy_and_migrate_with_private_readonly_mounts(self):
+        backup = self.enable_backup()
+        state = runtime.run(self.root, backup=backup, ports={"baseUrl": 49123})
+        restore, = (argv for argv in self.commands if "--volume" in argv)
+        self.assertEqual(restore[-5:], [*backup.mounts(lambda: None), "restore"])
+        self.assertLess(self.commands.index(restore), next(i for i, argv in enumerate(self.commands)
+                                                           if argv[-1] == "migrate"))
+        effective = (self.root / "runtime.effective.json").read_text(encoding="utf-8")
+        migrate = (self.root / state["attempts"][0]["logs"] / "migrate.log").read_text(encoding="utf-8")
+        for content in (effective, migrate):
+            self.assertNotIn("identity.agekey", content)
+            self.assertNotIn("private backup", content)
+        self.assertIn("backup restore: success", migrate)
+
+    def test_backup_fails_closed_if_unapproved_changed_or_public(self):
+        backup = self.enable_backup()
+        with self.assertRaisesRegex(stand.StandError, "approved backup"):
+            runtime.run(self.root)
+        with self.assertRaisesRegex(stand.StandError, "loopback"):
+            runtime.run(self.root, backup=backup, publish_ip="192.168.1.2", ports={"baseUrl": 49123})
+        backup.archive.write_bytes(b"changed")
+        with self.assertRaisesRegex(stand.StandError, "no longer matches"):
+            runtime.run(self.root, backup=backup)
+        self.assertEqual(self.commands, [])
+
+    def test_restore_service_cannot_be_started_by_regular_deploy(self):
+        backup = self.enable_backup()
+        self.template["lifecycle"]["deploy"][0]["argv"].append("restore")
+        self.write_snapshot()
+        with self.assertRaisesRegex(stand.StandError, "only during backup"):
+            runtime.run(self.root, backup=backup)
+        self.assertNotIn("deploy", self.events)
+
+    def test_restore_service_cannot_be_a_dependency(self):
+        backup = self.enable_backup()
+        add_restore = self.config_mutation
+        def dependency(cfg):
+            add_restore(cfg)
+            cfg["services"]["api"]["depends_on"] = {"restore": {"condition": "service_started"}}
+        self.config_mutation = dependency
+        with self.assertRaisesRegex(stand.StandError, "cannot be a dependency"):
+            runtime.run(self.root, backup=backup)
+        self.assertNotIn("deploy", self.events)
+
+    def test_local_tmpfs_only_accepts_bounded_memory_volume_options(self):
+        valid = {"type": "tmpfs", "device": "tmpfs", "o": "size=2g,mode=0751"}
+        self.assertTrue(runtime.local_tmpfs(valid))
+        for patch in ({"device": "/host"}, {"type": "none"}, {"extra": "yes"},
+                      {"o": "size=2g,mode=0751,bind"}, {"o": "size=9g,mode=0751"}):
+            self.assertFalse(runtime.local_tmpfs({**valid, **patch}))
 
     def test_liveness_runs_only_after_failed_smoke_and_preserves_results(self):
         self.enable_liveness()

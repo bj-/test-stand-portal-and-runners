@@ -1,0 +1,6 @@
+{"checks": [
+  {"name": "UI HTML", "url": "https://admin-gateway:3444/", "status": 200, "contentType": "text/html", "contains": "<script", "caFile": "/stand-secrets/admin-tls-cert.pem"},
+  {"name": "UI deep link", "url": "https://admin-gateway:3444/example/deep-link", "status": 200, "contentType": "text/html", "caFile": "/stand-secrets/admin-tls-cert.pem"},
+  {"name": "Missing UI asset", "url": "https://admin-gateway:3444/assets/example-missing.js", "status": 404, "caFile": "/stand-secrets/admin-tls-cert.pem"},
+  {"name": "Same-origin API", "url": "https://admin-gateway:3444/api/example-missing", "status": 404, "contentType": "json", "caFile": "/stand-secrets/admin-tls-cert.pem"}
+]}

@@ -1,0 +1,65 @@
+services:
+  postgres:
+    image: postgres:18.4-alpine
+    environment:
+      POSTGRES_DB: portal_release
+      POSTGRES_USER: portal_release
+      POSTGRES_PASSWORD: portal-release-test-only
+    volumes:
+      - database:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U portal_release -d portal_release"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+  portal:
+    build:
+      context: ${CONTEXT_PORTAL:?Executor must set CONTEXT_PORTAL}
+      dockerfile: Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORTAL_DATABASE_URL: postgresql+psycopg://portal_release:portal-release-test-only@postgres:5432/portal_release
+      PORTAL_PROJECTS: /recipe/projects.example.yaml
+      PORTAL_ARTIFACTS: /tmp/portal-artifacts
+      PORTAL_COOKIE_SECURE: "false"
+    volumes:
+      - type: bind
+        source: ${CONTEXT_RECIPE:?Executor must set CONTEXT_RECIPE}
+        target: /recipe
+        read_only: true
+    ports:
+      - target: 8080
+        host_ip: 127.0.0.1
+        published: "0"
+        protocol: tcp
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8080/api/health',timeout=2); assert r.status == 200 and json.load(r) == {'status':'ok'}"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+  smoke:
+    build:
+      context: ${CONTEXT_RECIPE:?Executor must set CONTEXT_RECIPE}
+      dockerfile: Dockerfile.smoke
+    profiles: [test]
+    environment:
+      BASE_URL: http://portal:8080
+      OUTPUT_DIR: /results
+    volumes:
+      - type: bind
+        source: ${OUTPUT_DIR:?Executor must set OUTPUT_DIR}
+        target: /results
+  reporter:
+    build:
+      context: ${CONTEXT_RECIPE:?Executor must set CONTEXT_RECIPE}
+      dockerfile: Dockerfile.report
+    profiles: [test]
+    volumes:
+      - type: bind
+        source: ${OUTPUT_DIR:?Executor must set OUTPUT_DIR}
+        target: /results
+volumes:
+  database: {}

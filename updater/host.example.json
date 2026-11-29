@@ -1,0 +1,13 @@
+{
+  "profile": "main",
+  "wrapper": "/etc/test-portal/site/portal.sh",
+  "work_dir": "/srv/data/portal/updater",
+  "backups_dir": "/srv/data/portal/backups/updates",
+  "legacy_code": "/opt/test-portal",
+  "worker_path": "/opt/test-portal-updater/run.py",
+  "agent_units": ["portal-agent.service"],
+  "health_url": "http://127.0.0.1:8080/api/health",
+  "initial_image": "test-portal-portal",
+  "runner_image": "test-portal-runner",
+  "base_registry": "docker.io/library"
+}

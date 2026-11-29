@@ -130,6 +130,7 @@ def _validate_frozen(snapshot, spec):
                 or snapshot["profile"] != request["profile"]
                 or canonical(snapshot["parameters"]) != canonical(request["parameters"])
                 or actual != request["components"]
+                or ("backup_refs" in spec and {c["id"]: c["sha"] for c in snapshot["components"]} != spec["backup_refs"])
                 or ("snapshot" in spec and canonical(snapshot) != canonical(spec["snapshot"]))):
             raise ValueError()
     except (StandError, ValueError, TypeError, KeyError, RecursionError):
