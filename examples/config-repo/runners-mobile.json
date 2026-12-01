@@ -1,0 +1,1 @@
+{"schema_version":1,"role":"mobile","workspace":"../work/mobile","base_url":"https://appium.example.invalid","stand":{"target":"demo-dev","environment":"dev","build_id":"initial","source_sha":"1111111111111111111111111111111111111111"},"options":{"create_session":false}}

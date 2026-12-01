@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "state_dir": "./state",
+  "secret_file": "./receiver-token.txt",
+  "listen": {"host": "127.0.0.1", "port": 8789},
+  "repositories": {
+    "demo": {
+      "source": "/srv/demo-source",
+      "action": "build-and-test",
+      "target": "demo-local",
+      "profile": "dev",
+      "branches": ["main", "release/*"],
+      "tags": ["v*"]
+    }
+  },
+  "watch": {"mode": "all", "repositories": []},
+  "poll_interval": 0,
+  "hook_timeout": 300,
+  "git_timeout": 30,
+  "environment": {"PATH": "/usr/local/bin:/usr/bin:/bin"},
+  "hooks": {
+    "build": ["/usr/bin/python3", "/opt/demo/hooks.py", "build"],
+    "ready": ["/usr/bin/python3", "/opt/demo/hooks.py", "ready"],
+    "test": ["/usr/bin/python3", "/opt/demo/hooks.py", "test"]
+  }
+}

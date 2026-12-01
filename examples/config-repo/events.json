@@ -1,0 +1,12 @@
+{
+  "schema_version": 1, "state_dir": "../work/events", "secret_file": "/run/secrets/event-agent",
+  "listen": {"host": "127.0.0.1", "port": 8789},
+  "repositories": {"demo":{"source":"/opt/checkouts/demo","action":"build-and-test","target":"demo-dev","profile":"dev","branches":["dev"],"tags":[]}},
+  "watch": {"mode":"selected","repositories":["demo"]}, "poll_interval": 30, "hook_timeout": 900,
+  "environment": {"PATH":"/usr/local/bin:/usr/bin:/bin"},
+  "hooks": {
+    "build":["/usr/bin/python3","/opt/stand-kit/examples/quickstart/event_hook.py","--stand-config","/opt/private/stand-dev.json","--runner-config","/opt/private/runners-api.json","build"],
+    "ready":["/usr/bin/python3","/opt/stand-kit/examples/quickstart/event_hook.py","--stand-config","/opt/private/stand-dev.json","--runner-config","/opt/private/runners-api.json","ready"],
+    "test":["/usr/bin/python3","/opt/stand-kit/examples/quickstart/event_hook.py","--stand-config","/opt/private/stand-dev.json","--runner-config","/opt/private/runners-api.json","test"]
+  }
+}

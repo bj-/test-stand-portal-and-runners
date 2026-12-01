@@ -6,6 +6,7 @@ param(
     [string]$Name = '',
     [string]$Port = '',
     [switch]$CreateAdmin,
+    [switch]$PortalOnly,
     [switch]$CheckOnly,
     [switch]$Plan
 )
@@ -20,6 +21,7 @@ function Show-Rerun {
     if ($Name) { $command += " -Name $(Quote-PowerShell $Name)" }
     if ($Port) { $command += " -Port $(Quote-PowerShell $Port)" }
     if ($CreateAdmin) { $command += ' -CreateAdmin' }
+    if ($PortalOnly) { $command += ' -PortalOnly' }
     Write-Host "Повторить: $command"
 }
 function Stop-ForContinuation([string]$Message) {
@@ -107,6 +109,7 @@ try {
         Write-Host 'План: Python >=3.12 и Git (winget Python.Python.3.12, Git.Git при отсутствии); WSL; Docker Desktop (Docker.DockerDesktop при отсутствии).'
         Write-Host 'Первый запуск Docker и лицензионное соглашение завершаете самостоятельно. При необходимости перезагрузки выход 20, без автоматического reboot.'
         Write-Host 'Затем init, doctor, up через launcher; ожидание /api/health; автоматическая admin-init: admin/admin только при пустой базе пользователей, существующие учётные записи сохраняются. Затем agent-init и agent-start: токен host-агента сохраняется, фоновый worker запускается автоматически.'
+        if ($PortalOnly) { Write-Host '-PortalOnly: agent-init и agent-start пропускаются; устанавливается только портал.' }
         Show-Rerun
         exit 0
     }
@@ -143,6 +146,7 @@ try {
         Start-Sleep -Seconds 3
     }
     $initArguments = @($Launcher, '--workspace', $Workspace, '--portal-source', $PortalSource, 'init')
+    if ($PortalOnly) { $initArguments += '--portal-only' }
     if ($Name) { $initArguments += @('--name', $Name) }
     if ($Port) { $initArguments += @('--port', $Port) }
     Invoke-Python $initArguments
@@ -150,8 +154,10 @@ try {
     Invoke-Python @($Launcher, '--workspace', $Workspace, 'up')
     Invoke-Python @((Join-Path $PSScriptRoot 'wait_health.py'), '--workspace', $Workspace, '--timeout', '180')
     Invoke-Python @($Launcher, '--workspace', $Workspace, 'admin-init')
-    Invoke-Python @($Launcher, '--workspace', $Workspace, 'agent-init')
-    Invoke-Python @($Launcher, '--workspace', $Workspace, 'agent-start')
+    if (-not $PortalOnly) {
+        Invoke-Python @($Launcher, '--workspace', $Workspace, 'agent-init')
+        Invoke-Python @($Launcher, '--workspace', $Workspace, 'agent-start')
+    }
     exit 0
 } catch {
     Write-Host "Ошибка: $($_.Exception.Message)"

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import codecs
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -74,6 +75,7 @@ def load_workspace(workspace: Path) -> dict:
         data = json.loads(marker.read_text(encoding="utf-8"))
         valid_name(data["name"])
         valid_port(str(data["port"]))
+        valid_bind(data.get("bind", "127.0.0.1"))
         source = portal_source_path(data["portal_source"])
         workspace_path(str(workspace), source)
         expected = compose_name(workspace, data["name"])
@@ -105,7 +107,53 @@ def env_password(workspace: Path) -> str:
     return ""
 
 
-def init_workspace(workspace: Path, name: str | None, port: int | None, source: Path) -> dict:
+def valid_bind(value: str) -> str:
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("bind должен быть явным IP-адресом") from None
+    return str(address)
+
+
+def configure_host(workspace: Path, host_id: str) -> None:
+    """Prepare portal-side registry/mounts without configuring a local worker."""
+    agent = agent_local.safe_path(workspace / "agent")
+    agent.mkdir(mode=0o700, exist_ok=True)
+    mirrors = agent_local.safe_path(agent / "mirrors")
+    mirrors.mkdir(mode=0o700, exist_ok=True)
+    registry = agent / "hosts.json"
+    agent_local.create_json(registry, {"schema_version": 1, "hosts": []})
+    hosts = agent_local.read_json(registry)
+    if not isinstance(hosts.get("hosts"), list):
+        raise LocalError("некорректный agent/hosts.json")
+    if not any(host.get("id") == host_id for host in hosts["hosts"]):
+        hosts["hosts"].append({"id": host_id, "title": host_id,
+                               "port_range": [20000, 20999], "repositories": {}})
+        temporary = agent / "hosts.json.tmp"
+        if temporary.exists():
+            raise LocalError("agent/hosts.json.tmp уже существует; проверьте незавершенную настройку")
+        agent_local.create_json(temporary, hosts)
+        os.replace(temporary, registry)
+    agent_local.create_json(workspace / "agent.compose.json", {"services": {"portal": {
+        "environment": {"PORTAL_STAND_HOSTS": "/config/local-agent/hosts.json"},
+        "volumes": [{"type": "bind", "source": agent.as_posix(), "target": "/config/local-agent", "read_only": True},
+                    {"type": "bind", "source": mirrors.as_posix(), "target": "/stand-mirrors", "read_only": True}],
+    }}})
+    token_path = agent_local.safe_path(agent / (host_id + ".token"))
+    if not token_path.exists():
+        descriptor = os.open(token_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            stream.write(secrets.token_urlsafe(48) + "\n")
+
+
+def bind_endpoint(data: dict) -> str:
+    address = data.get("bind", "127.0.0.1")
+    valid_bind(address)
+    return f"[{address}]:{data['port']}" if ":" in address else f"{address}:{data['port']}"
+
+
+def init_workspace(workspace: Path, name: str | None, port: int | None, source: Path,
+                   *, bind: str | None = None, portal_only: bool = False) -> dict:
     if workspace.exists():
         if not workspace.is_dir():
             raise LocalError("workspace должен быть каталогом")
@@ -115,20 +163,24 @@ def init_workspace(workspace: Path, name: str | None, port: int | None, source: 
                 raise LocalError("workspace привязан к другому portal source; повтор init сохраняет настройки")
             if name is not None and name != data["name"] or port is not None and port != data["port"]:
                 raise LocalError("workspace уже настроен; повтор init сохраняет имя и порт")
-            agent_local.ensure_files(workspace, data)
+            if bind is not None and bind != data.get("bind", "127.0.0.1"):
+                raise LocalError("workspace уже настроен; повтор init сохраняет bind")
+            if not data.get("portal_only", False):
+                agent_local.ensure_files(workspace, data)
             return data
         if any(workspace.iterdir()):
             raise LocalError("workspace не пуст и не принадлежит launcher; выберите новый каталог")
     name, port = name or "portal-local", port or 8080
     data = {"version": 1, "workspace": str(workspace), "name": name, "portal_source": str(source),
-            "project_name": compose_name(workspace, name), "port": port}
+            "project_name": compose_name(workspace, name), "port": port,
+            "bind": valid_bind(bind or "127.0.0.1"), "portal_only": portal_only}
     workspace.mkdir(parents=True, exist_ok=True)
     for relative in ("data/postgres", "data/artifacts", "results"):
         (workspace / relative).mkdir(parents=True)
     with (workspace / "projects.yaml").open("x", encoding="utf-8") as stream:
         stream.write("# Проекты этой локальной установки\nprojects: {}\n")
     variables = {"POSTGRES_PASSWORD": secrets.token_hex(32),
-                 "PORTAL_BIND": f"127.0.0.1:{port}",
+                 "PORTAL_BIND": bind_endpoint(data),
                  "PROJECTS_FILE": (workspace / "projects.yaml").as_posix(),
                  "PORTAL_DATA": (workspace / "data").as_posix(),
                  "RESULTS_ROOT": (workspace / "results").as_posix(),
@@ -142,7 +194,8 @@ def init_workspace(workspace: Path, name: str | None, port: int | None, source: 
     with (workspace / MARKER).open("x", encoding="utf-8") as stream:
         json.dump(data, stream, ensure_ascii=False, indent=2)
         stream.write("\n")
-    agent_local.ensure_files(workspace, data)
+    if not portal_only:
+        agent_local.ensure_files(workspace, data)
     return data
 
 
@@ -152,7 +205,7 @@ def docker_environment(workspace: Path, data: dict) -> dict[str, str]:
     # The process environment wins over dotenv: edited or inherited bind/path
     # settings cannot redirect this installation to another address or data root.
     env.update(POSTGRES_PASSWORD=env_password(workspace),
-               PORTAL_BIND=f"127.0.0.1:{data['port']}",
+               PORTAL_BIND=bind_endpoint(data),
                PROJECTS_FILE=(workspace / "projects.yaml").as_posix(),
                PORTAL_DATA=(workspace / "data").as_posix(),
                RESULTS_ROOT=(workspace / "results").as_posix(),
@@ -205,7 +258,7 @@ def compose_command(docker: str, workspace: Path, data: dict, args: argparse.Nam
             command.append("--follow")
     else:
         command.extend(["exec"])
-        if args.command in ("sync", "admin-init", "agent-init"):
+        if args.command in ("sync", "admin-init", "agent-init", "register-host"):
             command.append("-T")
         command.extend(["portal", "python", "-m", "portal.cli"])
         if args.command == "user-add":
@@ -216,6 +269,9 @@ def compose_command(docker: str, workspace: Path, data: dict, args: argparse.Nam
             config = agent_local.configuration(workspace)
             command.extend(["stand-agent", "provision", "--name", data["project_name"] + "-agent",
                             "--host", config["host_id"], "--token-file", "/config/local-agent/token"])
+        elif args.command == "register-host":
+            command.extend(["stand-agent", "provision", "--name", data["project_name"] + "-" + args.host,
+                            "--host", args.host, "--token-file", "/config/local-agent/" + args.host + ".token"])
         else:
             command.append("sync")
             if args.project:
@@ -282,12 +338,18 @@ def parser() -> argparse.ArgumentParser:
     init = commands.add_parser("init", help="создать пустую установку без Docker")
     init.add_argument("--name", type=valid_name, help="основа имени Compose (по умолчанию portal-local)")
     init.add_argument("--port", type=valid_port, help="localhost порт (по умолчанию 8080)")
+    init.add_argument("--bind", type=valid_bind, help="явный IP для публикации; по умолчанию 127.0.0.1")
+    init.add_argument("--portal-only", action="store_true", help="не создавать локальный worker")
     for name, help_text in (("doctor", "проверить workspace, Compose и Docker daemon"),
                             ("up", "собрать и запустить портал"), ("down", "остановить, сохранив данные"),
                             ("status", "состояние контейнеров")):
         commands.add_parser(name, help=help_text)
     commands.add_parser("admin-init", help="создать admin/admin только в пустой базе пользователей")
     commands.add_parser("agent-init", help="зарегистрировать токен host-агента, сохранив существующий")
+    register = commands.add_parser("register-host", help="зарегистрировать host и приватный token без запуска worker")
+    register.add_argument("--host", required=True, type=valid_name)
+    host = commands.add_parser("configure-host", help="создать registry/token удалённого host без Docker и worker")
+    host.add_argument("--host", required=True, type=valid_name)
     commands.add_parser("agent-status", help="показать состояние host-агента")
     for action, default in (("agent-start", 15), ("agent-stop", 30)):
         agent = commands.add_parser(action, help="запустить/остановить host-агент без системной службы")
@@ -319,12 +381,17 @@ def main(argv: list[str] | None = None) -> int:
                 raise LocalError("для первого init требуется --portal-source PATH к отдельному клону портала")
             source = portal_source_path(source_value)
             workspace = workspace_path(args.workspace, source)
-            data = init_workspace(workspace, args.name, args.port, source)
-            print(f"Workspace готов: {workspace}\nCompose: {data['project_name']}\nПортал: http://127.0.0.1:{data['port']}")
+            data = init_workspace(workspace, args.name, args.port, source,
+                                  bind=args.bind, portal_only=args.portal_only)
+            print(f"Workspace готов: {workspace}\nCompose: {data['project_name']}\nПортал: http://{bind_endpoint(data)}")
             return 0
         data = load_workspace(workspace)
         if args.portal_source and str(portal_source_path(args.portal_source)) != data["portal_source"]:
             raise LocalError("--portal-source не совпадает с исходниками, записанными в marker workspace")
+        if args.command == "configure-host":
+            configure_host(workspace, args.host)
+            print("Host настроен. Проверьте agent/hosts.json, выполните up/start, затем register-host.")
+            return 0
         if args.command in ("agent-start", "agent-stop"):
             if not 0 < args.timeout <= 900:
                 raise LocalError("timeout агента должен быть больше 0 и не больше 900 секунд")
@@ -337,7 +404,17 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "agent-status":
             print(agent_local.describe(workspace))
             return 0
-        if args.command in ("up", "agent-init"):
+        if args.command == "register-host":
+            # The existing host registry is deliberately operator managed. Add the
+            # host before provisioning; never replace repository or port settings.
+            hosts_path = workspace / "agent/hosts.json"
+            hosts = agent_local.read_json(hosts_path)
+            if not any(host.get("id") == args.host for host in hosts["hosts"]):
+                raise LocalError("добавьте host в agent/hosts.json и перезапустите портал перед register-host")
+            token_path = agent_local.safe_path(workspace / "agent" / (args.host + ".token"))
+            if not token_path.is_file():
+                raise LocalError("сначала выполните configure-host")
+        if args.command == "agent-init" or (args.command == "up" and not data.get("portal_only", False)):
             agent_local.ensure_files(workspace, data)
         if args.command == "down":
             print(agent_local.stop(workspace))
@@ -353,7 +430,9 @@ def main(argv: list[str] | None = None) -> int:
             return run_interactive(command, env)
         redactions = (agent_local.token(workspace),) if (workspace / "agent/token").exists() else ()
         return run_compose(command, env, env_password(workspace),
-                           noninteractive=args.command in ("admin-init", "agent-init"), redactions=redactions)
+                           noninteractive=args.command in ("admin-init", "agent-init", "register-host"),
+                           redactions=redactions + ((token_path.read_text(encoding="utf-8").strip(),)
+                                                   if args.command == "register-host" else ()))
     except (LocalError, agent_local.AgentError, OSError, UnicodeError) as error:
         # OS error filenames may contain installation details; never dump .env.
         message = str(error) if isinstance(error, (LocalError, agent_local.AgentError)) else "не удалось прочитать или создать файлы workspace; проверьте путь и права"

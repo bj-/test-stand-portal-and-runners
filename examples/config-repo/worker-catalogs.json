@@ -1,0 +1,1 @@
+{"DEMO":{"schema_version":1,"repositories":[{"id":"demo","path":"/opt/sources/demo","components":["api","smoke"]}]}}

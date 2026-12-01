@@ -1,0 +1,7 @@
+services:
+  prometheus:
+    ports:
+      - name: prometheus
+        target: 9090
+        published: "${OBS_PROMETHEUS_PORT:-9090}"
+        host_ip: "${OBS_BIND_ADDRESS:-127.0.0.1}"

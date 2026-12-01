@@ -2,9 +2,9 @@
 # Bootstrap for Ubuntu 24.04+ and macOS. No privileged actions in --check/--dry-run.
 set -euo pipefail
 
-workspace='' portal_source='' install_name='' install_port='' create_admin=0 mode=install
+workspace='' portal_source='' install_name='' install_port='' create_admin=0 portal_only=0 mode=install
 usage() {
-  printf '%s\n' 'Usage: bash installer/install.sh --workspace PATH --portal-source PATH [--name NAME] [--port PORT] [--create-admin] [--check | --plan | --dry-run]'
+  printf '%s\n' 'Usage: bash installer/install.sh --workspace PATH --portal-source PATH [--name NAME] [--port PORT] [--create-admin] [--portal-only] [--check | --plan | --dry-run]'
 }
 fail() { printf 'Ошибка: %s\n' "$*" >&2; exit 1; }
 while (($#)); do
@@ -17,6 +17,7 @@ while (($#)); do
       esac
       shift 2;;
     --create-admin) create_admin=1; shift;;
+    --portal-only) portal_only=1; shift;;
     --check) [[ $mode == install ]] || fail 'Выберите только один режим'; mode=check; shift;;
     --plan|--dry-run) [[ $mode == install ]] || fail 'Выберите только один режим'; mode=plan; shift;;
     -h|--help) usage; exit 0;;
@@ -38,6 +39,7 @@ rerun() {
   [[ -z $install_name ]] || printf ' --name %q' "$install_name"
   [[ -z $install_port ]] || printf ' --port %q' "$install_port"
   ((create_admin == 0)) || printf ' --create-admin'
+  ((portal_only == 0)) || printf ' --portal-only'
   printf '\n'
 }
 resume() { printf '%s\n' "$*" >&2; rerun >&2; exit 20; }
@@ -60,6 +62,7 @@ if [[ $mode == plan ]]; then
     printf '%s\n' 'При необходимости: sudo apt-get install python3 git ca-certificates curl; официальный Docker apt repo/key; docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin; systemctl enable --now docker.' 'При необходимости: добавить текущего пользователя в группу docker; завершить с кодом 20 для перелогина.'
   fi
   printf '%s\n' 'Затем launcher init, doctor, up; ожидание /api/health; автоматическая admin-init: admin/admin только при пустой базе пользователей, существующие учётные записи сохраняются. Затем agent-init и agent-start: токен host-агента сохраняется, фоновый worker запускается автоматически.'
+  ((portal_only == 0)) || printf '%s\n' '--portal-only: agent-init и agent-start пропускаются; устанавливается только портал.'
   rerun
   exit 0
 fi
@@ -172,6 +175,7 @@ until working_docker; do
   sleep 3
 done
 init_args=(init)
+((portal_only == 0)) || init_args+=(--portal-only)
 [[ -z $install_name ]] || init_args+=(--name "$install_name")
 [[ -z $install_port ]] || init_args+=(--port "$install_port")
 "$python_bin" "$launcher" --workspace "$workspace" --portal-source "$portal_source" "${init_args[@]}"
@@ -179,5 +183,7 @@ init_args=(init)
 "$python_bin" "$launcher" --workspace "$workspace" up
 "$python_bin" "$script_dir/wait_health.py" --workspace "$workspace" --timeout 180
 "$python_bin" "$launcher" --workspace "$workspace" admin-init
-"$python_bin" "$launcher" --workspace "$workspace" agent-init
-"$python_bin" "$launcher" --workspace "$workspace" agent-start
+if ((portal_only == 0)); then
+  "$python_bin" "$launcher" --workspace "$workspace" agent-init
+  "$python_bin" "$launcher" --workspace "$workspace" agent-start
+fi

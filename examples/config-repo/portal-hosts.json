@@ -1,0 +1,4 @@
+{
+  "schema_version": 1,
+  "hosts": [{"id":"compute","title":"Neutral Docker worker","port_range":[20000,20999],"repositories":{"DEMO":{"demo":"/stand-mirrors/demo"}}}]
+}

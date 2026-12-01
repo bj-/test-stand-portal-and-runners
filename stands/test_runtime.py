@@ -58,6 +58,7 @@ class RuntimeTests(unittest.TestCase):
         self.envs = []
         self.failure = None
         self.config_mutation = None
+        self.port_address = "127.0.0.1:49123"
         patch = mock.patch.object(runtime.subprocess, "run", side_effect=self.docker)
         patch.start()
         self.addCleanup(patch.stop)
@@ -105,7 +106,7 @@ class RuntimeTests(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 0, json.dumps(config))
         if operation == "port":
             self.events.append("port")
-            return subprocess.CompletedProcess(argv, 0, "127.0.0.1:49123\n")
+            return subprocess.CompletedProcess(argv, 0, self.port_address + "\n")
         if operation == "run":
             event = "migrate" if "migrate" in argv else "seed" if "seed" in argv else "smoke"
         elif operation == "up":
@@ -166,6 +167,37 @@ class RuntimeTests(unittest.TestCase):
                 self.assertNotIn("stop", self.events)
                 self.assertNotIn("down", self.events)
                 self.assertTrue((self.root / state["attempts"][-1]["output_dir"]).is_dir())
+
+    def test_server_exposure_is_operator_selected_and_frozen_across_retry(self):
+        self.port_address = "192.0.2.21:49123"
+        exposure = {"bind_ip": "192.0.2.21", "advertise_host": "stand.example.invalid"}
+        state = runtime.run(self.root, exposure=exposure, temporary=True)
+        self.assertTrue(state["project_name"].startswith("temp-"))
+        self.assertEqual(state["output_bindings"], {"baseUrl": "http://stand.example.invalid:49123/"})
+        effective = stand.read_json(self.root / "runtime.effective.json")
+        self.assertEqual(effective["services"]["api"]["ports"][0]["host_ip"], exposure["bind_ip"])
+        with self.assertRaisesRegex(stand.StandError, "policy differs"):
+            runtime.run(self.root, retry=True)
+        runtime.stop(self.root)
+        again = runtime.run(self.root, retry=True, exposure=exposure, temporary=True)
+        self.assertEqual(again["project_name"], state["project_name"])
+        self.assertEqual(again["sources"], state["sources"])
+
+    def test_image_only_uses_exact_digests_and_never_invokes_build(self):
+        def immutable(config):
+            for service in config["services"].values():
+                del service["build"]
+                service["image"] = "registry.example.invalid/demo@sha256:" + "1" * 64
+        self.config_mutation = immutable
+        state = runtime.run(self.root, image_only=True)
+        self.assertNotIn("build", self.events)
+        self.assertEqual(state["attempts"][0]["stages"][0]["skipped"], "image-only")
+        self.assertTrue(all("--no-build" in argv for argv in self.commands if "up" in argv))
+
+    def test_image_only_rejects_a_build_context_and_does_not_start_a_container(self):
+        with self.assertRaisesRegex(stand.StandError, "immutable image digest"):
+            runtime.run(self.root, image_only=True)
+        self.assertFalse(self.events)
 
     def test_timeout_is_failure_logs_it_and_does_not_continue(self):
         self.failure = "timeout-migrate"

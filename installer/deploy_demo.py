@@ -28,7 +28,7 @@ def git(repo, *args):
     result = subprocess.run(["git", "-c", "core.hooksPath=" + os.devnull,
                              "-c", "commit.gpgsign=false", "-c", "user.name=Template Demo",
                              "-c", "user.email=demo@localhost", "-C", str(repo), *args],
-                            env=env, capture_output=True, text=True, timeout=60)
+                            env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
     if result.returncode:
         raise StandError("demo Git: " + result.stderr.strip())
     return result.stdout.strip()
@@ -99,6 +99,7 @@ def main(argv=None):
     parser.add_argument("--runner-ref")
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("--retry", action="store_true")
+    parser.add_argument("--temporary", action="store_true", default=os.getenv("STAND_TEMPORARY") == "1")
     parser.add_argument("--timeout", type=int, default=900)
     args = parser.parse_args(argv)
     try:
@@ -106,7 +107,8 @@ def main(argv=None):
         print("Snapshot: " + str(snapshot), flush=True)
         if not args.prepare_only:
             from stands.runtime import run
-            result = run(snapshot.parent, retry=args.retry, timeout=args.timeout)
+            options = {"temporary": True} if args.temporary else {}
+            result = run(snapshot.parent, retry=args.retry, timeout=args.timeout, **options)
             print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
         return 0
     except (StandError, OSError, ValueError, subprocess.SubprocessError) as exc:

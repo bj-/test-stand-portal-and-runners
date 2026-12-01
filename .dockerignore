@@ -1,0 +1,13 @@
+.git
+.agents
+.codex
+**/__pycache__
+**/.venv
+**/node_modules
+**/data
+**/results
+**/artifacts
+**/*.env
+**/*.pem
+**/*.key
+**/*.token

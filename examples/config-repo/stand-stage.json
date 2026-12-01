@@ -1,0 +1,5 @@
+{
+  "schema_version": 1, "target": "demo-stage", "environment": "stage", "profile_version": 1,
+  "runtime": "local", "workspace": "../work/demo-stage",
+  "template": "./template-stage.json", "catalog": "catalog.json", "request": "request-stage.json"
+}

@@ -39,7 +39,7 @@ def private_path(value, label, *, directory=False):
 
 def validate_config(value):
     stand.obj(value, ('schema_version', 'portal_url', 'token_file', 'host_id', 'work_root', 'catalogs'),
-              ('fetch', 'poll_seconds', 'timeout'), label='worker config')
+              ('fetch', 'poll_seconds', 'timeout', 'temporary'), label='worker config')
     stand.version(value['schema_version'], 'worker config')
     config = dict(value)
     url = urllib.parse.urlsplit(stand.string(config['portal_url'], 'portal_url'))
@@ -80,6 +80,8 @@ def validate_config(value):
     config.setdefault('fetch', False)
     if type(config['fetch']) is not bool:
         stand.fail('fetch: boolean required')
+    if 'temporary' in config and type(config['temporary']) is not bool:
+        stand.fail('temporary: boolean required')
     for key, default in (('poll_seconds', 2), ('timeout', 900)):
         config.setdefault(key, default)
         number = config[key]
@@ -365,8 +367,9 @@ class Worker:
             def progress(record):
                 self.logs(workspace)
                 self.progress(record)
+            optional = {'temporary': True} if self.config.get('temporary') else {}
             state = runtime.run(workspace, retry=retry, timeout=self.config['timeout'], ports=spec['ports'],
-                                progress=progress, cancel=self.checkpoint)
+                                progress=progress, cancel=self.checkpoint, **optional)
             self.check()
             self.logs(workspace)
             self.upload_artifacts(workspace, state, required=True)

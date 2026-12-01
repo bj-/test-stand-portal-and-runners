@@ -1,5 +1,9 @@
 # Развернуть портал и учебный стенд
 
+Это совместимая общая установка. Для отдельных ролей используйте [портал](portal/README.md),
+[stand-worker](agents/stand-worker/README.md) и [Docker-стенд](stands/docker/README.md).
+Старт без исходников портала доступен в [нейтральном примере](examples/quickstart/README.md).
+
 Скрипт устанавливает зависимости, поднимает портал с PostgreSQL, затем собирает
 учебное API с SQLite, выполняет миграцию, засев, healthcheck и HTTP smoke.
 Результаты smoke включают Allure HTML. Это запуск через CLI: учебный стенд пока

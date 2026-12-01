@@ -1,0 +1,40 @@
+x-runner: &runner
+  init: true
+  stop_grace_period: 15s
+  cpus: 1
+  mem_limit: 768m
+  extra_hosts: ["host.docker.internal:host-gateway"]
+  environment:
+    RUN_TARGET: ${RUN_TARGET}
+    RUN_ID: ${RUN_ID}
+    RUN_OUTPUT: /results
+    RUN_OPTIONS: ${RUN_OPTIONS}
+    RUN_OTLP_ENDPOINT: ${RUN_OTLP_ENDPOINT}
+    RUN_INFLUX_URL: ${RUN_INFLUX_URL}
+  volumes:
+    - type: bind
+      source: ${RUN_OUTPUT_DIR}
+      target: /results
+      bind: {create_host_path: false}
+
+services:
+  api:
+    <<: *runner
+    build: {context: .., dockerfile: runners/api/Dockerfile}
+  web:
+    <<: *runner
+    shm_size: 256m
+    build: {context: .., dockerfile: runners/web/Dockerfile}
+  mobile:
+    <<: *runner
+    build: {context: .., dockerfile: runners/mobile/Dockerfile}
+  k6:
+    <<: *runner
+    build: {context: .., dockerfile: runners/load/Dockerfile.k6}
+  jmeter:
+    <<: *runner
+    build: {context: .., dockerfile: runners/load/Dockerfile.jmeter}
+  report:
+    <<: *runner
+    build: {context: ../examples/template-demo, dockerfile: Dockerfile.report}
+    environment: {ALLURE_CONTAINER_PROFILE: runner}

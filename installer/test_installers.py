@@ -150,6 +150,15 @@ raise SystemExit(0)
                              if line.startswith("POSTGRES_PASSWORD="))
         self.assertNotIn(password_line.split("=", 1)[1].strip("'"), result.stdout + result.stderr)
 
+    def test_bash_portal_only_does_not_provision_or_launch_worker(self):
+        self.bash_fixture()
+        result = self.run_bash("--portal-only")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        entries = [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
+        self.assertFalse(any("agent-init" in entry or "agent-start" in entry for entry in entries))
+        self.assertFalse((self.workspace / "agent").exists())
+        self.assertTrue(any("admin-init" in entry for entry in entries))
+
     def test_bash_legacy_marker_cannot_bypass_admin_check_or_hide_failure(self):
         self.bash_fixture()
         self.assertEqual(self.run_bash().returncode, 0)

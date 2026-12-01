@@ -1,0 +1,9 @@
+services:
+  alloy:
+    networks:
+      default:
+      shared:
+networks:
+  shared:
+    external: true
+    name: ${OBS_SHARED_NETWORK:?Set the existing shared bridge name}
