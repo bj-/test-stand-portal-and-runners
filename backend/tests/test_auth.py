@@ -39,7 +39,7 @@ def signed_in(client: TestClient, session: Session, login: str, role: str) -> Te
 def test_personal_and_mutating_routes_require_login(client):
     # ТЗ гостевого доступа: только явно перечисленные предметные GET публичны.
     public_reads = {
-        "/api/health", "/api/auth/me", "/api/projects", "/api/runs", "/api/runs/{run_id}",
+        "/api/health", "/api/version", "/api/auth/me", "/api/projects", "/api/runs", "/api/runs/{run_id}",
         "/api/runs/{run_id}/report", "/api/runs/{run_id}/allure", "/api/runs/{base}/compare/{target}",
         "/api/projects/{code}/summaries", "/api/projects/{code}/summaries/{summary_id}",
         "/api/projects/{code}/summaries/{summary_id}/report", "/api/projects/{code}/summaries/{summary_id}/presentation",

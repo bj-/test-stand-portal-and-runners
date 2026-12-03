@@ -23,6 +23,8 @@ from urllib.parse import urlsplit
 
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
+STABLE_VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
+RELEASE_FIELDS = ("current_revision", "available_revision", "current_version", "available_version")
 POLICY_GENERATION = re.compile(r"[a-f0-9]{32}")
 TERMINAL = {"unchanged", "available", "succeeded", "failed", "recovery_required", "paused"}
 DANGEROUS = {"activating", "verifying", "rolling_back", "resuming"}
@@ -236,12 +238,14 @@ class Updater:
         self.active.append({key: request[key] for key in ("id", "action", "requested_by", "created_at")}
                            | {"started_at": now()})
 
+    def releases(self):
+        return {key: self.status[key] for key in RELEASE_FIELDS if key in self.status}
+
     def record_paused(self, request):
         operation = {key: request[key] for key in ("id", "action", "requested_by", "created_at")}
         timestamp = now()
         operation.update(phase="paused", message=PAUSED_MESSAGE, started_at=timestamp, finished_at=timestamp,
-                         current_revision=self.status.get("current_revision", ""),
-                         available_revision=self.status.get("available_revision", ""))
+                         **self.releases())
         atomic_json(self.state / "operations" / (operation["id"] + ".json"), operation)
 
     def phase(self, phase, message, finished=False):
@@ -255,9 +259,10 @@ class Updater:
                 self.attach(request)
         self.save_status(phase, message)
         for operation in self.active:
-            operation.update(phase=phase, message=message,
-                             current_revision=self.status.get("current_revision", ""),
-                             available_revision=self.status.get("available_revision", ""))
+            operation.update(phase=phase, message=message, **self.releases())
+            for field in ("current_version", "available_version"):
+                if field not in self.status:
+                    operation.pop(field, None)
             for field in ("failure_phase", "error_code"):
                 if field in self.status:
                     operation[field] = self.status[field]
@@ -309,6 +314,24 @@ class Updater:
         if not SHA.fullmatch(revision):
             raise UpdateError("Invalid fetched revision")
         return revision
+
+    def release_version(self, revision):
+        # VERSION is display metadata bound to the resolved commit. A legacy
+        # install may not have VERSION or may not exist in the fetched history.
+        if not SHA.fullmatch(revision):
+            return None
+        try:
+            version = self.git("show", f"{revision}:VERSION", capture=True)
+        except (UpdateError, UnicodeError):
+            return None
+        return version if len(version) <= 64 and STABLE_VERSION.fullmatch(version) else None
+
+    def describe_release(self, field, revision, version):
+        self.status[f"{field}_revision"] = revision
+        if version is None:
+            self.status.pop(f"{field}_version", None)
+        else:
+            self.status[f"{field}_version"] = version
 
     def export(self, revision):
         destination = self.work / "releases" / revision
@@ -374,9 +397,13 @@ class Updater:
             installed = self.adapter("current", json_output=True).get("revision", "")
             if not isinstance(installed, str) or installed and not SHA.fullmatch(installed):
                 raise UpdateError("Invalid installed revision")
-            self.status["current_revision"] = installed
+            if installed != self.status.get("current_revision"):
+                self.describe_release("current", installed, None)
             candidate = self.fetch()
-            self.status.update(available_revision=candidate, last_checked_at=now())
+            version = self.release_version(candidate)
+            self.describe_release("available", candidate, version)
+            self.describe_release("current", installed, version if installed == candidate else self.release_version(installed))
+            self.status["last_checked_at"] = now()
             if blocked:
                 self.phase("recovery_required", "Source checked; manual recovery is still required", finished=True)
                 return
@@ -428,7 +455,7 @@ class Updater:
             self.phase("resuming", "Resuming workload admission")
             admission_reopening = True
             self.adapter("resume")
-            self.status["current_revision"] = candidate
+            self.describe_release("current", candidate, version)
             self.internal.pop("failed_revision", None)
             atomic_json(self.work / "worker.json", self.internal)
             self.phase("succeeded", "Update completed", finished=True)
@@ -517,7 +544,7 @@ class Updater:
         if not isinstance(revision, str) or not SHA.fullmatch(revision):
             raise UpdateError("A valid installed revision is required")
         self.adapter("resume")
-        self.status["current_revision"] = revision
+        self.describe_release("current", revision, self.release_version(revision))
         self.internal.pop("recovery_required", None)
         self.internal.pop("failure_phase", None)
         self.status.pop("failure_phase", None)

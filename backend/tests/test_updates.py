@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 
-from portal import auth, jobs, update_control
+from portal import auth, jobs, update_control, updates
 from portal.models import Job
 from test_jobs import agent, claim, installation, run_request, session, user, web
 
@@ -59,11 +59,37 @@ def test_anonymous_requests_require_login(web, control):
 
 def test_disabled_and_missing_operations(web, session, monkeypatch):
     monkeypatch.delenv("PORTAL_UPDATE_DIR", raising=False)
+    monkeypatch.setattr(updates, "get_version_info", lambda: {"release": "0.4.2"})
     client = user(web, session, "root", "admin")
-    assert client.get("/api/admin/updates").json()["enabled"] is False
+    status = client.get("/api/admin/updates").json()
+    assert status["enabled"] is False and status["current_version"] == "0.4.2"
     assert client.post("/api/admin/updates/check").status_code == 503
     assert client.post("/api/admin/updates/apply").status_code == 503
     assert client.put("/api/admin/updates/policy", json={"paused": True}).status_code == 503
+
+
+def test_versions_and_revisions_remain_separate_in_status_and_operations(web, session, control, monkeypatch):
+    monkeypatch.setattr(updates, "get_version_info", lambda: {"release": "0.4.2"})
+    client = user(web, session, "root", "admin")
+    identifier = str(uuid4())
+    data = {"phase": "available", "current_version": "0.4.1", "available_version": "0.5.0",
+            "current_revision": "a" * 40, "available_revision": "b" * 40}
+    paths = ("/api/admin/updates", f"/api/admin/updates/{identifier}")
+    files = (control / "status.json", control / "operations" / f"{identifier}.json")
+    for file in files:
+        update_control.atomic_json(file, data)
+    for path in paths:
+        result = client.get(path).json()
+        assert all(result[key] == value for key, value in data.items())
+    for invalid in ("secret", "a" * 40, "v1.2.3", "01.2.3", "1.2.3-rc.1", "1.2.3\n", 123, None):
+        for file in files:
+            update_control.atomic_json(file, {**data, "current_version": invalid, "available_version": invalid})
+        status = client.get(paths[0]).json()
+        operation = client.get(paths[1]).json()
+        assert status["current_version"] == "0.4.2"
+        assert "current_version" not in operation
+        assert "available_version" not in status and "available_version" not in operation
+        assert status["available_revision"] == operation["available_revision"] == "b" * 40
 
 
 def test_admin_can_pause_and_resume_installation_only_with_supported_worker(web, session, control):

@@ -77,7 +77,7 @@ class UpdaterTests(unittest.TestCase):
         self.git("init", "-b", "main")
         self.git("config", "user.email", "updater@example.invalid")
         self.git("config", "user.name", "Updater Test")
-        self.first = self.commit("first")
+        self.first = self.commit("first", "0.3.0")
         self.config = module.Config(dict(repository=str(self.repo), ref="refs/heads/main",
                                          state_dir=str(self.root / "state"), work_dir=str(self.root / "work"),
                                          adapter=[sys.executable, "fake-adapter"], poll_seconds=1,
@@ -94,9 +94,14 @@ class UpdaterTests(unittest.TestCase):
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         return result.stdout.decode().strip()
 
-    def commit(self, contents):
+    def commit(self, contents, version=None):
         (self.repo / "content.txt").write_text(contents)
-        self.git("add", "content.txt")
+        version_path = self.repo / "VERSION"
+        if version is None:
+            version_path.unlink(missing_ok=True)
+        else:
+            version_path.write_text(version, encoding="utf-8")
+        self.git("add", "-A")
         self.git("commit", "-m", contents)
         return self.git("rev-parse", "HEAD")
 
@@ -120,25 +125,46 @@ class UpdaterTests(unittest.TestCase):
         request = self.request()
         self.updater.execute(request)
         self.assertEqual(self.result(request)["phase"], "unchanged")
+        self.assertEqual(self.result(request)["current_version"], "0.3.0")
+        self.assertEqual(self.result(request)["available_version"], "0.3.0")
         self.assertEqual(self.adapter.calls, ["current"])
 
     def test_update_orders_backup_activation_and_retains_source(self):
-        second = self.commit("second")
+        second = self.commit("second", "0.4.0")
         request = self.request()
         self.updater.execute(request)
         self.assertEqual(self.adapter.calls, ["current", "prepare", "drain", "backup", "activate", "health", "resume"])
         self.assertEqual(self.result(request)["phase"], "succeeded")
         self.assertEqual(self.updater.status["current_revision"], second)
+        self.assertEqual(self.result(request)["current_version"], "0.4.0")
+        self.assertEqual(self.result(request)["available_version"], "0.4.0")
         self.assertEqual((self.config.work_dir / "releases" / second / "content.txt").read_text(), "second")
         self.assertEqual((self.repo / "content.txt").read_text(), "second")
         self.assertFalse(self.adapter.maintenance)
 
     def test_check_does_not_apply_even_with_auto_apply_enabled(self):
-        self.commit("second")
+        self.commit("second", "0.4.0")
         request = self.request("check")
         self.updater.execute(request)
         self.assertEqual(self.result(request)["phase"], "available")
+        self.assertEqual(self.result(request)["current_version"], "0.3.0")
+        self.assertEqual(self.result(request)["available_version"], "0.4.0")
         self.assertEqual(self.adapter.calls, ["current"])
+
+    def test_missing_or_invalid_metadata_is_optional_and_never_stale(self):
+        self.commit("release", "0.4.0")
+        self.updater.execute(self.request("check"))
+        for index, invalid in enumerate([None, "01.4.0", "0.4.0\nprivate notes", "a" * 360]):
+            with self.subTest(invalid=invalid):
+                sha = self.commit(f"candidate {index}", invalid)
+                request = self.request()
+                self.updater.execute(request)
+                result = self.result(request)
+                self.assertEqual(result["phase"], "succeeded")
+                self.assertEqual(result["current_revision"], sha)
+                for state in (result, self.updater.status):
+                    self.assertNotIn("current_version", state)
+                    self.assertNotIn("available_version", state)
 
     def test_pause_survives_restart_and_keeps_manual_check(self):
         second = self.commit("second")
@@ -407,8 +433,9 @@ class UpdaterTests(unittest.TestCase):
     def test_status_and_operation_expose_only_contract_fields(self):
         request = self.request()
         self.updater.execute(request)
-        self.assertLessEqual(set(self.result(request)), {"id", "action", "requested_by", "created_at", "started_at", "finished_at", "phase", "message", "current_revision", "available_revision", "failure_phase", "error_code"})
-        self.assertLessEqual(set(self.updater.status), {"enabled", "pause_supported", "current_revision", "available_revision", "last_checked_at", "phase", "message", "last_operation_id", "updated_at", "failure_phase", "error_code"})
+        versions = {"current_revision", "available_revision", "current_version", "available_version"}
+        self.assertLessEqual(set(self.result(request)), versions | {"id", "action", "requested_by", "created_at", "started_at", "finished_at", "phase", "message", "failure_phase", "error_code"})
+        self.assertLessEqual(set(self.updater.status), versions | {"enabled", "pause_supported", "last_checked_at", "phase", "message", "last_operation_id", "updated_at", "failure_phase", "error_code"})
 
     @unittest.skipUnless(os.name == "posix", "Unix filesystem permissions")
     def test_export_source_readable_by_unprivileged_agents_under_restrictive_umask(self):

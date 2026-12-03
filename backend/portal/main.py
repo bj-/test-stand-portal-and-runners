@@ -21,6 +21,7 @@ from .importer import sync_project
 from .models import Bug, Run, TestResult
 from .project_summaries import router as project_summaries_router
 from .registry import RegistryError, load_registry
+from .version_info import get_version_info
 
 
 @asynccontextmanager
@@ -34,7 +35,8 @@ async def lifespan(_app: FastAPI):
         await expiration
 
 
-app = FastAPI(title="Test Portal", version="0.3.0", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+app = FastAPI(title="Test Portal", version=get_version_info()["modules"]["portal-api"],
+              docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
 
 @app.exception_handler(RegistryError)
@@ -218,6 +220,11 @@ def _main_stands(query):
 @app.get("/api/health")
 def health() -> dict:
     return {"status": "ok"}
+
+
+@app.get("/api/version")
+def version() -> dict:
+    return get_version_info()
 
 
 @api.get("/openapi.json", include_in_schema=False)

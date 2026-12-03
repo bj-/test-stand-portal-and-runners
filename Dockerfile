@@ -10,6 +10,7 @@ RUN npm run build
 FROM ${BASE_REGISTRY}/python:3.12-slim
 RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 WORKDIR /app/backend
+COPY versions.json /app/versions.json
 COPY backend/ ./
 RUN pip install --no-cache-dir .
 COPY --from=ui /ui/dist /app/frontend/dist

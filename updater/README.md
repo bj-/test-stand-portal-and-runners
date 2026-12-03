@@ -89,8 +89,11 @@ helper и SSH-конфигурация хоста; интерактивные Gi
 
 Операция содержит только `id`, `action`, `requested_by`, `created_at`,
 `started_at`, `finished_at` (для завершённой операции), `phase`, `message`,
-`current_revision`, `available_revision`. `status.json` содержит только `enabled`,
-`current_revision`, `available_revision`, `last_checked_at`, `phase`, `message`,
+`current_revision`, `available_revision`. При известном номере выпуска передаются
+`current_version` и `available_version` в формате `MAJOR.MINOR.PATCH` из файла
+`VERSION` соответствующего Git-коммита. Сравнение и выбор ревизий по-прежнему
+выполняются по SHA. Отсутствующий или некорректный номер не блокирует обновление.
+`status.json` содержит `enabled`, поля версии и ревизии, `last_checked_at`, `phase`, `message`,
 `last_operation_id`, `updated_at`, `pause_supported`. При ошибке дополнительно присутствуют
 `failure_phase` (исходный этап ошибки до rollback) и `error_code`
 (`command_timeout` или `update_failed`). При новой неблокированной операции эти

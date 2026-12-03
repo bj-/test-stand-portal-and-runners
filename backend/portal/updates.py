@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, StrictBool
 
 from .auth import ADMIN, UPDATER, Principal, require
 from .update_control import atomic_json, control_dir, maintenance_active
+from .version_info import get_version_info, valid_version
 
 router = APIRouter(prefix="/api/admin/updates", dependencies=[Depends(require(ADMIN, UPDATER))])
 PHASE_MESSAGES = {
@@ -75,6 +76,9 @@ def _policy(directory: Path) -> tuple[bool, str | None]:
 
 def _public(data: dict) -> dict:
     result = {key: value[:200] for key, value in data.items() if key in FIELDS and isinstance(value, str)}
+    for key in ("current_version", "available_version"):
+        if valid_version(data.get(key)):
+            result[key] = data[key]
     for key in ("current_revision", "available_revision"):
         if key in result and not REVISION.fullmatch(result[key]):
             result.pop(key)
@@ -97,10 +101,13 @@ def status():
     directory = control_dir()
     if directory is None:
         return {"enabled": False, "pause_supported": False, "paused": False,
-                "phase": "disabled", "message": PHASE_MESSAGES["disabled"], "maintenance": False}
+                "phase": "disabled", "message": PHASE_MESSAGES["disabled"], "maintenance": False,
+                "current_version": get_version_info()["release"]}
     data = _read(directory / "status.json") or {"phase": "idle"}
     paused, _ = _policy(directory)
-    return {**_public(data), "enabled": bool(data.get("enabled", True)),
+    public = _public(data)
+    public.setdefault("current_version", get_version_info()["release"])
+    return {**public, "enabled": bool(data.get("enabled", True)),
             "pause_supported": data.get("pause_supported") is True, "paused": paused,
             "maintenance": maintenance_active()}
 
