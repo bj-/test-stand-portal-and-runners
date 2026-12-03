@@ -72,7 +72,7 @@ export function StandPower({ project, stand, me, disabled = false, onRefresh, on
   }
   const journal = queued ?? (serverActive || stand.power_status === "failed" ? stand.power_job_id : null) ?? activeJob?.id;
   return <span className="stand-power" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()} onKeyUp={(event) => event.stopPropagation()}>
-    {allowed.map((action) => <button type="button" className={`secondary stand-power-button${action === "stop" ? " danger" : ""}`} key={action}
+    {allowed.map((action) => <button type="button" className={`secondary stand-power-button${action === "stop" ? " danger" : action === "start" ? " stand-power-start" : ""}`} key={action}
       title={LABELS[action]} aria-label={LABELS[action]} onClick={() => action === "stop" ? setConfirmStop(true) : void change(action)}>
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="currentColor">
         {action === "stop" ? <rect x="5" y="5" width="14" height="14" rx="1" />

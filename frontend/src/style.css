@@ -455,5 +455,7 @@ textarea.data-json { resize: vertical; min-height: 100px; padding: 8px; }
 /* Controls remain reachable while a stand card is collapsed. */
 .stand-power { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 button.stand-power-button { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 7px; }
+button.stand-power-start { color: var(--good-ink); }
+button.stand-power-start:hover { border-color: var(--good-ink); }
 .stand-power-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .stand-power-error { color: var(--critical-ink); font-size: 14px; max-width: 38em; }
