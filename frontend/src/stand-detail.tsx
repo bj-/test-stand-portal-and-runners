@@ -7,6 +7,7 @@ import { ConfirmDialog } from "./confirm";
 import { StandPower } from "./stand-power";
 import { StandActions } from "./stands";
 import { CommitDate, CommitRef, NewCommits } from "./stand-revisions";
+import { standJobsUrl } from "./jobs";
 import "./stand-detail.css";
 
 const ACTIVE = new Set(["pending", "queued", "running", "creating", "waiting", "building", "deploying", "checking"]);
@@ -209,7 +210,10 @@ function StandDetail({ me, project, id }: { me: Me; project: string; id: string 
   }
 
   return <div className="stand-detail">
-    <p className="links"><Link to="/stands">← Стенды</Link></p>
+    <p className="links">
+      <Link to="/stands">← Стенды</Link>
+      {instance && !me.is_guest && <Link to={standJobsUrl(project, instance.id)}>Задачи стенда</Link>}
+    </p>
     <header className="page-head">
       <h1>{instance?.name ?? "Состояние стенда"}</h1>
       {instance && data.stand && !removed && !deletionActive && <StandPower project={project}

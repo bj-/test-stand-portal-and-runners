@@ -13,7 +13,7 @@ from portal import auth, jobs
 from portal import help as help_module
 from portal.db import get_session
 from portal.main import app
-from portal.models import Base, Job, Project, Run
+from portal.models import Base, Job, Project, Run, StandInstance
 
 PASSWORD = "длинный-пароль-1"
 SUITE = "suites/Orders/smoke.yaml"
@@ -166,6 +166,72 @@ def test_job_times_are_marked_as_utc(web, session):
     assert created.endswith("Z")
 
 
+def history_job(session, project, kind, target, *, stand=None):
+    row = Job(project=project, kind=kind, target=target, title="Историческая задача", created_by="ann",
+              created=auth.now(), status="done", spec={"stand": stand, "internal": True})
+    session.add(row)
+    session.flush()
+    return row.id
+
+
+def test_job_filters_use_saved_stand_before_paging(web, session):
+    client = user(web, session, "ann", "viewer")
+    session.add(Project(code="MOB", title="Мобилка"))
+    old = history_job(session, "ACME", "run", "old-env", stand="dev")
+    managed = history_job(session, "ACME", "run", "stand-abc", stand="stand-abc")
+    control = history_job(session, "ACME", "stand-control", "dev")
+    other_project = history_job(session, "MOB", "run", "old-env", stand="dev")
+    no_stand = history_job(session, "ACME", "run", "dev")
+    session.commit()
+
+    def listing(**params):
+        response = client.get("/api/jobs", params=params)
+        assert response.status_code == 200
+        payload = response.json()
+        assert all("spec" not in row for row in payload["items"])
+        return payload["total"], [(row["id"], row["stand"]) for row in payload["items"]]
+
+    assert listing() == (5, [(no_stand, None), (other_project, "dev"), (control, "dev"),
+                             (managed, "stand-abc"), (old, "dev")])
+    assert listing(project="ACME") == (4, [(no_stand, None), (control, "dev"), (managed, "stand-abc"), (old, "dev")])
+    assert listing(stand="dev") == (3, [(other_project, "dev"), (control, "dev"), (old, "dev")])
+    assert listing(project="ACME", stand="dev", limit=1) == (2, [(control, "dev")])
+    assert listing(project="ACME", stand="dev", limit=1, offset=1) == (2, [(old, "dev")])
+    assert listing(project="ACME", stand="dev", limit=1, offset=2) == (2, [])
+    assert listing(project="ACME", stand="dev", kind="run") == (1, [(old, "dev")])
+    assert listing(stand="stand-abc") == (1, [(managed, "stand-abc")])
+    assert listing(stand="old-env") == (0, [])
+
+
+def test_job_filter_choices_include_empty_and_deleted_stands(web, session, monkeypatch, installation):
+    client = user(web, session, "ann", "viewer")
+    session.add(StandInstance(id="stand-abc", project="ACME", name="Удаленный стенд",
+                              template_key="demo", template_version="1", owner_login="ann",
+                              target_host="host", profile="laptop", deleted_at=auth.now()))
+    deleted = history_job(session, "ACME", "stand-delete", "stand-abc")
+    history_job(session, "ACME", "run", "old-env", stand="old-stand")
+    history_job(session, "ACME", "run", "main")
+    session.commit()
+
+    def choices():
+        response = client.get("/api/jobs/filters")
+        assert response.status_code == 200
+        return {row["code"]: row for row in response.json()}
+
+    assert choices() == {
+        "ACME": {"code": "ACME", "title": "Acme", "stands": [
+            {"id": "dev", "title": "Стенд dev", "historical": False},
+            {"id": "old-stand", "title": "old-stand", "historical": True},
+            {"id": "stand-abc", "title": "Удаленный стенд", "historical": True},
+        ]},
+        "MOB": {"code": "MOB", "title": "Мобилка", "stands": []},
+    }
+    assert client.get("/api/jobs", params={"project": "ACME", "stand": "dev"}).json() == {"total": 0, "items": []}
+    assert client.get("/api/jobs", params={"project": "ACME", "stand": "stand-abc"}).json()["items"][0]["id"] == deleted
+    monkeypatch.setenv("PORTAL_PROJECTS", str(installation / "missing.yaml"))
+    assert [item["id"] for item in choices()["ACME"]["stands"]] == ["old-stand", "stand-abc"]
+
+
 def test_catalog_lists_suites_and_allowed_environments(web, session):
     catalog = user(web, session, "ann", "viewer").get("/api/projects/ACME/catalog").json()
     assert catalog["environments"] == ["dev", "main"]
@@ -182,6 +248,7 @@ def test_llm_token_cannot_start_or_read_jobs(web, session):
     client.headers["Authorization"] = f"Bearer {auth.create_token(session, 'llm-1', 'llm')}"
     assert client.post("/api/jobs", json=run_request()).status_code == 403
     assert client.get("/api/jobs").status_code == 403
+    assert client.get("/api/jobs/filters").status_code == 403
 
 
 @pytest.mark.parametrize("body", [

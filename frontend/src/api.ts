@@ -117,6 +117,9 @@ export type Job = {
   batch_id: string | null;
 };
 export type JobDetail = Job & { log: string };
+export type JobListItem = Job & { stand: string | null };
+export type JobStandFilter = { id: string; title: string; historical: boolean };
+export type JobProjectFilter = Project & { stands: JobStandFilter[] };
 export type JobBatch = { id: string; project: string; created_by: string; created: string; total: number; finished: number; status: string; counts: { queued: number; running: number; done: number; failed: number; cancelled: number }; jobs: Job[] };
 
 export type StandAction = { name: string; title: string; destructive: boolean; allowed: boolean };

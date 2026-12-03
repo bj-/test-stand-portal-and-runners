@@ -7,15 +7,15 @@ from pathlib import Path
 from uuid import uuid4
 
 import yaml
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from .auth import AGENT, USER_ROLES, Principal, now, require, require_permission, require_read
 from .config import ProjectConfig, StandConfig, artifacts_dir
 from .db import get_session
-from .models import ApiToken, Job, JobLog, StandBuild, StandInstance
+from .models import ApiToken, Job, JobLog, Project, StandBuild, StandInstance
 from .permissions import JOB_CANCEL_ANY, JOB_CANCEL_OWN, RUN_CREATE, RUN_DESTRUCTIVE
 from .registry import RegistryError, load_registry
 from .stand_contract import DATA_CAPABILITY, INPUTS_CAPABILITY, LIVENESS_CAPABILITY, LIVENESS_STAGE
@@ -36,6 +36,12 @@ ARTIFACTS = {"allure-report.html"}
 MAX_ARTIFACT = 64 * 1024 * 1024
 JOB_STATES = ("queued", "running", "done", "failed", "cancelled")
 TERMINAL_STATES = ("done", "failed", "cancelled")
+# У прогонов target может быть именем окружения. Для истории берем сохраненную
+# при постановке привязку, даже если окружение уже перенесли на другой стенд.
+JOB_STAND = case(
+    (Job.kind == "run", Job.spec["stand"].as_string()),
+    (Job.kind.in_(("stand", "stand-build", "stand-delete", "stand-control")), Job.target),
+)
 # Единая короткая секция выдачи между всеми процессами портала (не блокировка исполнения).
 CLAIM_LOCK_NAMESPACE = 0x54504F52
 CLAIM_LOCK_KEY = 1
@@ -133,9 +139,25 @@ class JobDetail(JobOut):
     log: str
 
 
+class JobListItem(JobOut):
+    stand: str | None
+
+
 class JobPage(BaseModel):
     total: int
-    items: list[JobOut]
+    items: list[JobListItem]
+
+
+class JobStandFilter(BaseModel):
+    id: str
+    title: str
+    historical: bool = False
+
+
+class JobProjectFilter(BaseModel):
+    code: str
+    title: str
+    stands: list[JobStandFilter]
 
 
 class JobBatchOut(BaseModel):
@@ -486,12 +508,48 @@ def _smoke_after(session: Session, job: Job) -> None:
 
 
 @router.get("/jobs", response_model=JobPage, dependencies=[people])
-def jobs(project: str | None = None, limit: int = 100, session: Session = Depends(get_session)):
-    query = select(Job)
+def jobs(project: str | None = None, stand: str | None = None, kind: str | None = None,
+         limit: int = Query(100, ge=1), offset: int = Query(0, ge=0),
+         session: Session = Depends(get_session)):
+    filters = []
     if project:
-        query = query.where(Job.project == project)
-    total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
-    return JobPage(total=total, items=session.scalars(query.order_by(Job.id.desc()).limit(min(limit, 200))).all())
+        filters.append(Job.project == project)
+    if stand:
+        filters.append(JOB_STAND == stand)
+    if kind:
+        filters.append(Job.kind == kind)
+    total = session.scalar(select(func.count()).select_from(Job).where(*filters)) or 0
+    query = select(Job, JOB_STAND).where(*filters).order_by(Job.id.desc()).limit(min(limit, 200)).offset(offset)
+    return JobPage(total=total, items=[
+        JobListItem(**JobOut.model_validate(job).model_dump(), stand=stand_id)
+        for job, stand_id in session.execute(query)
+    ])
+
+
+@router.get("/jobs/filters", response_model=list[JobProjectFilter], dependencies=[people])
+def job_filters(session: Session = Depends(get_session)):
+    """Имена из каталога и истории. Действующие стенды доступны даже без задач."""
+    try:
+        registry = load_registry(session)
+        projects = {item["code"]: item["title"] for item in registry.summaries}
+        stands = {code: {stand.name: JobStandFilter(id=stand.name, title=stand.title) for stand in project.stands}
+                  for code, project in registry.projects.items()}
+    except RegistryError:
+        projects = {code: title for code, title in session.execute(select(Project.code, Project.title))}
+        stands = {}
+    history = select(Job.project, JOB_STAND.label("stand")).distinct().subquery()
+    query = select(history.c.project, history.c.stand, StandInstance.name).outerjoin(
+        StandInstance, (StandInstance.project == history.c.project) & (StandInstance.id == history.c.stand),
+    ).where(history.c.stand.is_not(None), history.c.stand != "")
+    for code, stand_id, title in session.execute(query):
+        projects.setdefault(code, code)
+        stands.setdefault(code, {}).setdefault(
+            stand_id, JobStandFilter(id=stand_id, title=title or stand_id, historical=True),
+        )
+    return [JobProjectFilter(
+        code=code, title=title,
+        stands=sorted(stands.get(code, {}).values(), key=lambda item: (item.historical, item.title.casefold(), item.id)),
+    ) for code, title in sorted(projects.items(), key=lambda item: (item[1].casefold(), item[0]))]
 
 
 @router.get("/jobs/{job_id}", response_model=JobDetail, dependencies=[people])

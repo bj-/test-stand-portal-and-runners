@@ -124,6 +124,13 @@ th, td { padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align
 tbody tr:last-child td { border-bottom: 0; }
 td.wide { min-width: 280px; overflow-wrap: anywhere; }
 
+.job-filters, .job-results { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-bottom: 12px; }
+.job-filters { align-items: end; }
+.job-filters .check, .job-filters > a { align-self: center; }
+.job-filter-select { display: grid; gap: 4px; min-width: min(10rem, 100%); max-width: 100%; }
+.job-filter-select select { min-width: 0; }
+.job-results { align-items: center; justify-content: space-between; }
+
 .tag {
   display: inline-block;
   font-size: 12.5px;

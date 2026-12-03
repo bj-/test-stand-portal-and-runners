@@ -46,7 +46,7 @@ def test_personal_and_mutating_routes_require_login(client):
         "/api/bugs", "/api/bugs/{bug_id}", "/api/stats", "/api/help", "/api/help/pages/{slug}",
         "/api/projects/{code}/stands", "/api/projects/{code}/catalog", "/api/projects/{code}/catalog/tests",
         "/api/projects/{code}/catalog/branches", "/api/projects/{code}/catalog/test-ids",
-        "/api/jobs", "/api/jobs/{job_id}", "/api/job-batches/{batch_id}",
+        "/api/jobs", "/api/jobs/filters", "/api/jobs/{job_id}", "/api/job-batches/{batch_id}",
     }
     checked = 0
     for path, methods in get_openapi(title="t", version="1", routes=app.routes)["paths"].items():
@@ -58,6 +58,7 @@ def test_personal_and_mutating_routes_require_login(client):
                 checked += 1
     assert checked >= 15
     assert client.get("/api/health").status_code == 200
+    assert client.get("/api/jobs/filters").status_code == 200
 
 
 def test_only_api_schema_is_public_to_viewer(client):

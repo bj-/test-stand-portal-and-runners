@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { getJson, permits, sendJson, type Catalog, type TestCatalog, type Job, type JobDetail, type JobBatch, type Me, type Project } from "./api";
+import { getJson, permits, sendJson, type Catalog, type TestCatalog, type Job, type JobDetail, type JobBatch, type JobListItem, type JobProjectFilter, type JobStandFilter, type Me, type Project } from "./api";
 import { Loaded, formatDate, useLoad } from "./common";
 import { ConfirmDialog } from "./confirm";
 import { TestTree } from "./test-tree";
@@ -227,39 +227,138 @@ export function BatchPage() {
   </>}</Loaded>;
 }
 
+const JOB_PAGE_SIZE = 50;
+
+function jobParams(project: string, stand: string, onlyRuns: boolean) {
+  const result = new URLSearchParams();
+  if (project) result.set("project", project);
+  if (stand) result.set("stand", stand);
+  if (onlyRuns) result.set("kind", "run");
+  return result;
+}
+
+export function standJobsUrl(project: string, stand: string) {
+  return `/jobs?${jobParams(project, stand, false)}`;
+}
+
+function standFilterTitle(stand: JobStandFilter) {
+  if (!stand.historical) return stand.title;
+  const suffix = stand.title === stand.id ? "" : ` ${stand.id.slice(-8)}`;
+  return `${stand.title} · архив${suffix}`;
+}
+
 export function JobsPage({ canRun }: { canRun: boolean }) {
-  const state = usePolling<{ total: number; items: Job[] }>("/api/jobs", (page) => !page.items.some((j) => active(j.status)));
+  const [params, setParams] = useSearchParams();
+  const filters = useLoad(() => getJson<JobProjectFilter[]>("/api/jobs/filters"), []);
+  const project = params.get("project") ?? "";
+  const stand = params.get("stand") ?? "";
+  const onlyRuns = params.get("kind") === "run";
+  const requestedPage = Number(params.get("page") ?? 1);
+  const page = Number.isSafeInteger(requestedPage) && requestedPage >= 1
+    && requestedPage < Number.MAX_SAFE_INTEGER / JOB_PAGE_SIZE ? requestedPage : 1;
+  const projects = filters.data ?? [];
+  const standOptions = projects.filter((item) => !project || item.code === project).flatMap((item) =>
+    item.stands.map((entry) => ({
+      stand: entry.id, project: item.code, value: JSON.stringify([item.code, entry.id]),
+      title: project ? standFilterTitle(entry) : `${item.title} · ${standFilterTitle(entry)}`,
+    })),
+  );
+  const matches = standOptions.filter((option) => option.stand === stand);
+  const selectedStand = matches.length === 1 ? matches[0].value : stand;
+  const query = jobParams(project, stand, onlyRuns);
+  const filtered = query.toString() !== "";
+  const offset = (page - 1) * JOB_PAGE_SIZE;
+  const request = new URLSearchParams(query);
+  request.set("limit", String(JOB_PAGE_SIZE));
+  if (offset) request.set("offset", String(offset));
+  const url = `/api/jobs?${request}`;
   return (
     <>
       <header className="page-head">
         <h1>Задачи</h1>
         {canRun && <Link className="button" to="/start">Запустить прогон</Link>}
       </header>
-      <Loaded state={state}>
-        {(page) =>
-          page.items.length === 0 ? <p className="message">Задач пока нет</p> : (
-            <div className="table-wrap">
-              <table>
-                <thead><tr><th>№</th><th>Задача</th><th>Состояние</th><th>Длительность</th><th>Создана</th><th>Кто</th><th>Прогон</th></tr></thead>
-                <tbody>
-                  {page.items.map((job) => (
-                    <tr key={job.id}>
-                      <td><Link to={`/jobs/${job.id}`}>{job.id}</Link></td>
-                      <td className="wide">{job.title}{job.batch_id && <> · <Link to={`/batches/${job.batch_id}`}>пакет</Link></>}</td>
-                      <td className="nowrap"><Status value={job.status} /></td>
-                      <td className="nowrap"><JobDuration job={job} /></td>
-                      <td className="nowrap">{formatDate(job.created)}</td>
-                      <td>{job.created_by}</td>
-                      <td>{job.run_id ? <Link to={`/runs/${job.run_id}`}>открыть</Link> : "-"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )
-        }
-      </Loaded>
+      <div className="job-filters" role="group" aria-label="Фильтры задач">
+        <label className="job-filter-select">Проект
+          <select value={project} onChange={(e) => setParams(jobParams(e.target.value, "", onlyRuns))}>
+            <option value="">Все проекты</option>
+            {project && !projects.some((item) => item.code === project) && <option value={project}>{project}</option>}
+            {projects.map((item) => <option key={item.code} value={item.code}>{item.title}</option>)}
+          </select>
+        </label>
+        <label className="job-filter-select">Стенд
+          <select value={selectedStand} onChange={(e) => {
+            const choice = standOptions.find((option) => option.value === e.target.value);
+            setParams(jobParams(choice?.project ?? project, choice?.stand ?? "", onlyRuns));
+          }}>
+            <option value="">Все стенды</option>
+            {stand && matches.length !== 1 && <option value={stand}>{stand}{matches.length > 1 ? " · все проекты" : ""}</option>}
+            {standOptions.map((option) => <option key={option.value} value={option.value}>{option.title}</option>)}
+          </select>
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={onlyRuns} onChange={(e) => setParams(jobParams(project, stand, e.target.checked))} />
+          Только прогоны
+        </label>
+        {filtered && <Link to="/jobs">Сбросить фильтры</Link>}
+      </div>
+      {filters.error && <p className="sub" role="status">Варианты фильтров недоступны. Список задач можно открыть по сохраненной ссылке.</p>}
+      <JobsTable key={url} url={url} query={query} filtered={filtered} page={page} offset={offset} projects={projects} />
     </>
+  );
+}
+
+function JobsTable({ url, query, filtered, page, offset, projects }: {
+  url: string; query: URLSearchParams; filtered: boolean; page: number; offset: number; projects: JobProjectFilter[];
+}) {
+  const state = usePolling<{ total: number; items: JobListItem[] }>(url, (data) => !data.items.some((job) => active(job.status)));
+  const projectByCode = new Map(projects.map((item) => [item.code, item]));
+  function pageUrl(target: number) {
+    const next = new URLSearchParams(query);
+    if (target > 1) next.set("page", String(target));
+    return next.toString() ? `/jobs?${next}` : "/jobs";
+  }
+  return (
+    <Loaded state={state}>
+      {(data) => data.total === 0 ? (
+        <p className="message">{filtered ? "По выбранным фильтрам задач нет" : "Задач пока нет"}</p>
+      ) : data.items.length === 0 ? (
+        <p className="message">На этой странице задач нет. <Link to={pageUrl(1)}>К началу списка</Link></p>
+      ) : (
+        <>
+          <div className="job-results">
+            <span className="sub" role="status">Показано {offset + 1}–{offset + data.items.length} из {data.total}</span>
+            {data.total > JOB_PAGE_SIZE && <nav className="links" aria-label="Страницы задач">
+              {page > 1 && <Link to={pageUrl(page - 1)}>← Новее</Link>}
+              {offset + data.items.length < data.total && <Link to={pageUrl(page + 1)}>Старее →</Link>}
+            </nav>}
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>№</th><th>Задача</th><th>Состояние</th><th>Длительность</th><th>Создана</th><th>Кто</th><th>Отчет</th></tr></thead>
+              <tbody>
+                {data.items.map((job) => {
+                  const project = projectByCode.get(job.project);
+                  const stand = project?.stands.find((item) => item.id === job.stand);
+                  return <tr key={job.id}>
+                    <td><Link to={`/jobs/${job.id}`}>{job.id}</Link></td>
+                    <td className="wide">
+                      {job.title}{job.batch_id && <> · <Link to={`/batches/${job.batch_id}`}>пакет</Link></>}
+                      <div className="sub">{project?.title ?? job.project}{job.stand && <> · {stand ? standFilterTitle(stand) : job.stand}</>}</div>
+                    </td>
+                    <td className="nowrap"><Status value={job.status} /></td>
+                    <td className="nowrap"><JobDuration job={job} /></td>
+                    <td className="nowrap">{formatDate(job.created)}</td>
+                    <td>{job.created_by}</td>
+                    <td>{job.run_id ? <Link to={`/runs/${job.run_id}`}>открыть</Link> : "-"}</td>
+                  </tr>;
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </Loaded>
   );
 }
 

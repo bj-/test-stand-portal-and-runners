@@ -6,6 +6,7 @@ import { Loaded, Markdown, formatDate, useLoad } from "./common";
 import { ConfirmDialog, type Consequences } from "./confirm";
 import { TestDatasets } from "./test-data";
 import { CommitDate, CommitRef, NewCommits } from "./stand-revisions";
+import { standJobsUrl } from "./jobs";
 
 const JOB_STATUS: Record<string, { icon: string; tone: string }> = {
   queued: { icon: "○", tone: "muted" },
@@ -152,10 +153,11 @@ function StandContents({ project, stand, me, detailsPage = false }: { project: s
   const startQuery = new URLSearchParams({ project, [managed ? "stand" : "legacyStand"]: stand.name });
   return (
       <div className="stand-body">
-        {!me.is_guest && (!detailsPage || stand.can_run) && <p className="links">
-          {!detailsPage && <Link to={standUrl}>Сборки и состояние</Link>}
-          {stand.can_run && <Link to={`/start?${startQuery}`}>Запустить прогон</Link>}
-        </p>}
+        <p className="links">
+          {!me.is_guest && !detailsPage && <Link to={standUrl}>Сборки и состояние</Link>}
+          {!me.is_guest && stand.can_run && <Link to={`/start?${startQuery}`}>Запустить прогон</Link>}
+          <Link to={standJobsUrl(project, stand.name)}>Задачи стенда</Link>
+        </p>
 
         {(limited || broken) && (
           <div className={`alert ${limited ? "stand-health-limited" : ""}`}>
