@@ -44,7 +44,7 @@ export type StandPreflight = {
 export type StandInstance = {
   backup_source?: string;
   id: string; name: string; project: string; owner_login: string;
-  status: "created" | "waiting" | "building" | "deploying" | "checking" | "ready" | "limited" | "failed" | "stopped" | "deleting" | "deleted";
+  status: "created" | "waiting" | "building" | "deploying" | "checking" | "ready" | "limited" | "failed" | "paused" | "stopped" | "deleting" | "deleted";
   target_host: string; template_key: string; template_version: string; profile: string;
   environments: string[]; mode: "permanent" | "ephemeral"; expires: string | null;
   job_id: number | null; job_status: string | null; job_message: string | null;
@@ -52,7 +52,7 @@ export type StandInstance = {
   output_binding_titles?: Record<string, string>;
   deletion_job_id?: number | null; deletion_status?: "queued" | "running" | "done" | "failed" | "cancelled" | null;
   deletion_message?: string | null; deleted_at?: string | null; can_delete?: boolean; can_rebuild?: boolean;
-  power_job_id?: number | null; power_status?: string | null; power_action?: "start" | "stop" | null; power_message?: string | null;
+  power_job_id?: number | null; power_status?: string | null; power_action?: "start" | "stop" | "pause" | "resume" | null; power_message?: string | null;
   data_bundle?: StandDataBundle | null;
 };
 export type StandBuild = {

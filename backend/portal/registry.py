@@ -140,15 +140,16 @@ def _managed_stand(row: StandInstance, builds=None, template_titles=None, failed
         links = [{"title": titles.get(name, name), "url": url} for name, url in outputs.items()]
         if "allure-report.html" in (build.artifact_refs or []):
             links.append({"title": "Allure развёрнутой сборки", "url": f"/api/stand-builds/{build.id}/artifacts/allure-report.html"})
+    status = "paused" if getattr(row, "paused", False) else row.status
     state_title = {"created": "создан", "waiting": "ожидает исполнителя", "building": "собирается",
                    "deploying": "разворачивается", "checking": "проверяется", "ready": "готов",
                    "limited": "работает с ограничениями",
-                   "failed": "ошибка сборки", "stopped": "остановлен"}.get(row.status, row.status)
+                   "failed": "ошибка сборки", "stopped": "остановлен", "paused": "на паузе"}.get(status, status)
     if row.status == "failed":
         result = (failed_results or {}).get(row.id) or {}
     verification = {s["name"]: s["status"] for s in result.get("stages", []) if s["name"] in ("smoke", LIVENESS_STAGE)}
     return StandConfig(
-        name=row.id, title=row.name, source="database", state=row.status,
+        name=row.id, title=row.name, source="database", state=status,
         environments=_environments(row.environments), access_roles=[],
         description="Настраиваемый стенд. Состояние: " + state_title,
         build_info=info, links=links, verification=verification,

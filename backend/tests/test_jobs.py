@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -108,6 +108,35 @@ def test_legacy_card_uses_configured_environment_commit_sources_and_power(web, s
     developer = user(web, session, "legacy-developer", "developer")
     assert developer.post(prefix + "/stands/dev/start", json={}).status_code == 403
     assert web().get(prefix + "/stands").json()[0]["can_run"] is False
+
+
+def test_legacy_actions_are_visible_only_for_a_fresh_observed_state(web, session, installation):
+    file = installation / "projects.yaml"
+    config = yaml.safe_load(file.read_text(encoding="utf-8"))
+    legacy = config["projects"]["ACME"]["stands"]["dev"]
+    observation = installation / "power.json"
+    legacy["power_state_file"] = str(observation)
+    legacy["commands"].update({action: f"./stand.sh dev {action}" for action in ("start", "stop", "pause", "resume")})
+    file.write_text(yaml.safe_dump(config), encoding="utf-8")
+    tester = user(web, session, "legacy-tester", "tester")
+    prefix = "/api/projects/ACME/stands"
+
+    def actions(state, age=0):
+        observation.write_text(json.dumps({"state": state, "observed_at": (datetime.now(UTC) - timedelta(seconds=age)).isoformat()}))
+        (card,) = tester.get(prefix).json()
+        return card, {a["name"] for a in card["actions"] if a["allowed"] and a["name"] in ("start", "stop", "pause", "resume")}
+
+    assert actions("ready", age=65)[1] == set()
+    assert tester.post(prefix + "/dev/pause", json={}).status_code == 409
+    assert actions("stopped")[1] == {"start"}
+    paused, allowed = actions("paused")
+    assert paused["state"] == "paused" and not paused["can_run"] and allowed == {"resume"}
+    assert tester.post(prefix + "/dev/stop", json={"confirm": True}).status_code == 409
+    assert actions("ready")[1] == {"pause", "stop"}
+    job = tester.post(prefix + "/dev/pause", json={})
+    assert job.status_code == 201
+    card, allowed = actions("ready")
+    assert card["power_job_id"] == job.json()["id"] and card["power_status"] == "queued" and not allowed
 
 
 def user(web, session, login: str, role: str) -> TestClient:

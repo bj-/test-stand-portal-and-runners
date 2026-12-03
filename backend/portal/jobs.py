@@ -19,6 +19,7 @@ from .models import ApiToken, Job, JobLog, StandBuild, StandInstance
 from .permissions import JOB_CANCEL_ANY, JOB_CANCEL_OWN, RUN_CREATE, RUN_DESTRUCTIVE
 from .registry import RegistryError, load_registry
 from .stand_contract import DATA_CAPABILITY, INPUTS_CAPABILITY, LIVENESS_CAPABILITY, LIVENESS_STAGE
+from .stand_power_state import PAUSE_ACTIONS, PAUSE_CAPABILITY, POWER_ACTIONS, POWER_CAPABILITY, POWER_FROM, latest_power_job, legacy_state
 from .stands import _project, deleting_stands, ensure_project, lock_key, locks, product_on, require_executor
 from .test_catalog import suite_metadata, test_catalog
 
@@ -329,7 +330,8 @@ def validate_run(project: ProjectConfig, data: JobIn, principal: Principal) -> l
 
 
 def _run_target(session: Session, project: ProjectConfig, data: RunOptions) -> tuple[ProjectConfig, StandConfig | None]:
-    if data.stand_id is None:
+    legacy = next((stand for stand in project.stands if data.env in stand.environments and stand.power_state_file), None)
+    if data.stand_id is None and legacy is None:
         return project, None
     # Синхронизируем постановку с удалением/пересборкой после чтения каталога тестов.
     from .managed_stands import _mutation_lock
@@ -338,13 +340,20 @@ def _run_target(session: Session, project: ProjectConfig, data: RunOptions) -> t
     _mutation_lock(session)
     _claim_lock(session)
     project = _project(session, project.code)
+    if data.stand_id is None:
+        legacy = next((stand for stand in project.stands if data.env in stand.environments), None)
+        if legacy is not None and legacy.power_state_file:
+            power = latest_power_job(session, project.code, legacy.name, "stand")
+            if legacy_state(legacy) in ("paused", "stopped") or power and power.status in ("queued", "running"):
+                raise HTTPException(409, "запуск прогона недоступен в текущем состоянии стенда")
+        return project, None
     if data.stand_id in deleting_stands(session, project.code):
         raise HTTPException(409, "стенд удаляется")
     stand = _run_stand(project, data.stand_id, data.env)
     instance = session.get(StandInstance, stand.name)
     power = power_job(session, instance) if instance is not None else None
     if power and power.status in ("queued", "running"):
-        raise HTTPException(409, "стенд ожидает запуска или остановки")
+        raise HTTPException(409, "стенд ожидает завершения операции управления")
     return project, stand
 
 
@@ -546,9 +555,10 @@ def required_capability(project: ProjectConfig | None, job: Job) -> str | None:
     if job.kind == "stand-delete":
         return "stand-template-v1-delete"
     if job.kind == "stand-control":
-        from .stand_control import POWER_ACTIONS, POWER_CAPABILITY
-
-        if (job.spec or {}).get("action") in POWER_ACTIONS:
+        action = (job.spec or {}).get("action")
+        if action in PAUSE_ACTIONS:
+            return PAUSE_CAPABILITY
+        if action in POWER_ACTIONS:
             return POWER_CAPABILITY
         return "stand-template-v1-control"
     if job.kind == "stand":
@@ -598,7 +608,8 @@ def _claim(data, response, principal, session, parent_id=None):
     token = session.scalar(select(ApiToken).where(ApiToken.name == principal.name,
         ApiToken.role == AGENT, ApiToken.active.is_(True)))
     bound_host = token.stand_host if token and token.stand_host == data.host_id else None
-    if bound_host and set(data.capabilities) & {"stand-template-v1", "stand-template-v1-delete", "stand-template-v1-control", "stand-template-v1-power", LIVENESS_CAPABILITY, DATA_CAPABILITY, INPUTS_CAPABILITY}:
+    if bound_host and set(data.capabilities) & {"stand-template-v1", "stand-template-v1-delete", "stand-template-v1-control",
+            POWER_CAPABILITY, PAUSE_CAPABILITY, LIVENESS_CAPABILITY, DATA_CAPABILITY, INPUTS_CAPABILITY}:
         token.last_seen = now()
     projects = registry.projects
     key = lambda job: lock_key(projects.get(job.project), job)  # noqa: E731
@@ -632,8 +643,8 @@ def _claim(data, response, principal, session, parent_id=None):
             if job.kind == "stand-control" and (job.spec.get("stand") != instance.id or job.spec.get("project") != instance.project):
                 job.status, job.finished, job.message = "failed", now(), "несогласованная операция стенда"
                 continue
-            if job.kind == "stand-control" and job.spec.get("action") in ("start", "stop") and (
-                    instance.status != job.spec.get("expected_status")
+            if job.kind == "stand-control" and job.spec.get("action") in POWER_ACTIONS and (
+                    ("paused" if instance.paused else instance.status) != job.spec.get("expected_status")
                     or instance.deployed_build_id != job.spec.get("expected_build_id")):
                 job.status, job.finished, job.message = "failed", now(), "состояние стенда изменилось"
                 continue
@@ -667,6 +678,14 @@ def _claim(data, response, principal, session, parent_id=None):
             if job.kind == "stand" and stand is None:
                 job.message = "конфигурация стенда недоступна; задача ожидает настройки"
                 continue
+            if stand is not None and stand.power_state_file and (job.kind == "run" or job.kind == "stand" and locks(job)):
+                state = legacy_state(stand)
+                action = (job.spec or {}).get("action") if job.kind == "stand" else None
+                unavailable = (state not in POWER_FROM[action] if action in POWER_ACTIONS
+                               else state == "paused" or job.kind == "run" and state == "stopped")
+                if unavailable:
+                    job.status, job.finished, job.message = "failed", now(), "действие недоступно в текущем состоянии стенда"
+                    continue
         if draining and job.parent_job_id is None:
             continue
         parent = active.get(job.parent_job_id) if job.parent_job_id is not None else None
@@ -787,7 +806,7 @@ def finish_job(job_id: int, data: FinishIn, principal: Principal = Depends(agent
     cancelled = job.cancel_requested or (job.parent_job_id is not None and (
         parent is None or parent.status != "running" or parent.cancel_requested))
     # A confirmed physical power operation remains authoritative after late cancellation.
-    power = job.kind == "stand-control" and (job.spec or {}).get("action") in ("start", "stop")
+    power = job.kind in ("stand-control", "stand") and (job.spec or {}).get("action") in POWER_ACTIONS
     job.status = data.status if power and data.status == "done" else "cancelled" if cancelled else data.status
     if job.status == "done":
         from .models import DataOperation
@@ -802,7 +821,7 @@ def finish_job(job_id: int, data: FinishIn, principal: Principal = Depends(agent
     job.message = (None if job.status == "done" else "операция с данными " + job.status) if (
         job.spec or {}).get("data_operation") else data.message
     job.finished = now()
-    if power:
+    if power and job.kind == "stand-control":
         from .stand_control import finish_power
 
         finish_power(session, job)

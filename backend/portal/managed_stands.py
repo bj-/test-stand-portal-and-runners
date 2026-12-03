@@ -694,6 +694,7 @@ def _queue_deletion(session, row, *, created_by, title):
 
 def _instance_out(session, row, principal=None):
     from .stand_control import power_job
+    from .stand_power_state import power_fields
 
     job = _latest_job(session, row)
     power = power_job(session, row)
@@ -701,7 +702,7 @@ def _instance_out(session, row, principal=None):
     record = session.get(StandTemplate, (row.project, row.template_key, row.template_version))
     deleting = deletion is not None and deletion.status in ("queued", "running")
     return {"id": row.id, "name": row.name, "project": row.project, "owner_login": row.owner_login,
-            "status": "deleted" if row.deleted_at else "deleting" if deleting else row.status,
+            "status": "deleted" if row.deleted_at else "deleting" if deleting else "paused" if row.paused else row.status,
             "target_host": row.target_host, "template_key": row.template_key,
             "template_version": row.template_version, "profile": row.profile, "environments": row.environments,
             "mode": row.mode, "expires": row.expires.replace(tzinfo=UTC) if row.expires else None,
@@ -715,14 +716,11 @@ def _instance_out(session, row, principal=None):
             "deletion_job_id": deletion.id if deletion else None,
             "deletion_status": deletion.status if deletion else None,
             "deletion_message": deletion.message if deletion else None,
-            "power_job_id": power.id if power else None,
-            "power_status": power.status if power else None,
-            "power_action": power.spec.get("action") if power else None,
-            "power_message": power.message if power else None,
+            **power_fields(power),
             "deleted_at": row.deleted_at.replace(tzinfo=UTC) if row.deleted_at else None,
             "can_delete": bool(principal and not row.deleted_at and not deleting and
                                (principal.role == ADMIN or principal.name == row.owner_login)),
-            "can_rebuild": bool(principal and principal.is_browser and not row.deleted_at and not deleting and (
+            "can_rebuild": bool(principal and principal.is_browser and not row.deleted_at and not deleting and not row.paused and (
                 principal.permits(STAND_REBUILD_ANY) or (principal.permits(STAND_REBUILD_OWN) and principal.name == row.owner_login))),
             "waiting_reason": waiting_reason(session, row.target_host) if job and job.status == "queued" else None}
 

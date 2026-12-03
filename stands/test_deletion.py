@@ -45,7 +45,16 @@ class DeletionTests(unittest.TestCase):
                 return 'b' * 64
             return '\n'.join(container['Id'] for container in self.containers)
         if argv[:3] == ['docker', 'container', 'inspect']:
-            return json.dumps(self.containers)
+            return json.dumps([container for container in self.containers if container['Id'] in argv[3:]])
+        if argv[:3] == ['docker', 'container', 'unpause']:
+            changed = 0
+            for container in self.containers:
+                if container['Id'] in argv[3:] and changed < getattr(self, 'unpause_limit', len(self.containers)):
+                    container['State']['Status'] = 'running'
+                    changed += 1
+            if getattr(self, 'unpause_failure', False):
+                raise runtime.CommandFailed('synthetic partial unpause failure')
+            return ''
         if argv[:3] == ['docker', 'volume', 'ls']:
             return '\n'.join(self.volumes)
         if argv[:3] == ['docker', 'volume', 'inspect']:
@@ -65,6 +74,7 @@ class DeletionTests(unittest.TestCase):
             del self.images[argv[-1]]
             return ''
         if 'down' in argv:
+            self.assertFalse(any((container.get('State') or {}).get('Status') == 'paused' for container in self.containers))
             if self.down_fail:
                 raise stand.StandError('partial down failed')
             self.containers = []
@@ -91,6 +101,65 @@ class DeletionTests(unittest.TestCase):
 
     def assert_no_down(self):
         self.assertFalse(any('down' in argv for argv in self.resource_calls))
+
+    def test_paused_deletion_unpauses_only_verified_paused_ids_before_scoped_down(self):
+        self.prepare()
+        self.containers[0]['State'] = {'Status': 'paused'}
+        exited = json.loads(json.dumps(self.containers[0]))
+        exited['Id'] = 'b' * 64
+        exited['Config']['Labels']['com.docker.compose.service'] = 'runner'
+        exited['State']['Status'] = 'exited'
+        self.containers.append(exited)
+        self.assertEqual(self.delete()['cleanup_phase'], 'complete')
+        unpause = ['docker', 'container', 'unpause', 'a' * 64]
+        self.assertIn(unpause, self.resource_calls)
+        self.assertLess(self.resource_calls.index(unpause), next(i for i, argv in enumerate(self.resource_calls) if 'down' in argv))
+        self.assertFalse(self.containers)
+        self.assertFalse(self.volumes)
+
+    def test_partial_unpause_failure_preserves_data_and_retry_unpauses_only_the_remainder(self):
+        self.prepare()
+        self.containers[0]['State'] = {'Status': 'paused'}
+        other = json.loads(json.dumps(self.containers[0]))
+        other['Id'] = 'b' * 64
+        other['Config']['Labels']['com.docker.compose.service'] = 'runner'
+        self.containers.append(other)
+        self.unpause_limit, self.unpause_failure = 1, True
+        with self.assertRaisesRegex(runtime.CommandFailed, 'partial unpause'):
+            self.delete()
+        self.assert_no_down()
+        self.assertTrue(self.volumes)
+        self.assertNotEqual(self.state()['status'], 'deleted')
+        self.unpause_limit, self.unpause_failure = 99, False
+        self.assertEqual(self.delete()['status'], 'deleted')
+        unpauses = [argv for argv in self.resource_calls if argv[:3] == ['docker', 'container', 'unpause']]
+        self.assertEqual(unpauses[-1][3:], ['b' * 64])
+
+    def test_foreign_or_cancelled_deletion_never_unpauses_containers(self):
+        self.prepare()
+        self.containers[0]['State'] = {'Status': 'paused'}
+        volume = self.volumes[self.project + '_data']
+        volume['Labels']['com.docker.compose.project'] = 'foreign'
+        with self.assertRaisesRegex(stand.StandError, 'foreign named volume'):
+            self.delete()
+        volume['Labels']['com.docker.compose.project'] = self.project
+        with self.assertRaises(runtime.Cancelled):
+            self.delete(cancel=lambda: True)
+        self.assert_no_down()
+        self.assertFalse(any(argv[:3] == ['docker', 'container', 'unpause'] for argv in self.resource_calls))
+        self.assertEqual(self.containers[0]['State']['Status'], 'paused')
+
+    def test_delete_requires_confirmed_unpause_and_accepts_an_authoritative_result_after_command_error(self):
+        self.prepare()
+        self.containers[0]['State'] = {'Status': 'paused'}
+        self.unpause_limit = 0
+        with self.assertRaisesRegex(stand.StandError, 'did not resume'):
+            self.delete()
+        self.assert_no_down()
+        self.assertTrue(self.volumes)
+        self.unpause_limit, self.unpause_failure = 99, True
+        self.assertEqual(self.delete()['status'], 'deleted')
+        self.assertFalse(self.volumes)
 
     def test_scoped_down_removes_bind_data_preserves_reports_and_retries_idempotently(self):
         self.prepare()

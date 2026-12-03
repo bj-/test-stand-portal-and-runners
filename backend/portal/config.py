@@ -44,6 +44,7 @@ class StandConfig:
     output_bindings: dict[str, str] = field(default_factory=dict)
     output_binding_titles: dict[str, str] = field(default_factory=dict)
     component_repositories: dict[str, dict[str, str]] = field(default_factory=dict)
+    power_state_file: str = ""  # локальный JSON от исполнителя, не из запроса пользователя
 
 
 @dataclass(frozen=True)
@@ -117,6 +118,7 @@ def _stand(name: str, item: dict) -> StandConfig:
         secrets_files=item.get("secrets_files") or [],
         info_file=item.get("info_file", ""),
         component_repositories=item.get("component_repositories") or {},
+        power_state_file=item.get("power_state_file") or "",
         smoke=item.get("smoke") or {},
         seed_info=item.get("seed_info") or "",
         test_data=item.get("test_data") or {},

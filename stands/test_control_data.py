@@ -29,6 +29,16 @@ class ControlTests(unittest.TestCase):
         if argv[:3] == ['docker', 'container', 'inspect']:
             self.resource_calls.append(argv)
             return json.dumps([container for container in self.containers if container['Id'] in argv[3:]])
+        if argv[:3] in (['docker', 'container', 'pause'], ['docker', 'container', 'unpause']):
+            self.resource_calls.append(argv)
+            changed = 0
+            for container in self.containers:
+                if container['Id'] in argv[3:] and changed < getattr(self, 'freeze_limit', len(self.containers)):
+                    container['State']['Status'] = 'paused' if argv[2] == 'pause' else 'running'
+                    changed += 1
+            if getattr(self, 'freeze_failure', False):
+                raise runtime.CommandFailed('synthetic partial Docker failure')
+            return ''
         if argv[:2] == ['docker', 'compose'] and any(action in argv for action in ('start', 'stop')):
             self.resource_calls.append(argv)
             action = 'start' if 'start' in argv else 'stop'
@@ -55,6 +65,128 @@ class ControlTests(unittest.TestCase):
     def control(self, action, **kwargs):
         with mock.patch.object(runtime.Executor, 'call', side_effect=self.call):
             return runtime.control(self.root, stand_id='one', project='DEMO', target_host='local', action=action, **kwargs)
+
+    def prepare_freeze(self):
+        self.template['profiles']['laptop']['services'].extend(['database', 'init'])
+        def config(value):
+            value['services']['api']['depends_on'] = {'database': {'condition': 'service_healthy'},
+                                                      'init': {'condition': 'service_completed_successfully'}}
+            value['services']['database'] = {'image': 'database:fixture'}
+            value['services']['init'] = {'image': 'initializer:fixture'}
+        self.config_mutation = config
+        self.prepare()
+        self.containers[0]['State'] = {'Status': 'running', 'Health': {'Status': 'unhealthy'}}
+        for char, service, status in [('b', 'database', 'running'), ('c', 'init', 'exited'), ('d', 'runner', 'exited')]:
+            container = copy.deepcopy(self.containers[0])
+            container['Id'] = char * 64
+            container['Config']['Labels']['com.docker.compose.service'] = service
+            container['Mounts'] = []
+            container['State']['Status'] = status
+            self.containers.append(container)
+
+    def freeze_calls(self):
+        return [argv for argv in self.resource_calls if argv[:3] in
+                (['docker', 'container', 'pause'], ['docker', 'container', 'unpause'])]
+
+    def test_pause_resume_freeze_only_runtime_ids_and_preserve_limited_data_and_history(self):
+        self.prepare_freeze()
+        saved = {name: (self.root / name).read_bytes() for name in
+                 ('snapshot.json', 'execution.json', '.worker-identity.json', 'runtime.effective.json')}
+        volumes, ids, events = copy.deepcopy(self.volumes), [container['Id'] for container in self.containers], list(self.events)
+        paused = self.control('pause')
+        self.assertEqual({service['service'] for service in paused['services']}, {'api', 'database'})
+        self.assertTrue(all(service['state'] == 'paused' for service in paused['services']))
+        resumed = self.control('resume')
+        self.assertTrue(all(service['state'] == 'running' for service in resumed['services']))
+        self.assertTrue(all(service['health'] == 'unhealthy' for service in resumed['services']))
+        self.assertEqual(self.freeze_calls(), [['docker', 'container', 'pause', 'a' * 64, 'b' * 64],
+                                             ['docker', 'container', 'unpause', 'a' * 64, 'b' * 64]])
+        self.assertEqual([container['State']['Status'] for container in self.containers[2:]], ['exited', 'exited'])
+        self.assertEqual(ids, [container['Id'] for container in self.containers])
+        self.assertEqual(saved, {name: (self.root / name).read_bytes() for name in saved})
+        self.assertEqual(self.volumes, volumes)
+        self.assertEqual(self.events, events)
+        self.assertEqual(list(self.root.glob('runtime.power-*.json')), [])
+
+    def test_pause_resume_are_idempotent_and_partial_failures_retry_only_remaining_ids(self):
+        self.prepare_freeze()
+        for action, desired in [('pause', 'paused'), ('resume', 'running')]:
+            with self.subTest(action=action):
+                self.freeze_limit, self.freeze_failure = 1, True
+                with self.assertRaisesRegex(runtime.CommandFailed, 'partial'):
+                    self.control(action)
+                self.assertEqual(self.containers[0]['State']['Status'], desired)
+                self.assertNotEqual(self.containers[1]['State']['Status'], desired)
+                self.freeze_limit, self.freeze_failure = 99, False
+                self.control(action)
+                self.assertEqual(self.freeze_calls()[-1][3:], ['b' * 64])
+                calls = len(self.freeze_calls())
+                self.control(action)
+                self.assertEqual(len(self.freeze_calls()), calls)
+
+    def test_pause_resume_refuse_invalid_mixed_states_missing_duplicates_and_cancel_before_mutation(self):
+        self.prepare_freeze()
+        for action in ('pause', 'resume'):
+            for status in ('exited', 'created', 'dead', 'restarting', 'unknown', None):
+                with self.subTest(action=action, status=status):
+                    self.containers[1]['State']['Status'] = status
+                    with self.assertRaisesRegex(stand.StandError, 'running or paused'):
+                        self.control(action)
+            self.containers[1]['State']['Status'] = 'running'
+            with self.assertRaises(runtime.Cancelled):
+                self.control(action, cancel=lambda: True)
+            missing = self.containers.pop(1)
+            with self.assertRaisesRegex(stand.StandError, 'missing'):
+                self.control(action)
+            self.containers.insert(1, missing)
+            duplicate = copy.deepcopy(missing)
+            duplicate['Id'] = 'e' * 64
+            self.containers.append(duplicate)
+            with self.assertRaisesRegex(stand.StandError, 'duplicated'):
+                self.control(action)
+            self.containers.pop()
+        self.assertEqual(self.freeze_calls(), [])
+
+    def test_pause_reports_success_only_after_complete_inspection_even_for_nonzero_command(self):
+        self.prepare_freeze()
+        self.freeze_failure = True
+        self.assertTrue(all(service['state'] == 'paused' for service in self.control('pause')['services']))
+        self.freeze_failure, self.freeze_limit = False, 0
+        with self.assertRaisesRegex(stand.StandError, 'requested state'):
+            self.control('resume')
+        self.freeze_limit = 99
+        called = False
+        def incomplete(argv, log, **kwargs):
+            nonlocal called
+            value = self.call(argv, log, **kwargs)
+            if argv[:3] == ['docker', 'container', 'unpause']:
+                called = True
+            if called and argv[:3] == ['docker', 'container', 'inspect']:
+                return json.dumps(json.loads(value)[:1])
+            return value
+        with mock.patch.object(runtime.Executor, 'call', side_effect=incomplete):
+            with self.assertRaisesRegex(stand.StandError, 'incomplete pause status'):
+                runtime.control(self.root, stand_id='one', project='DEMO', target_host='local', action='resume')
+
+    def test_pause_resume_reject_foreign_or_changed_workspace_before_mutation(self):
+        self.prepare_freeze()
+        for action in ('pause', 'resume'):
+            runtime.atomic_json(self.root / '.worker-identity.json', dict(self.identity, target_host='foreign'))
+            with self.assertRaisesRegex(stand.StandError, 'ownership mismatch'):
+                self.control(action)
+            runtime.atomic_json(self.root / '.worker-identity.json', self.identity)
+            path = self.root / 'runtime.effective.json'
+            saved = path.read_bytes()
+            path.write_text('{}')
+            with self.assertRaisesRegex(stand.StandError, 'changed effective'):
+                self.control(action)
+            path.write_bytes(saved)
+            volume = self.volumes[self.project + '_data']
+            volume['Labels']['com.docker.compose.project'] = 'foreign'
+            with self.assertRaisesRegex(stand.StandError, 'foreign named volume'):
+                self.control(action)
+            volume['Labels']['com.docker.compose.project'] = self.project
+        self.assertEqual(self.freeze_calls(), [])
 
     def test_restart_only_inspected_deployed_ids_keeps_data_and_projects_safe_status(self):
         self.prepare()
@@ -362,15 +494,16 @@ class WorkerControlTests(unittest.TestCase):
     def control_job(self, action='logs'):
         self.workspace.mkdir(parents=True, exist_ok=True)
         return {'id': 5, 'kind': 'stand-control', 'spec': {'schema_version': 1, 'stand': 'stand-one', 'project': 'DEMO',
-                'target_host': 'local', 'action': action, 'lock': action in ('restart', 'start', 'stop'), 'parent_job_id': None}}
+                'target_host': 'local', 'action': action, 'lock': action in ('restart', 'start', 'stop', 'pause', 'resume'), 'parent_job_id': None}}
 
     def power_job(self, action='stop'):
         job = self.control_job(action)
-        job['spec'].update(expected_status='ready' if action == 'stop' else 'stopped', expected_build_id='build-one', restore_status='ready')
+        expected = {'stop': 'ready', 'start': 'stopped', 'pause': 'ready', 'resume': 'paused'}
+        job['spec'].update(expected_status=expected[action], expected_build_id='build-one', restore_status='ready')
         return job
 
     def test_power_uses_fixed_control_and_requires_state_metadata(self):
-        for action in ('start', 'stop'):
+        for action in ('start', 'stop', 'pause', 'resume'):
             with self.subTest(action=action):
                 job = self.power_job(action)
                 with mock.patch.object(runtime, 'control', return_value={'services': []}) as control:
@@ -383,20 +516,45 @@ class WorkerControlTests(unittest.TestCase):
                 control.assert_not_called()
 
     def test_power_late_cancel_keeps_confirmed_result_but_lease_loss_never_finishes(self):
-        job = self.power_job()
         def confirmed(*args, **kwargs):
             self.api.cancel = True
             self.worker.cancelled = True
             return {'services': []}
-        with mock.patch.object(runtime, 'control', side_effect=confirmed):
-            self.assertEqual(self.worker.job(job), 0)
-        self.assertEqual(self.finishes()[-1], {'status': 'done'})
-        self.api.cancel = False
-        before = len(self.finishes())
-        with mock.patch.object(runtime, 'control', side_effect=worker.LeaseLost('lost')):
-            with self.assertRaises(worker.LeaseLost):
-                self.worker.job(job)
-        self.assertEqual(len(self.finishes()), before)
+        for action in ('start', 'stop', 'pause', 'resume'):
+            with self.subTest(action=action):
+                self.api.cancel = False
+                job = self.power_job(action)
+                with mock.patch.object(runtime, 'control', side_effect=confirmed):
+                    self.assertEqual(self.worker.job(job), 0)
+                self.assertEqual(self.finishes()[-1], {'status': 'done'})
+                self.api.cancel = False
+                before = len(self.finishes())
+                with mock.patch.object(runtime, 'control', side_effect=worker.LeaseLost('lost')):
+                    with self.assertRaises(worker.LeaseLost):
+                        self.worker.job(job)
+                self.assertEqual(len(self.finishes()), before)
+
+    def test_pause_resume_validate_metadata_accept_limited_and_respect_early_cancel(self):
+        for action in ('pause', 'resume'):
+            job = self.power_job(action)
+            job['spec']['restore_status'] = 'limited'
+            if action == 'pause':
+                job['spec']['expected_status'] = 'limited'
+            with mock.patch.object(runtime, 'control', return_value={'services': [{'service': 'api', 'state': 'running', 'health': 'unhealthy'}]}):
+                self.assertEqual(self.worker.job(job), 0)
+            self.assertEqual(self.finishes()[-1], {'status': 'done'})
+            for field, value in [('lock', False), ('expected_status', 'stopped'), ('restore_status', 'failed'), ('expected_build_id', None)]:
+                invalid = dict(job, spec=dict(job['spec'], **{field: value}))
+                with self.subTest(action=action, field=field), mock.patch.object(runtime, 'control') as control:
+                    self.assertEqual(self.worker.job(invalid), 2)
+                    control.assert_not_called()
+                    self.assertEqual(self.finishes()[-1]['status'], 'failed')
+            self.api.cancel = True
+            with mock.patch.object(runtime, 'control') as control:
+                self.assertEqual(self.worker.job(job), 2)
+            control.assert_not_called()
+            self.assertEqual(self.finishes()[-1]['status'], 'cancelled')
+            self.api.cancel = False
 
     def test_control_uses_normal_finish_and_sanitizes_sensitive_lines_urls_paths(self):
         job = self.control_job()

@@ -22,6 +22,7 @@ from .models import Job, Project, Run
 from .permissions import DATA_READ, RUN_CREATE, STAND_DIAGNOSTICS, STAND_LEGACY_OPERATE, STAND_LEGACY_RESET
 from .registry import RegistryError, load_registry
 from .stand_contract import LIVENESS_STAGE
+from .stand_power_state import POWER_ACTIONS, POWER_FROM, latest_power_job, legacy_state, power_fields
 
 router = APIRouter(prefix="/api")
 
@@ -40,7 +41,9 @@ ACTIONS: dict[str, Action] = {
     "deploy": Action("Пересобрать и развернуть", (ADMIN, TESTER), lock=True, params=True),
     "restart": Action("Перезапустить", (ADMIN, TESTER), lock=True),
     "start": Action("Запустить стенд", (ADMIN, TESTER), lock=True),
+    "pause": Action("Пауза", (ADMIN, TESTER), lock=True),
     "stop": Action("Остановить стенд", (ADMIN, TESTER), lock=True, destructive=True),
+    "resume": Action("Продолжить работу стенда", (ADMIN, TESTER), lock=True),
     "seed": Action("Засеять тестовые данные", (ADMIN, TESTER), lock=True),
     "reset": Action("Сбросить данные", (ADMIN, TESTER), lock=True, destructive=True),
     "status": Action("Состояние", (ADMIN, TESTER, DEVELOPER), lock=False),
@@ -139,6 +142,10 @@ class StandOut(BaseModel):
     actions: list[ActionOut]
     busy: bool  # выполняется прогон или действие, занимающее стенд
     jobs: list[StandJob]
+    power_job_id: int | None = None
+    power_status: str | None = None
+    power_action: str | None = None
+    power_message: str | None = None
 
 
 class ActionIn(BaseModel):
@@ -203,9 +210,10 @@ def deleting_stands(session: Session, project: str) -> set[str]:
         Job.project == project, Job.kind == "stand-delete", Job.status.in_(("queued", "running")))))
 
 
-def _busy(session: Session, project: ProjectConfig, stand: StandConfig) -> bool:
+def _busy(session: Session, project: ProjectConfig, stand: StandConfig, *, include_waiting=False) -> bool:
     key = f"{project.code}:stand:{stand.name}"
-    running = session.scalars(select(Job).where(Job.project == project.code, Job.status == "running"))
+    states = ("queued", "running") if include_waiting else ("running",)
+    running = session.scalars(select(Job).where(Job.project == project.code, Job.status.in_(states)))
     return any(locks(job) and lock_key(project, job) == key for job in running)
 
 
@@ -266,11 +274,17 @@ def _info(stand: StandConfig) -> dict | None:
 
 
 def _legacy_action_allowed(principal: Principal, action: str) -> bool:
-    if action in ("start", "stop"):
+    if action in POWER_ACTIONS:
         return not principal.is_guest and principal.role in (ADMIN, TESTER)
     if action in ("status", "logs"):
         return principal.permits(STAND_DIAGNOSTICS)
     return principal.permits(STAND_LEGACY_RESET if action == "reset" else STAND_LEGACY_OPERATE)
+
+
+def _legacy_action_available(action: str, state: str | None, busy: bool) -> bool:
+    if action in POWER_ACTIONS:
+        return state in POWER_FROM[action] and not busy
+    return state != "paused" or not ACTIONS[action].lock
 
 
 def product_on(stand: StandConfig | None) -> dict | None:
@@ -352,14 +366,23 @@ def stands(code: str, principal: Principal = Depends(require_read(*READERS)), se
 
         info = _info(stand)
         runs = _runs(session, code, stand)
+        managed = stand.source == "database"
+        state = stand.state if managed else legacy_state(stand)
+        kind = "stand-control" if managed else "stand"
+        power = latest_power_job(session, code, stand.name, kind)
+        legacy_blocked = not managed and _busy(session, project, stand, include_waiting=True)
+        health = _health(stand, info, runs)
+        if not managed and stand.power_state_file and state is None:
+            health = health.model_copy(update={"state": "unknown"})
         result.append(StandOut(
             name=stand.name,
             title=stand.title,
             source=stand.source,
-            state=stand.state,
+            state=state,
             mode=stand.mode,
             expires=stand.expires,
             can_run=principal.permits(RUN_CREATE) and stand.name not in deleting
+            and state not in ("stopped", "paused") and not (power and power.status in ("queued", "running"))
             and (project.can_run_stand(stand) or bool(project.legacy_run_environments(stand))),
             description=stand.description,
             problem=stand.problem,
@@ -369,17 +392,18 @@ def stands(code: str, principal: Principal = Depends(require_read(*READERS)), se
             links=[LinkOut(**link) for link in stand.links],
             access=_access(stand, principal.role),
             info=info,
-            health=_health(stand, info, runs),
+            health=health,
             runs=[RunBrief(id=r.id, env=r.stand_name or "", suite=r.suite, kind=r.kind, started=r.started, tests=r.tests,
                            passed=r.passed, failed=r.failed, errors=r.errors, gate_failed=r.gate_failed) for r in runs],
             params=[ParamOut(name=p.name, title=p.title, default=p.default) for p in stand.params],
-            actions=managed_actions(session, project, stand, principal) if stand.source == "database" else [
+            actions=managed_actions(session, project, stand, principal) if managed else [
                 ActionOut(name=name, title=action.title, destructive=action.destructive,
-                          allowed=_legacy_action_allowed(principal, name))
+                          allowed=_legacy_action_allowed(principal, name) and _legacy_action_available(name, state, legacy_blocked))
                 for name, action in ACTIONS.items() if name in stand.commands
             ],
             busy=_busy(session, project, stand),
             jobs=[StandJob.model_validate(job, from_attributes=True) for job in _stand_jobs(session, code, stand)],
+            **power_fields(power),
         ))
     return result
 
@@ -407,6 +431,15 @@ def stand_action(
         raise HTTPException(422, "действие разрушающее: нужно явное подтверждение")
     if not stand.workdir:
         raise HTTPException(422, "у стенда не задан каталог команд (workdir)")
+    if stand.power_state_file and spec_action.lock:
+        from .jobs import _claim_lock
+        from .managed_stands import _mutation_lock
+
+        _mutation_lock(session)
+        _claim_lock(session)
+        state = legacy_state(stand)
+        if not _legacy_action_available(action, state, action in POWER_ACTIONS and _busy(session, project, stand, include_waiting=True)):
+            raise HTTPException(409, "стенд занят или действие недоступно в текущем состоянии")
 
     env: dict[str, str] = {}
     if spec_action.params:

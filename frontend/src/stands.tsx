@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { getJson, getStand, permits, sendJson, type Me, type Project, type Stand, type StandAction, type StandInfo, type StandRun } from "./api";
+import { getJson, permits, sendJson, type Me, type Project, type Stand, type StandAction, type StandInfo, type StandRun } from "./api";
+import { StandPower, StandState, POWER_ACTIONS } from "./stand-power";
 import { Loaded, Markdown, formatDate, useLoad } from "./common";
 import { ConfirmDialog, type Consequences } from "./confirm";
 import { TestDatasets } from "./test-data";
@@ -12,13 +13,6 @@ const JOB_STATUS: Record<string, { icon: string; tone: string }> = {
   done: { icon: "✓", tone: "good" },
   failed: { icon: "✕", tone: "critical" },
   cancelled: { icon: "–", tone: "muted" },
-};
-
-const HEALTH: Record<string, { icon: string; label: string; tone: string }> = {
-  ok: { icon: "✓", label: "работает", tone: "good" },
-  limited: { icon: "⚠", label: "Работает с ограничениями", tone: "warning" },
-  broken: { icon: "✕", label: "не работает", tone: "critical" },
-  unknown: { icon: "?", label: "не проверен", tone: "muted" },
 };
 
 // В хранилище попадает только раскрытие, без содержимого карточек и доступов.
@@ -78,7 +72,8 @@ export function StandsPage({ storageScope, me }: { storageScope: string; me: Me 
 }
 
 function ProjectStands({ project, reload, storageScope, me }: { project: Project; reload: number; storageScope: string; me: Me }) {
-  const stands = useRefresh<Stand[]>(`/api/projects/${encodeURIComponent(project.code)}/stands`, reload);
+  const [refresh, setRefresh] = useState(0);
+  const stands = useRefresh<Stand[]>(`/api/projects/${encodeURIComponent(project.code)}/stands`, reload + refresh);
   const disclosure = useDisclosure(storageScope, ["project", project.code], true);
   return (
     <details className="stand-project" {...disclosure}>
@@ -97,16 +92,15 @@ function ProjectStands({ project, reload, storageScope, me }: { project: Project
         {stands.loading && !stands.data && <p className="message" role="status">Загрузка стендов…</p>}
         {stands.data?.length === 0 && <p className="message">Стенды в проекте не описаны</p>}
         <div className="stands">
-          {stands.data?.map((stand) => <StandCard key={stand.name} project={project.code} stand={stand} storageScope={storageScope} me={me} />)}
+          {stands.data?.map((stand) => <StandCard key={stand.name} project={project.code} stand={stand} storageScope={storageScope} me={me} disabled={stands.loading || !!stands.error} onRefresh={() => setRefresh((value) => value + 1)} />)}
         </div>
       </div>
     </details>
   );
 }
 
-function StandCard({ project, stand, storageScope, me }: { project: string; stand: Stand; storageScope: string; me: Me }) {
+function StandCard({ project, stand, storageScope, me, disabled, onRefresh }: { project: string; stand: Stand; storageScope: string; me: Me; disabled: boolean; onRefresh: () => void }) {
   const disclosure = useDisclosure(storageScope, ["stand", project, stand.name], false);
-  const health = HEALTH[stand.health.state] ?? HEALTH.unknown;
   const limited = stand.health.state === "limited";
   const broken = stand.health.state === "broken";
   return (
@@ -114,8 +108,8 @@ function StandCard({ project, stand, storageScope, me }: { project: string; stan
       <summary className="stand-head">
         <h3>{stand.title}</h3>
         {stand.mode === "ephemeral" && <span className="tag info">Временный{stand.expires && <> · до <time dateTime={stand.expires}>{formatDate(stand.expires)}</time></>}</span>}
-        {stand.state === "stopped" ? <span className="tag muted">Остановлен</span> : <span className={`tag ${health.tone}`}>{health.icon} {health.label}</span>}
-        {stand.busy && <span className="tag warning">▶ занят</span>}
+        <StandPower project={project} stand={stand} me={me} disabled={disabled} onRefresh={onRefresh} />
+        <StandState stand={stand} />
       </summary>
       <StandContents project={project} stand={stand} me={me} />
     </details>
@@ -129,18 +123,23 @@ export function LegacyStandPage({ me }: { me: Me }) {
 
 function LegacyStandDetail({ me, project, name }: { me: Me; project: string; name: string }) {
   const [reload, setReload] = useState(0);
-  const state = useLoad(async () => ({ stand: await getStand(project, name) }), [project, name, reload]);
+  const state = useRefresh<Stand[]>(`/api/projects/${encodeURIComponent(project)}/stands`, reload);
+  const stand = state.data?.find((item) => item.name === name);
   return <>
     <p className="links"><Link to="/stands">← Стенды</Link></p>
-    <Loaded state={state}>{({ stand }) => stand?.source === "yaml" ? <>
+    {state.error && <p className="message error" role="alert">{state.error}</p>}
+    {state.loading && <p className="sub" role="status">Обновление…</p>}
+    {stand?.source === "yaml" ? <>
       <header className="page-head">
         <div><h1>{stand.title}</h1><p className="sub">Сборки и состояние · {project}</p></div>
+        <StandPower project={project} stand={stand} me={me} disabled={state.loading || !!state.error} onRefresh={() => setReload((value) => value + 1)} />
+        <StandState stand={stand} />
         <button className="link" onClick={() => setReload((value) => value + 1)}>Обновить</button>
       </header>
       <section className="card stand">
         <StandContents project={project} stand={stand} me={me} detailsPage />
       </section>
-    </> : <p className="message">Стенд не найден в конфигурации проекта.</p>}</Loaded>
+    </> : !state.loading && <p className="message">Стенд не найден в конфигурации проекта.</p>}
   </>;
 }
 
@@ -408,7 +407,7 @@ export function StandActions({ project, stand, disabled = false, onQueued }: {
   const [error, setError] = useState<string | null>(null);
   const [queued, setQueued] = useState<{ id: number; message: string } | null>(null);
 
-  const allowed = stand.actions.filter((a) => a.allowed && a.name !== "seed" && a.name !== "reset");
+  const allowed = stand.actions.filter((a) => a.allowed && !POWER_ACTIONS.includes(a.name) && a.name !== "seed" && a.name !== "reset");
   if (allowed.length === 0 && !stand.can_view_test_data) return null;
 
   const queue = async (action: StandAction, body: object) => {

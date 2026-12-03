@@ -331,6 +331,7 @@ class StandInstance(Base):
     parameters: Mapped[dict] = mapped_column(Json, default=dict)
     resources: Mapped[dict] = mapped_column(Json, default=dict)
     status: Mapped[str] = mapped_column(String(20), default="created", index=True)
+    paused: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created: Mapped[datetime] = mapped_column(DateTime, default=_stand_now)
     updated: Mapped[datetime] = mapped_column(DateTime, default=_stand_now, onupdate=_stand_now)
     request_key: Mapped[str | None] = mapped_column(String(128))

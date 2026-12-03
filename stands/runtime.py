@@ -845,11 +845,71 @@ def power_compose(root, config, project, required, fixed, address):
             path.unlink()
 
 
+def inspected_control(executor, owned, log, label):
+    containers = json_output(executor.call(["docker", "container", "inspect", *owned], log, capture=True), label)
+    if (not isinstance(containers, list) or len(containers) != len(owned)
+            or any(not isinstance(container, dict) for container in containers)
+            or {container.get("Id") for container in containers} != set(owned)
+            or any(((container.get("Config") or {}).get("Labels") or {}).get("com.docker.compose.service")
+                   != owned.get(container.get("Id")) for container in containers)):
+        stand.fail("runtime: incomplete " + label + " inspection")
+    return containers
+
+
+def freeze_containers(executor, containers, required, action, log):
+    targets = [container for container in containers
+               if container["Config"]["Labels"]["com.docker.compose.service"] in required]
+    owned = {container["Id"]: container["Config"]["Labels"]["com.docker.compose.service"] for container in targets}
+    if not required or set(owned.values()) != set(required) or len(targets) != len(required):
+        stand.fail("runtime: required deployed containers are missing or duplicated")
+    if any((container.get("State") or {}).get("Status") not in ("running", "paused") for container in targets):
+        stand.fail("runtime: pause/resume requires running or paused runtime containers")
+    desired = "paused" if action == "pause" else "running"
+    changed = [container["Id"] for container in targets if container["State"]["Status"] != desired]
+    failure = None
+    executor.checkpoint()
+    if changed:
+        try:
+            executor.call(["docker", "container", "pause" if action == "pause" else "unpause", *changed], log, capture=True)
+        except CommandFailed as error:
+            # A nonzero bulk result can still leave every requested container
+            # in the desired state. Only a fresh inspection can confirm that.
+            failure = error
+    inspected = inspected_control(executor, owned, log, "pause status")
+    if any((container.get("State") or {}).get("Status") != desired for container in inspected):
+        if failure:
+            raise failure
+        stand.fail("runtime: pause/resume did not reach the requested state; explicit retry is safe")
+    # Resuming the same processes does not rerun smoke or require healthy:
+    # a limited deployment may retain an unhealthy application healthcheck.
+    return inspected
+
+
+def unpause_for_deletion(executor, containers, log):
+    owned = {container["Id"]: container["Config"]["Labels"]["com.docker.compose.service"]
+             for container in containers if (container.get("State") or {}).get("Status") == "paused"}
+    if not owned:
+        return
+    if any(not re.fullmatch(r"[a-f0-9]{64}", str(ident)) for ident in owned):
+        stand.fail("runtime: invalid paused container identity")
+    executor.checkpoint()
+    failure = None
+    try:
+        executor.call(["docker", "container", "unpause", *owned], log, capture=True)
+    except CommandFailed as error:
+        failure = error
+    inspected = inspected_control(executor, owned, log, "delete unpause status")
+    if any((container.get("State") or {}).get("Status") != "running" for container in inspected):
+        if failure:
+            raise failure
+        stand.fail("runtime: paused containers did not resume before deletion")
+
+
 def control(workspace, *, stand_id, project, target_host, action, timeout=900, cancel=None):
     """Fixed, bounded operations on an inspected worker-owned deployment only."""
     stand.identifier(stand_id, "stand id")
     stand.identifier(target_host, "target host")
-    if action not in ("restart", "status", "logs", "start", "stop"):
+    if action not in ("restart", "status", "logs", "start", "stop", "pause", "resume"):
         stand.fail("runtime: unsupported stand control action")
     root, snapshot, _ = load(workspace)
     with locked(root):
@@ -904,6 +964,9 @@ def control(workspace, *, stand_id, project, target_host, action, timeout=900, c
                                            container["Id"]], log, capture=True, capture_stderr=True)[-24000:]
                 logs.append((service, value))
             return {"logs": logs}
+        if action in ("pause", "resume"):
+            required, _ = restart_targets(snapshot["template"], effective, selected)
+            containers = freeze_containers(executor, containers, required, action, log)
         if action in ("start", "stop"):
             required, _ = restart_targets(snapshot["template"], effective, selected)
             owned = {container["Id"]: container["Config"]["Labels"]["com.docker.compose.service"]
@@ -1122,7 +1185,8 @@ def delete(workspace, *, stand_id, project, target_host, workspace_required=True
             executor = Executor(root, environment(root, snapshot), timeout, cancel=cancel or (lambda: False))
             executor.docker_check(log)
             compose = prefix(root, effective_path, state["project_name"])
-            deletion_resources(executor, effective, compose, state["project_name"], log)
+            containers = deletion_resources(executor, effective, compose, state["project_name"], log)
+            unpause_for_deletion(executor, containers, log)
             executor.call([*compose, "down", "--volumes", "--remove-orphans"], log)
             delete_build_images(executor, effective, state["project_name"], log)
             for path in paths:

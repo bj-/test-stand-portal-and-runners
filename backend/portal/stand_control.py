@@ -5,17 +5,14 @@ from sqlalchemy import select
 from .auth import ADMIN, TESTER, USER_ROLES, cookie_user, now
 from .models import Job, StandBuild, StandInstance
 from .permissions import STAND_DIAGNOSTICS, STAND_REBUILD_ANY, STAND_REBUILD_OWN
+from .stand_power_state import POWER_ACTIONS, POWER_CAPABILITY, POWER_FROM, latest_power_job
 from .stands import ACTIONS, ActionOut
 
-POWER_ACTIONS = ("start", "stop")
-POWER_CAPABILITY = "stand-template-v1-power"
 MANAGED_ACTIONS = ("deploy", "restart", "status", "logs", *POWER_ACTIONS)
 
 
 def power_job(session, instance):
-    jobs = session.scalars(select(Job).where(Job.project == instance.project,
-        Job.target == instance.id, Job.kind == "stand-control").order_by(Job.id.desc()))
-    return next((job for job in jobs if (job.spec or {}).get("action") in POWER_ACTIONS), None)
+    return latest_power_job(session, instance.project, instance.id, "stand-control")
 
 
 def control_pending(session, project, instance):
@@ -28,11 +25,11 @@ def control_pending(session, project, instance):
 
 
 def power_metadata(session, instance, action):
-    expected = ("ready", "limited") if action == "stop" else ("stopped",)
+    current = "paused" if instance.paused else instance.status
     build = session.get(StandBuild, instance.deployed_build_id) if instance.deployed_build_id else None
-    if (instance.status not in expected or build is None or build.status != "done"
+    if (current not in POWER_FROM[action] or build is None or build.status != "done"
             or build.project != instance.project or build.stand_id != instance.id):
-        raise HTTPException(409, "запуск или остановка недоступны в текущем состоянии стенда")
+        raise HTTPException(409, "действие недоступно в текущем состоянии стенда")
     restore = instance.status
     if action == "start":
         stop = next((job for job in session.scalars(select(Job).where(Job.project == instance.project,
@@ -42,15 +39,21 @@ def power_metadata(session, instance, action):
                 or stop.spec.get("restore_status") not in ("ready", "limited")):
             raise HTTPException(409, "не найден подтвержденный результат остановки этой сборки")
         restore = stop.spec["restore_status"]
-    return {"expected_status": instance.status, "expected_build_id": instance.deployed_build_id,
+    return {"expected_status": current, "expected_build_id": instance.deployed_build_id,
             "restore_status": restore}
 
 
 def finish_power(session, job):
-    if (job.spec or {}).get("action") not in POWER_ACTIONS or job.status != "done":
+    action = (job.spec or {}).get("action")
+    if action not in POWER_ACTIONS or job.status != "done":
         return
     instance = session.get(StandInstance, job.target)
-    instance.status = "stopped" if job.spec["action"] == "stop" else job.spec["restore_status"]
+    if action == "pause":
+        instance.paused = True
+    elif action == "resume":
+        instance.paused = False
+    else:
+        instance.status = "stopped" if action == "stop" else job.spec["restore_status"]
 
 
 def latest_build(session, code, instance_id):
@@ -75,8 +78,8 @@ def managed_actions(session, project, stand, principal):
     power_pending = bool(power and power.status in ("queued", "running"))
     permissions = {name: principal.permits(STAND_DIAGNOSTICS) for name in ("logs", "status")}
     manage = principal.permits(STAND_REBUILD_ANY) or (principal.permits(STAND_REBUILD_OWN) and browser_owner)
-    permissions["deploy"] = manage and not power_pending
-    permissions["restart"] = manage and not power_pending and instance.status != "stopped"
+    permissions["deploy"] = manage and not power_pending and not instance.paused
+    permissions["restart"] = manage and not power_pending and not instance.paused and instance.status != "stopped"
     for action in POWER_ACTIONS:
         try:
             power_metadata(session, instance, action)
@@ -113,12 +116,14 @@ def queue_action(session, project, stand, action, data, principal, request):
         if owner:
             if action in POWER_ACTIONS:
                 if instance.owner_login != owner.login:
-                    raise HTTPException(403, "управлять запуском может только автор стенда")
+                    raise HTTPException(403, "это действие доступно только автору стенда, тестировщику или администратору")
             else:
                 require_owner(instance, principal, owner)
         build = latest_build(session, project.code, instance.id)
         if build is None:
             raise HTTPException(409, "сначала дождитесь подготовки первой сборки стенда")
+        if rebuilding and instance.paused:
+            raise HTTPException(409, "сначала продолжите работу стенда")
         if action == "deploy":
             job = queue_rebuild(session, project, instance, build.id, principal.name)
         else:
@@ -157,6 +162,6 @@ def require_control_agent(session, job, principal):
             or job.spec.get("project") != instance.project):
         raise HTTPException(409, "управляемый стенд недоступен")
     if job.spec.get("action") in POWER_ACTIONS and (
-            instance.status != job.spec.get("expected_status")
+            ("paused" if instance.paused else instance.status) != job.spec.get("expected_status")
             or instance.deployed_build_id != job.spec.get("expected_build_id")):
         raise HTTPException(409, "состояние стенда изменилось после постановки действия в очередь")

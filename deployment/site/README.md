@@ -45,6 +45,15 @@ python3 deployment/site/site.py --config /srv/example/site.json portal compose u
   `tls.ca_key`, выпускает leaf для `tls.names` в `tls.output_directory` и при
   необходимости перезагружает `tls.reload_service`. CA не создается и не меняется.
 
+## Состояние старых Compose-стендов
+
+Для неуправляемых Compose-стендов опциональный `legacy_power.py` позволяет
+хостовому адаптеру писать свежий файл `power_state_file` через `publish()` и
+выполнять `pause` / `resume` через `change()`. Оба вызова получают локальную
+команду Docker и точное имя установленного Compose-проекта. Адаптер запускается
+на хосте, файловое наблюдение подключается к порталу только на чтение. Доступ к
+Docker из API портала не требуется.
+
 ## Обновление портала
 
 Для Linux используйте [установщик службы updater](../../updater/INSTALL.md).

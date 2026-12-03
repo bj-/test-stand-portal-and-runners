@@ -167,6 +167,10 @@ export type Stand = {
   expires?: string | null;
   can_run?: boolean;
   state?: string | null;
+  power_job_id?: number | null;
+  power_status?: string | null;
+  power_action?: "start" | "stop" | "pause" | "resume" | null;
+  power_message?: string | null;
   description: string;
   problem: string;
   seed_info: string;

@@ -349,6 +349,7 @@ def finish(job_id: int, body: FinishIn, principal: Principal = Depends(agents), 
         build.images = [item.model_dump() for item in body.images]
     if job.status == "done":
         instance.status = "limited" if limited else "ready"
+        instance.paused = False
         instance.deployed_build_id = build.id
     else:
         instance.status = "failed"
@@ -374,6 +375,7 @@ def delete_finish(job_id: int, body: DeleteFinishIn, principal: Principal = Depe
     job.status, job.finished, job.heartbeat, job.message = body.status, now(), now(), body.message
     if body.status == "done":
         instance.deleted_at = job.finished
+        instance.paused = False
         session.execute(delete(StandPortReservation).where(StandPortReservation.stand_id == instance.id))
     session.commit()
     return job
@@ -431,6 +433,8 @@ def require_owner(instance, principal, owner):
 
 def queue_rebuild(session, project, instance, build_id, requested_by, **request_metadata):
     """Retry and the deploy action share immutable inputs, data plan and queue checks."""
+    if instance.paused:
+        raise HTTPException(409, "сначала продолжите работу стенда")
     build = session.get(StandBuild, build_id)
     if build is None or build.project != project.code or build.stand_id != instance.id:
         raise HTTPException(422, "сборка не принадлежит стенду")

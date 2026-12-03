@@ -4,6 +4,7 @@ import { ApiError, getJson, getStand, permits, sendJson, type Job, type Me, type
 import { formatDate } from "./common";
 import { bindingTitle, newIdempotencyKey, projectApi, type StandBuild, type StandInstance } from "./stand-api";
 import { ConfirmDialog } from "./confirm";
+import { StandPower } from "./stand-power";
 import { StandActions } from "./stands";
 import { CommitDate, CommitRef, NewCommits } from "./stand-revisions";
 import "./stand-detail.css";
@@ -18,7 +19,7 @@ const LABELS: Record<string, [string, string]> = {
   ready: ["Готов к работе", "good"], done: ["Завершена", "good"], success: ["Выполнен", "good"],
   limited: ["⚠ Работает с ограничениями", "warning"],
   failed: ["Ошибка", "critical"], cancelled: ["Отменена", "muted"],
-  skipped: ["Пропущен", "muted"], idle: ["Не выполнялся", "muted"], stopped: ["Остановлен", "muted"],
+  skipped: ["Пропущен", "muted"], idle: ["Не выполнялся", "muted"], stopped: ["Остановлен", "muted"], paused: ["На паузе", "muted"],
   deleting: ["Удаляется", "warning"], deleted: ["Удалён", "muted"],
 };
 const STAGES = [
@@ -76,10 +77,7 @@ function StandDetail({ me, project, id }: { me: Me; project: string; id: string 
   const [deleting, setDeleting] = useState(false);
   const deletePending = useRef(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [confirmStop, setConfirmStop] = useState(false);
   const [powerPending, setPowerPending] = useState(false);
-  const powerRequest = useRef(false);
-  const [powerError, setPowerError] = useState<string | null>(null);
   const mounted = useRef(false);
 
   function saveRetry(value: Retry | null) {
@@ -140,35 +138,6 @@ function StandDetail({ me, project, id }: { me: Me; project: string; id: string 
   const canDelete = !me.is_guest && !!instance && !removed && !deletionActive && (instance.can_delete ?? (me.role === "admin" || me.name === instance.owner_login));
   const powerActive = !!instance && ACTIVE.has(instance.power_status ?? "");
   const jobActive = !!instance && (ACTIVE.has(instance.job_status ?? "") || ACTIVE.has(instance.status) || powerActive || powerPending || !!data.stand?.busy);
-
-  async function changePower(action: "start" | "stop") {
-    if (!instance || powerRequest.current || jobActive || retryRef.current || deleting || deletionActive
-      || !data.stand?.actions.some((item) => item.name === action && item.allowed)) return;
-    powerRequest.current = true;
-    setPowerPending(true);
-    setPowerError(null);
-    try {
-      const job = await sendJson<{ id: number }>(`${projectApi(project)}/stands/${encodeURIComponent(id)}/${action}`, "POST", action === "stop" ? { confirm: true } : {});
-      if (mounted.current) {
-        const next = { ...dataRef.current, instance: { ...dataRef.current.instance!, power_job_id: job.id, power_status: "queued", power_action: action, power_message: null } };
-        dataRef.current = next;
-        setData(next);
-      }
-    } catch (error) {
-      if (mounted.current) setPowerError(error instanceof ApiError && error.status === 409
-        ? "Действие сейчас недоступно: состояние стенда изменилось или стенд занят. Обновите состояние."
-        : error instanceof ApiError && [401, 403].includes(error.status)
-        ? "Недостаточно прав для запуска или остановки стенда."
-        : "Ответ на запрос не получен. Обновите состояние и проверьте журнал: задача могла быть создана.");
-    } finally {
-      powerRequest.current = false;
-      if (mounted.current) {
-        setPowerPending(false);
-        setConfirmStop(false);
-        setRefresh((value) => value + 1);
-      }
-    }
-  }
 
   async function removeStand() {
     if (!canDelete || deletePending.current || jobActive || retryRef.current) return;
@@ -243,6 +212,10 @@ function StandDetail({ me, project, id }: { me: Me; project: string; id: string 
     <p className="links"><Link to="/stands">← Стенды</Link></p>
     <header className="page-head">
       <h1>{instance?.name ?? "Состояние стенда"}</h1>
+      {instance && data.stand && !removed && !deletionActive && <StandPower project={project}
+        stand={{ ...data.stand, state: instance.status, power_job_id: instance.power_job_id, power_status: instance.power_status, power_action: instance.power_action, power_message: instance.power_message }}
+        me={me} disabled={jobActive || deleting || retry !== null || loading || !!loadError}
+        onRefresh={() => setRefresh((value) => value + 1)} onBusy={setPowerPending} />}
       {instance && <Status value={instance.status} />}
       <button className="secondary" onClick={() => setRefresh((value) => value + 1)} disabled={loading}>
         {loading ? "Обновление…" : "Обновить"}
@@ -254,19 +227,10 @@ function StandDetail({ me, project, id }: { me: Me; project: string; id: string 
     {loadError && <p className="notice stand-detail-error" role="alert">{loadError}</p>}
     {!instance && !loadError && <p className="message" role="status">Загрузка стенда…</p>}
     {instance && <>
+      {instance.status === "stopped" && <p className="notice">Стенд остановлен. Контейнеры и постоянные тома не удалены. Порты и история сборок сохранены.</p>}
       {instance.status === "limited" && <div className="alert stand-health-limited" role="status">
         Smoke не пройден. Отклик стенда подтверждён.
       </div>}
-      {!removed && !deletionActive && data.stand && <section className="card" aria-label="Запуск и остановка стенда">
-        {data.stand.actions.filter((action) => ["start", "stop"].includes(action.name) && action.allowed).map((action) => <button key={action.name}
-          className={`secondary${action.name === "stop" ? " danger" : ""}`} disabled={jobActive || deleting || retry !== null || !!loadError}
-          onClick={() => action.name === "stop" ? setConfirmStop(true) : void changePower("start")}>{action.title}</button>)}
-        {instance.status === "stopped" && <p>Стенд остановлен. Контейнеры и постоянные тома не удалены. Порты и история сборок сохранены.</p>}
-        {powerActive && <p role="status">{instance.power_action === "stop" ? "Остановка" : "Запуск"} ожидает подтвержденного результата исполнителя.</p>}
-        {instance.power_job_id && <p><Status value={instance.power_status ?? "pending"} /> <Link to={`/jobs/${instance.power_job_id}`}>Журнал {instance.power_action === "stop" ? "остановки" : "запуска"} №{instance.power_job_id} →</Link></p>}
-        {instance.power_message && <p>{instance.power_message}</p>}
-        {powerError && <p role="alert" className="stand-detail-error">{powerError}</p>}
-      </section>}
       {deleteError && <p className="notice stand-detail-error" role="alert">{deleteError}</p>}
       {removed && <p className="notice" role="status">Стенд удалён{instance.deleted_at ? ` ${formatDate(instance.deleted_at)}` : ""}. История сборок сохранена. <Link to="/stands">К списку стендов →</Link></p>}
       {canDelete && jobActive && <p className="sub">Удаление станет доступно после завершения текущей задачи.</p>}
@@ -328,9 +292,6 @@ function StandDetail({ me, project, id }: { me: Me; project: string; id: string 
       {confirmDelete && <ConfirmDialog title={`Удалить стенд «${instance.name}»?`} danger confirmWord={instance.name} confirmLabel="Удалить стенд"
         info={{ what: ["Исполнитель остановит и удалит контейнеры и данные этого стенда.", "Порты освободятся после успешного удаления. История сборок останется в портале."], risks: ["Сервисы стенда станут недоступны.", "Данные стенда будут удалены без возможности восстановления через портал."] }}
         onConfirm={removeStand} onClose={() => setConfirmDelete(false)} />}
-      {confirmStop && <ConfirmDialog title={`Остановить стенд «${instance.name}»?`} danger confirmLabel="Остановить стенд"
-        info={{ what: ["Исполнитель остановит сервисы стенда.", "Контейнеры и постоянные тома не удаляются. Порты и история сборок сохранятся."], risks: ["Сервисы стенда будут недоступны до следующего запуска.", "Данные в оперативной памяти и временных томах будут сброшены."] }}
-        onConfirm={() => changePower("stop")} onClose={() => setConfirmStop(false)} />}
     </>}
   </div>;
 }

@@ -22,6 +22,8 @@ projects:
         environments: [dev]                 # окружения тестов на этом стенде: прогон и пересборка не идут одновременно
         smoke: {suite: suites/smoke.yaml, env: dev}   # прогон после пересборки, перезапуска и сброса
         info_file: /config/stands/dev.info.json        # сведения о сборке и проверка стенда, пишет сам стенд
+        # Для кнопок запуска, остановки и паузы хостовый адаптер пишет свежее наблюдение:
+        # power_state_file: /config/stands/dev.power.json  # {state: ready|stopped|paused, observed_at: ISO-8601 с поясом}
         component_repositories:                      # ключи совпадают с components[].name из info_file
           app: {provider: gitlab, git_url: "https://git.example/acme/app.git"}
         secrets_files: [/config/stands/dev.env]        # KEY=VALUE для ${...} в access; в конфигурацию не копируются

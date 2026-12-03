@@ -7,6 +7,7 @@ from sqlalchemy import select
 from portal import auth
 from portal.models import Job, StandBuild, StandInstance, StandPortReservation
 from portal.stand_control import POWER_CAPABILITY
+from portal.stand_power_state import PAUSE_CAPABILITY, POWER_ACTIONS
 from test_managed_stands import installation, session, client
 from test_stand_controls import deployed, action_url, control_claim
 from test_stand_execution import as_user
@@ -189,3 +190,49 @@ def test_state_change_after_claim_rejects_finish_without_mutating_job(client, se
     assert client.post(f"/api/agent/jobs/{job_id}/finish", json={"status": "done"}).status_code == 409
     assert session.get(Job, job_id).status == "running"
     assert row.status == "failed"
+
+
+@pytest.mark.parametrize("original", ["ready", "limited"])
+def test_pause_resume_preserves_deployment_and_only_offers_valid_actions(client, session, installation, original):
+    instance, _, build_id, _, _, secret = deployed(client, session, installation)
+    row = session.get(StandInstance, instance["id"])
+    row.status = original
+    session.commit()
+    detail_url = f"/api/projects/ONE/stand-instances/{row.id}"
+
+    def card():
+        return client.get("/api/projects/ONE/stands").json()[0]
+
+    def available():
+        return {item["name"] for item in card()["actions"] if item["allowed"] and item["name"] in POWER_ACTIONS}
+
+    def complete(job_id, action, status="done"):
+        claimed = control_claim(client, secret, capabilities=[PAUSE_CAPABILITY])
+        assert claimed.status_code == 200 and claimed.json()["id"] == job_id
+        spec = claimed.json()["spec"]
+        assert spec["action"] == action and spec["restore_status"] == original and spec["expected_build_id"] == build_id
+        assert client.post(f"/api/agent/jobs/{job_id}/finish", json={"status": status}).status_code == 200
+        as_user(client)
+
+    assert available() == {"pause", "stop"}
+    assert queue(client, instance, "resume").status_code == 409
+    ports = client.get(detail_url).json()["ports"]
+    job = queue(client, instance, "pause")
+    assert job.status_code == 201
+    job_id = job.json()["id"]
+    assert card()["power_job_id"] == job_id and card()["state"] == original and not available()
+    assert control_claim(client, secret, capabilities=[POWER_CAPABILITY]).status_code == 204
+    complete(job_id, "pause")
+    assert row.paused and row.status == original and card()["state"] == "paused"
+    assert not card()["can_run"] and available() == {"resume"}
+    assert queue(client, instance).status_code == 409
+    assert client.get(detail_url).json()["status"] == "paused"
+    assert client.post(action_url(instance, "restart"), json={}).status_code == 409
+    assert client.post(action_url(instance, "deploy"), json={}).status_code == 409
+    resume_id = queue(client, instance, "resume").json()["id"]
+    complete(resume_id, "resume", "failed")
+    assert row.paused and available() == {"resume"}
+    complete(queue(client, instance, "resume").json()["id"], "resume")
+    detail = client.get(detail_url).json()
+    assert detail["status"] == original and not row.paused and available() == {"pause", "stop"}
+    assert detail["deployed_build_id"] == build_id and detail["ports"] == ports
