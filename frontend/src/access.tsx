@@ -239,7 +239,7 @@ export function UsersPage() {
 
   return (
     <>
-      <header className="page-head"><h1>Пользователи</h1><Link to="/admin/role-permissions">Права ролей</Link></header>
+      <header className="page-head"><h1>Пользователи</h1><Link to="/settings/users/roles">Права ролей</Link></header>
       {issued && <Issued user={issued} />}
       {error && <p className="message error">{error}</p>}
       <form className="inline-form" onSubmit={add}>
@@ -259,7 +259,7 @@ export function UsersPage() {
               <tbody>
                 {users.map((user) => (
                   <tr key={user.login}>
-                    <td><Link to={`/users/${encodeURIComponent(user.login)}`}>{user.login}</Link></td>
+                    <td><Link to={`/settings/users/card/${encodeURIComponent(user.login)}`}>{user.login}</Link></td>
                     <td>{user.name || "-"}</td>
                     <td>{user.email || "-"}</td>
                     <td>{roleTitle(user.role)}</td>
@@ -304,7 +304,7 @@ export function UserCardPage({ me }: { me: string }) {
 
   return (
     <>
-      <p className="links"><Link to="/users">← Пользователи</Link></p>
+      <p className="links"><Link to="/settings/users">← Пользователи</Link></p>
       <Loaded state={state}>
         {(user) => (
           <>

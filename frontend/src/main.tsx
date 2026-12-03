@@ -1,6 +1,6 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useNavigate } from "react-router-dom";
+import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useNavigate } from "react-router-dom";
 import { ApiError, getJson, permits, sendJson, type Me } from "./api";
 import { ChangePassword, LoginPage, PasswordSuggestion, ProfilePage, UserCardPage, UsersPage } from "./access";
 import { DashboardPage, HelpPageView } from "./dashboard";
@@ -16,6 +16,7 @@ import { ProjectSummariesPage, ProjectSummaryPage } from "./project-summaries";
 import { UpdatesPage } from "./updates";
 import { RegisterPage, RegistrationsPage } from "./registration";
 import { RoleSettingsPage } from "./role-settings";
+import { PortalHeader, SettingsLayout, SettingsRedirect, UserSettingsRedirect, visibleSettingsSections } from "./navigation";
 import "./style.css";
 
 function App() {
@@ -55,7 +56,8 @@ function App() {
 
   const canRun = permits(me, "run.create");
   const canViewTestData = permits(me, "test_data.read");
-  const canReview = !me.is_guest && (me.role === "admin" || me.role === "tester");
+  const settingsSections = visibleSettingsSections(me);
+  const canOpen = (id: (typeof settingsSections)[number]["id"]) => settingsSections.some((section) => section.id === id);
   const denied = me.is_guest
     ? <p className="message">Для этой страницы нужно <Link to="/login">войти</Link>.</p>
     : <p className="message">Недостаточно прав для этой страницы.</p>;
@@ -78,26 +80,7 @@ function App() {
   };
   return (
     <>
-      <nav className="top">
-        <span className="brand">Test Portal</span>
-        <NavLink to="/" end>Обзор</NavLink>
-        <NavLink to="/runs">Прогоны</NavLink>
-        <NavLink to="/summaries">Сводки</NavLink>
-        <NavLink to="/stands">Стенды</NavLink>
-        <NavLink to="/jobs">Задачи</NavLink>
-        <NavLink to="/bugs">Баги</NavLink>
-        <NavLink to="/stats">Статистика</NavLink>
-        <NavLink to="/help" end>Справка</NavLink>
-        {!me.is_guest && me.role === "admin" && <NavLink to="/users">Пользователи</NavLink>}
-        {canReview && <NavLink to="/registrations">Заявки</NavLink>}
-        {!me.is_guest && me.role === "admin" && <NavLink to="/admin/updates">Обновления</NavLink>}
-        <span className="who">
-          {me.is_guest ? <><NavLink to="/register">Регистрация</NavLink><NavLink to="/login">Войти</NavLink></> : <>
-            <NavLink to="/profile">{me.name}</NavLink>
-            <button className="link" onClick={signOut}>Выйти</button>
-          </>}
-        </span>
-      </nav>
+      <PortalHeader me={me} hasSettings={settingsSections.length > 0} signOut={signOut} />
       <main>
         {error && <p className="message error" role="alert">{error}</p>}
         {!me.is_guest && me.password_change_suggested && (
@@ -108,7 +91,6 @@ function App() {
         <Routes>
           <Route path="/login" element={me.is_guest ? <LoginPage onDone={signedIn} /> : <Navigate to="/" replace />} />
           <Route path="/register" element={me.is_guest ? <RegisterPage /> : <Navigate to="/" replace />} />
-          <Route path="/registrations" element={canReview ? <RegistrationsPage /> : denied} />
           <Route path="/" element={<DashboardPage canRun={canRun} />} />
           <Route path="/runs" element={<RunsPage />} />
           <Route path="/runs/:id" element={<RunPage />} />
@@ -132,10 +114,21 @@ function App() {
           <Route path="/stats" element={<StatsPage />} />
           <Route path="/password" element={me.is_guest ? denied : <ChangePassword onDone={refresh} />} />
           <Route path="/profile" element={me.is_guest ? denied : <ProfilePage onPasswordChanged={refresh} />} />
-          <Route path="/users" element={!me.is_guest && me.role === "admin" ? <UsersPage /> : denied} />
-          <Route path="/admin/updates" element={!me.is_guest && me.role === "admin" ? <UpdatesPage /> : denied} />
-          <Route path="/admin/role-permissions" element={!me.is_guest && me.role === "admin" ? <RoleSettingsPage /> : denied} />
-          <Route path="/users/:login" element={!me.is_guest && me.role === "admin" ? <UserCardPage me={me.name} /> : denied} />
+          <Route path="/settings" element={settingsSections.length ? <SettingsLayout sections={settingsSections} /> : denied}>
+            <Route index element={settingsSections.length ? <Navigate to={settingsSections[0].id} replace /> : denied} />
+            <Route path="users" element={canOpen("users") ? <Outlet /> : denied}>
+              <Route index element={<UsersPage />} />
+              <Route path="card/:login" element={<UserCardPage me={me.name} />} />
+              <Route path="roles" element={<RoleSettingsPage />} />
+            </Route>
+            <Route path="updates" element={canOpen("updates") ? <UpdatesPage /> : denied} />
+            <Route path="registrations" element={canOpen("registrations") ? <RegistrationsPage /> : denied} />
+          </Route>
+          <Route path="/users" element={<SettingsRedirect pathname="/settings/users" />} />
+          <Route path="/users/:login" element={<UserSettingsRedirect />} />
+          <Route path="/admin/role-permissions" element={<SettingsRedirect pathname="/settings/users/roles" />} />
+          <Route path="/admin/updates" element={<SettingsRedirect pathname="/settings/updates" />} />
+          <Route path="/registrations" element={<SettingsRedirect pathname="/settings/registrations" />} />
           <Route path="*" element={<p className="message">Страница не найдена</p>} />
         </Routes>
       </main>

@@ -11,7 +11,7 @@ type Matrix = { roles: RolePolicy[]; permissions: Permission[] };
 export function RoleSettingsPage() {
   const state = useLoad(() => getJson<Matrix>("/api/admin/role-permissions"), []);
   return <>
-    <p className="links"><Link to="/users">← Пользователи</Link></p>
+    <p className="links"><Link to="/settings/users">← Пользователи</Link></p>
     <header className="page-head"><h1>Права ролей</h1></header>
     <p>Изменения действуют для всех пользователей выбранной роли. Доступ администратора, одобрение регистраций и право владельца, тестировщика и администратора запускать и останавливать стенды не меняются здесь.</p>
     <Loaded state={state}>{(matrix) => <RoleMatrix matrix={matrix} />}</Loaded>
