@@ -383,6 +383,11 @@ a.stat.critical { background: color-mix(in srgb, var(--critical) 6%, var(--surfa
 .summary-head h1 { margin: 4px 0; overflow-wrap: anywhere; }
 .summary-downloads { gap: 10px 16px; }
 .summary-back { margin: 0 0 12px; }
+.coverage-review { margin-block: 24px; }
+.coverage-table { width: 100%; min-width: 900px; table-layout: fixed; }
+.coverage-table td { vertical-align: top; overflow-wrap: anywhere; }
+.coverage-table code { white-space: normal; overflow-wrap: anywhere; }
+.coverage-table td > div + div { margin-top: 5px; }
 .flat-chart .chart { border: 0; padding: 0; background: none; }
 .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 12px; align-items: start; }
 

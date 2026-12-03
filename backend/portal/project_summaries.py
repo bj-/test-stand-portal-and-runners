@@ -15,6 +15,7 @@ from . import ai_guard
 from .auth import READERS, USER_ROLES, require_read
 from .config import ProjectConfig, artifacts_dir
 from .db import get_session
+from .project_coverage import Coverage
 from .stands import _project
 
 
@@ -22,6 +23,7 @@ router = APIRouter(prefix="/api/projects", dependencies=[Depends(require_read(*R
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,79}")
 MANIFEST_LIMIT = 16 * 1024
 REPORT_LIMIT = 2 * 1024 * 1024
+COVERAGE_LIMIT = 4 * 1024 * 1024
 NO_CACHE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
 
@@ -46,6 +48,8 @@ class Summary(BaseModel):
 
 class SummaryDetail(Summary):
     markdown: str
+    coverage_state: Literal["absent", "unavailable", "available"] = "absent"
+    coverage: Coverage | None = None
 
 
 @dataclass(frozen=True)
@@ -141,6 +145,21 @@ def _markdown(bundle: Bundle) -> str:
         raise HTTPException(404, "текст сводки недоступен") from None
 
 
+def _coverage(bundle: Bundle) -> dict:
+    directory = bundle.report.parent
+    path = _member(directory, "coverage.json")
+    if path is None:
+        # Ссылка на внешний файл также не является допустимым артефактом.
+        candidate = directory / "coverage.json"
+        state = "unavailable" if candidate.is_symlink() or candidate.exists() else "absent"
+        return {"coverage_state": state}
+    try:
+        coverage = Coverage.model_validate_json(_bounded(path, COVERAGE_LIMIT)).public_view()
+        return {"coverage_state": "available", "coverage": coverage}
+    except (OSError, ValueError, ValidationError):
+        return {"coverage_state": "unavailable"}
+
+
 @router.get("/{code}/summaries", response_model=list[Summary])
 def list_summaries(code: str, session: Session = Depends(get_session)):
     project = _project(session, code)
@@ -156,7 +175,7 @@ def list_summaries(code: str, session: Session = Depends(get_session)):
 @router.get("/{code}/summaries/{summary_id}", response_model=SummaryDetail)
 def summary_detail(code: str, summary_id: str, session: Session = Depends(get_session)):
     bundle = _find(_project(session, code), summary_id)
-    return SummaryDetail(**bundle.summary.model_dump(), markdown=_markdown(bundle))
+    return SummaryDetail(**bundle.summary.model_dump(), markdown=_markdown(bundle), **_coverage(bundle))
 
 
 @router.get("/{code}/summaries/{summary_id}/report", response_class=PlainTextResponse)

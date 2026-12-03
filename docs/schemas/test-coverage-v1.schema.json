@@ -1,0 +1,218 @@
+{
+  "$defs": {
+    "CoverageItem": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "source": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$",
+          "title": "Source",
+          "type": "string"
+        },
+        "path": {
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "anchor": {
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Anchor",
+          "type": "string"
+        },
+        "line_start": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Line Start"
+        },
+        "line_end": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Line End"
+        },
+        "kind": {
+          "enum": [
+            "branch",
+            "condition",
+            "boundary",
+            "requirement"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "operation": {
+          "default": "",
+          "maxLength": 500,
+          "title": "Operation",
+          "type": "string"
+        },
+        "invariant": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Invariant",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "covered",
+            "gap",
+            "blocked",
+            "unreachable",
+            "not-reviewed"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "tests": {
+          "items": {
+            "$ref": "#/$defs/CoverageTest"
+          },
+          "maxItems": 200,
+          "title": "Tests",
+          "type": "array"
+        },
+        "reason": {
+          "maxLength": 2000,
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "path",
+        "anchor",
+        "kind",
+        "invariant",
+        "status",
+        "tests",
+        "reason"
+      ],
+      "title": "CoverageItem",
+      "type": "object"
+    },
+    "CoverageSource": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "code",
+            "documentation"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "repository": {
+          "maxLength": 120,
+          "minLength": 1,
+          "pattern": "^[\\w.-]+$",
+          "title": "Repository",
+          "type": "string"
+        },
+        "commit": {
+          "pattern": "^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$",
+          "title": "Commit",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "repository",
+        "commit"
+      ],
+      "title": "CoverageSource",
+      "type": "object"
+    },
+    "CoverageTest": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "evidence": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Evidence",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "evidence"
+      ],
+      "title": "CoverageTest",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "test-coverage-v1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "module": {
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Module",
+      "type": "string"
+    },
+    "sources": {
+      "items": {
+        "$ref": "#/$defs/CoverageSource"
+      },
+      "maxItems": 100,
+      "minItems": 1,
+      "title": "Sources",
+      "type": "array"
+    },
+    "items": {
+      "items": {
+        "$ref": "#/$defs/CoverageItem"
+      },
+      "maxItems": 10000,
+      "title": "Items",
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema",
+    "module",
+    "sources",
+    "items"
+  ],
+  "title": "test-coverage-v1",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Analytical review only; no source code, credentials, or test input values."
+}

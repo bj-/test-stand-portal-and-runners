@@ -1,4 +1,5 @@
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { useState } from "react";
 import { getJson, type Project } from "./api";
 import { Loaded, Markdown, useLoad } from "./common";
 
@@ -12,7 +13,88 @@ type ProjectSummary = {
   has_presentation: boolean;
 };
 
-type ProjectSummaryDetail = ProjectSummary & { markdown: string };
+type CoverageStatus = "covered" | "gap" | "blocked" | "unreachable" | "not-reviewed";
+type Coverage = {
+  schema: "test-coverage-v1";
+  module: string;
+  sources: { id: string; kind: "code" | "documentation"; repository: string; commit: string }[];
+  items: {
+    id: string; source: string; path: string; anchor: string; line_start?: number; line_end?: number;
+    kind: "branch" | "condition" | "boundary" | "requirement"; operation?: string;
+    invariant: string; status: CoverageStatus; tests: { id: string; evidence: string }[]; reason: string;
+  }[];
+};
+type ProjectSummaryDetail = ProjectSummary & {
+  markdown: string; coverage_state?: "absent" | "unavailable" | "available"; coverage?: Coverage | null;
+};
+
+const coverageLabels: Record<CoverageStatus, string> = {
+  covered: "Доказано", gap: "Пробелы", blocked: "Заблокировано", unreachable: "Недостижимо", "not-reviewed": "Не проверено",
+};
+const coverageKinds = { branch: "Ветвь", condition: "Условие", boundary: "Граница", requirement: "Требование" };
+
+function CoverageReview({ summary }: { summary: ProjectSummaryDetail }) {
+  const [source, setSource] = useState("");
+  const [status, setStatus] = useState("");
+  const coverage = summary.coverage;
+  if (summary.coverage_state !== "available" || !coverage) return (
+    <section aria-label="Ревью покрытия">
+      <h2>Ревью покрытия</h2>
+      <p className="sub">{summary.coverage_state === "unavailable"
+        ? "Артефакт покрытия недоступен или не соответствует схеме. Покрытие не подтверждено."
+        : "Артефакт покрытия не опубликован. Покрытие не измерено."}</p>
+    </section>
+  );
+  const scoped = coverage.items.filter((item) => !source || item.source === source);
+  const items = scoped.filter((item) => !status || item.status === status);
+  return <section className="coverage-review" aria-label="Ревью покрытия">
+    <h2>Ревью покрытия · {coverage.module}</h2>
+    <p className="sub">Аналитическое сопоставление кода и документации с проверками. «Доказано» означает наличие
+      описанного утверждения в тесте. Это не трасса выполнения, не результат прогона и не измерение покрытия строк или ветвей.</p>
+    <div className="summary-meta" aria-label="Количество пунктов по статусам">
+      {(Object.keys(coverageLabels) as CoverageStatus[]).map((value) => (
+        <span className="tag muted" key={value}>{coverageLabels[value]}: {scoped.filter((item) => item.status === value).length}</span>
+      ))}
+    </div>
+    <div className="summary-meta">
+      <label className="summary-filter">Источник
+        <select value={source} onChange={(event) => setSource(event.target.value)}>
+          <option value="">Все источники</option>
+          {coverage.sources.map((entry) => <option key={entry.id} value={entry.id}>{entry.id} · {entry.repository}</option>)}
+        </select>
+      </label>
+      <label className="summary-filter">Статус
+        <select value={status} onChange={(event) => setStatus(event.target.value)}>
+          <option value="">Все статусы</option>
+          {Object.entries(coverageLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>
+    </div>
+    <p className="sub">Показано {items.length} из {coverage.items.length} опубликованных пунктов. Это не полный знаменатель продукта.</p>
+    {items.length === 0 ? <p className="message">Нет пунктов для выбранных фильтров.</p> : <div className="table-wrap">
+      <table className="coverage-table">
+        <thead><tr><th scope="col">Пункт и источник</th><th scope="col">Якорь</th><th scope="col">Ожидаемый результат</th>
+          <th scope="col">Статус / причина</th><th scope="col">ID проверки / доказательство</th></tr></thead>
+        <tbody>{items.map((item) => {
+          const origin = coverage.sources.find((entry) => entry.id === item.source)!;
+          return <tr key={item.id}>
+            <td><strong>{item.id}</strong><div>{origin.id} · {origin.repository}</div>
+              <div className="sub">{origin.kind === "code" ? "Код" : "Документация"}</div>
+              <code title="Commit источника">{origin.commit}</code></td>
+            <td><code>{item.path}</code><div>{item.anchor}</div>
+              {item.line_start != null && <div className="sub">Строки: {item.line_start}{item.line_end != null && item.line_end !== item.line_start ? `–${item.line_end}` : ""}</div>}
+              <div className="sub">{coverageKinds[item.kind]}</div></td>
+            <td>{item.operation && <code>{item.operation}</code>}<div>{item.invariant}</div></td>
+            <td><strong>{coverageLabels[item.status]}</strong>{item.reason && <div>{item.reason}</div>}</td>
+            <td>{item.tests.length === 0 ? "Доказательства не указаны" : item.tests.map((test, index) => (
+              <div key={`${test.id}-${index}`}><code>{test.id}</code><div>{test.evidence}</div></div>
+            ))}</td>
+          </tr>;
+        })}</tbody>
+      </table>
+    </div>}
+  </section>;
+}
 
 const listUrl = (project: string) => `/summaries?project=${encodeURIComponent(project)}`;
 const itemUrl = (project: string, id: string) => `/summaries/${encodeURIComponent(project)}/${encodeURIComponent(id)}`;
@@ -130,6 +212,7 @@ function SummaryArticle({ project, url }: { project: string; url: string }) {
           <Markdown resolveUrl={(link) => link === "slides.html" ? `${url}/presentation` : undefined}>
             {summary.markdown}
           </Markdown>
+          <CoverageReview summary={summary} />
         </>
       )}</Loaded>
     </>
