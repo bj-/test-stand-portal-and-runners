@@ -92,7 +92,7 @@ h2 { font-size: 17px; margin: 28px 0 10px; }
 }
 .top-sections, .top-actions, .top-tools { display: flex; align-items: center; }
 .top-sections { flex-wrap: wrap; gap: 0 20px; }
-.top-actions { justify-self: end; min-width: 0; gap: 12px; }
+.top-actions { justify-self: end; min-width: 0; max-width: 100%; gap: 12px; }
 .top-tools { gap: 4px; }
 .top a { color: var(--ink-2); text-decoration: none; padding: 4px 0; border-bottom: 2px solid transparent; }
 .top a:hover, .top .brand { color: var(--ink); }
@@ -138,6 +138,7 @@ h2 { font-size: 17px; margin: 28px 0 10px; }
 @media (max-width: 400px) {
   .top { padding-inline: 8px; }
   .top .who { gap: 4px; }
+  .settings-tabs a { padding-inline: 7px; }
 }
 
 main { max-width: 1180px; margin: 0 auto; padding: 22px 16px 48px; }
