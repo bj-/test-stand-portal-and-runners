@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { ApiError, getJson, sendJson, type Me, type Project } from "./api";
+import { ApiError, getJson, permits, sendJson, type Me, type Project } from "./api";
 import { bindingTitle, projectApi, newIdempotencyKey, type StandDataBundle, type StandTemplate, type StandRepository, type StandHost, type StandRef, type StandNameCheck, type StandCreateRequest, type StandPreflight, type StandInstance } from "./stand-api";
 import { groupTemplates, suggestStandName, type ComponentSelection } from "./stand-create-options";
 import "./stand-create.css";
@@ -39,14 +39,16 @@ function localExpiry(date: string) {
 }
 
 export function StandCreatePage({ me }: { me: Me }) {
-  if (me.is_guest || !["admin", "tester", "developer"].includes(me.role)) return <p className="message" role="alert">Создание стендов доступно администратору, тестировщику и разработчику.</p>;
+  if (!permits(me, "stand.create")) return <p className="message" role="alert">Недостаточно прав для создания стенда.</p>;
   return <StandCreateWizard me={me} />;
 }
 
 function StandCreateWizard({ me }: { me: Me }) {
   const navigate = useNavigate();
   const [search] = useSearchParams();
-  const [draft, setDraft] = useState<Draft>(() => ({ project: search.get("project") ?? "", template: "", name: null, host: "", profile: "", components: {}, parameters: {}, environments: "", mode: me.role === "developer" ? "ephemeral" : "permanent", expires: tomorrowLocal(), installTestData: true }));
+  const canCreatePermanent = permits(me, "stand.permanent");
+  const canReadData = permits(me, "test_data.read");
+  const [draft, setDraft] = useState<Draft>(() => ({ project: search.get("project") ?? "", template: "", name: null, host: "", profile: "", components: {}, parameters: {}, environments: "", mode: canCreatePermanent ? "permanent" : "ephemeral", expires: tomorrowLocal(), installTestData: true }));
   const [projects, setProjects] = useState<Project[]>([]);
   const [hosts, setHosts] = useState<StandHost[]>([]);
   const [templates, setTemplates] = useState<StandTemplate[]>([]);
@@ -136,7 +138,7 @@ function StandCreateWizard({ me }: { me: Me }) {
     Promise.all([
       getJson<StandTemplate[]>(apiPath(draft.project, "stand-templates")),
       getJson<StandRepository[]>(apiPath(draft.project, "stand-repositories")),
-      getJson<StandDataBundle>(apiPath(draft.project, "stand-data-bundle")),
+      canReadData ? getJson<StandDataBundle>(apiPath(draft.project, "stand-data-bundle")) : Promise.resolve(null),
       getJson<StandHost[]>(`/api/stand-hosts?${new URLSearchParams({ project: draft.project })}`),
     ]).then(([items, repos, bundle, availableHosts]) => {
       if (active) {
@@ -156,7 +158,7 @@ function StandCreateWizard({ me }: { me: Me }) {
       }
     }).catch((failure: unknown) => { if (active) setCatalogError(errorText(failure)); }).finally(() => { if (active) setCatalogLoading(false); });
     return () => { active = false; };
-  }, [draft.project, reload]);
+  }, [draft.project, reload, canReadData]);
   useEffect(() => {
     if (!nameCheckUrl) return;
     let active = true;
@@ -232,7 +234,7 @@ function StandCreateWizard({ me }: { me: Me }) {
     }
     const environments = draft.environments.split(/[,\n]/).map((item) => item.trim()).filter(Boolean);
     if (environments.some((item) => !/^[A-Za-z][A-Za-z0-9_.-]{0,127}$/.test(item))) return "Окружения: используйте идентификаторы с латинской буквы, затем латинские буквы, цифры, _, . или - (до 128 символов).";
-    if (me.role === "developer" && draft.mode !== "ephemeral") return "Разработчику доступны только временные стенды.";
+    if (!canCreatePermanent && draft.mode !== "ephemeral") return "По вашим правам доступны только временные стенды.";
     if (draft.mode === "ephemeral" && (!draft.expires || !Number.isFinite(Date.parse(localExpiry(draft.expires))) || draft.expires < localDate(new Date()))) return "Укажите дату окончания временного стенда, начиная с сегодняшнего дня.";
     return "";
   }
@@ -410,8 +412,8 @@ function StandCreateWizard({ me }: { me: Me }) {
               {draft.installTestData && dataFormatMismatch && <p className="stand-create-warning">Формат данных одного из модулей отличается от формата шаблона. Выберите совместимую версию шаблона или снимите флажок установки.</p>}
             </> : <p className="sub">Для этого шаблона и профиля комплект данных пока пуст.</p>}
           </section>
-          <label>Срок использования<select aria-label="Срок использования" value={draft.mode} onChange={(event) => update({ mode: event.target.value as Draft["mode"] })}>{me.role !== "developer" && <option value="permanent">Постоянный стенд</option>}<option value="ephemeral">Временный стенд</option></select></label>
-          {me.role === "developer" && <p className="sub">Разработчику доступны только временные стенды.</p>}
+          <label>Срок использования<select aria-label="Срок использования" value={draft.mode} onChange={(event) => update({ mode: event.target.value as Draft["mode"] })}>{canCreatePermanent && <option value="permanent">Постоянный стенд</option>}<option value="ephemeral">Временный стенд</option></select></label>
+          {!canCreatePermanent && <p className="sub">По вашим правам доступны только временные стенды.</p>}
           {draft.mode === "ephemeral" && <><label>Дата окончания<input type="date" min={localDate(new Date())} value={draft.expires} onChange={(event) => update({ expires: event.target.value })} /></label><p className="sub">Стенд доступен по выбранную дату включительно. Портал проверяет сроки в полночь по времени своего хоста.</p></>}
         </>}
         {step === 3 && template && <>

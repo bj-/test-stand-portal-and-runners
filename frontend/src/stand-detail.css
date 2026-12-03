@@ -25,7 +25,6 @@
 .stand-build-stages li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
 .stand-build-stages .tag { font-size: 12px; flex-shrink: 0; }
 .stand-build-sources .stand-detail-plain-list { display: grid; gap: 12px; }
-.stand-build-sha { display: block; overflow-wrap: anywhere; font-size: 12px; margin-top: 3px; }
 .stand-build-images { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px; }
 .stand-build-images li + li { margin-top: 12px; }
 .stand-build-images code { font-size: 12px; overflow-wrap: anywhere; }

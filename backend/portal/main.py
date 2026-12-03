@@ -12,13 +12,14 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import (ai_guard, git_servers, help, jobs, managed_stands, stand_execution, stand_expiry,
-               stands, test_data, updates, users)
-from .auth import ADMIN, COOKIE, LLM, READERS, TESTER, USER_ROLES, Principal, require, require_read
+from . import (ai_guard, git_servers, help, jobs, managed_stands, registration, role_settings,
+               stand_execution, stand_expiry, stands, test_data, updates, users)
+from .auth import COOKIE, LLM, READERS, USER_ROLES, Principal, require_permission, require_read
 from .config import artifacts_dir, static_dir
 from .db import get_session
 from .importer import sync_project
 from .models import Bug, Run, TestResult
+from .permissions import RESULT_SYNC
 from .project_summaries import router as project_summaries_router
 from .registry import RegistryError, load_registry
 from .version_info import get_version_info
@@ -232,7 +233,7 @@ def openapi() -> dict:
     return get_openapi(title=app.title, version=app.version, routes=app.routes)
 
 
-@api.post("/sync", dependencies=[Depends(require(ADMIN, TESTER))])
+@api.post("/sync", dependencies=[Depends(require_permission(RESULT_SYNC))])
 def sync(project: str | None = None, session: Session = Depends(get_session)) -> dict:
     registry = load_registry(session)
     selected = [stands._project(session, project)] if project else registry.projects.values()
@@ -395,6 +396,8 @@ def stats(project: str | None = None, last: int = Query(30, ge=2, le=200), sessi
 
 
 app.include_router(users.router)
+app.include_router(registration.router)
+app.include_router(role_settings.router)
 app.include_router(updates.router)
 app.include_router(jobs.router)
 app.include_router(managed_stands.router)

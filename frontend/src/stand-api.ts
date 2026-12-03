@@ -51,14 +51,17 @@ export type StandInstance = {
   ports: Record<string, number>; deployed_build_id: string | null; waiting_reason: string | null;
   output_binding_titles?: Record<string, string>;
   deletion_job_id?: number | null; deletion_status?: "queued" | "running" | "done" | "failed" | "cancelled" | null;
-  deletion_message?: string | null; deleted_at?: string | null; can_delete?: boolean;
+  deletion_message?: string | null; deleted_at?: string | null; can_delete?: boolean; can_rebuild?: boolean;
+  power_job_id?: number | null; power_status?: string | null; power_action?: "start" | "stop" | null; power_message?: string | null;
   data_bundle?: StandDataBundle | null;
 };
 export type StandBuild = {
   id: string; project: string; stand_id: string; job_id: number | null;
   status: string; created: string; started: string | null; finished: string | null;
   template_key: string; template_version: string; profile: string | null;
-  components: { id: string; repository: string; requested_ref: string; sha: string }[];
+  components: { id: string; repository: string; requested_ref: string; sha: string;
+    commit_date?: string | null; commit_url?: string | null; has_new_commits?: boolean | null;
+    revision_source?: "local" | "origin" | null; revision_checked_at?: string | null }[];
   stages: { name: string; status: string; started_at?: string; finished_at?: string }[];
   images: { id: string; repo_digests: string[]; repo_tags: string[] }[];
   output_bindings: Record<string, string>; output_binding_titles?: Record<string, string>; artifacts: { name: string; url: string }[];

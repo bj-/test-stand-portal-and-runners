@@ -114,18 +114,22 @@ def _db_project(row: Project) -> ProjectConfig:
                          environments=_environments(settings.get("environments", [])), source="database")
 
 
-def _managed_stand(row: StandInstance, builds=None, template_titles=None, failed_results=None) -> StandConfig:
+def _managed_stand(row: StandInstance, builds=None, template_titles=None, failed_results=None, repository_sources=None) -> StandConfig:
     build = (builds or {}).get(row.deployed_build_id)
     info, links, result = None, [], {}
     outputs, titles = {}, {}
     if build and build.project == row.project and build.stand_id == row.id and build.status == "done":
+        from .stand_revisions import component_revisions
+        components = build.snapshot.get("components", [])
+        revisions = ([{}] * len(components) if repository_sources is None else
+                     component_revisions(build.project, row.target_host, components, current=True, sources=repository_sources))
         result = build.result or {}
         statuses = {stage["name"]: stage["status"] for stage in result.get("stages", [])}
         health = [{"name": "healthcheck", "ok": True}, {"name": "smoke", "ok": statuses.get("smoke") != "failed"}]
         if statuses.get(LIVENESS_STAGE) == "success":
             health.append({"name": LIVENESS_STAGE, "ok": True})
-        info = {"build_id": build.id, "components": [{"name": c["id"], "commit": c["sha"]}
-                for c in build.snapshot.get("components", [])], "images": build.images,
+        info = {"build_id": build.id, "components": [{"name": c["id"], "ref": c.get("requested_ref"),
+                "commit": c["sha"], **revision} for c, revision in zip(components, revisions)], "images": build.images,
                 "built": next((s.get("finished_at") for s in result.get("stages", []) if s.get("name") == "build"), None),
                 "deployed": build.finished.isoformat() + "Z" if build.finished else None,
                 "checked": build.finished.isoformat() + "Z" if build.finished else None,
@@ -154,7 +158,7 @@ def _managed_stand(row: StandInstance, builds=None, template_titles=None, failed
 
 
 def _merge_stands(project: ProjectConfig, rows: list[StandInstance], builds=None, template_titles=None,
-                  failed_results=None) -> ProjectConfig:
+                  failed_results=None, repository_sources=None) -> ProjectConfig:
     if any(not isinstance(value, str) for value in
            (project.title, project.tests_url, project.results_url, project.runner, project.capability)):
         raise _error("invalid_configuration")
@@ -178,7 +182,7 @@ def _merge_stands(project: ProjectConfig, rows: list[StandInstance], builds=None
         # Оба имени проверяются: маршруты используют ID, человек видит name.
         if row.id in names or row.name in names:
             raise _error("duplicate_stand")
-        stand = _managed_stand(row, builds, template_titles, failed_results)
+        stand = _managed_stand(row, builds, template_titles, failed_results, repository_sources)
         for env in stand.environments:
             if env in owners:
                 raise _error("duplicate_environments")
@@ -207,8 +211,8 @@ def _yaml_projects(path: str | Path | None) -> tuple[Path, dict]:
     return file, data.get("projects") or {}
 
 
-def load_registry(session: Session, path: str | Path | None = None) -> ProjectRegistry:
-    """Читает только переданную сессию, без flush, импортов и кэша между запросами."""
+def load_registry(session: Session, path: str | Path | None = None, *, revision_project: str | None = None) -> ProjectRegistry:
+    """Для выдачи карточек отдельно включает наблюдение Git по выбранному проекту."""
     file, yaml_projects = _yaml_projects(path)
     with session.no_autoflush:
         try:
@@ -229,13 +233,19 @@ def load_registry(session: Session, path: str | Path | None = None) -> ProjectRe
                 for row in session.scalars(select(StandTemplate).where(
                     StandTemplate.project.in_(list(instances)), StandTemplate.output_binding_titles.is_not(None)))
             } if builds else {}
-            return _registry(file, yaml_projects, db_projects, instances, builds, template_titles, failed_results)
+            sources = None
+            if revision_project in instances and builds:
+                from .stand_revisions import repository_sources
+
+                sources = repository_sources(session, [revision_project])
+            return _registry(file, yaml_projects, db_projects, instances, builds, template_titles, failed_results,
+                             sources, revision_project)
         except SQLAlchemyError:
             raise RegistryError("registry: database_unavailable") from None
 
 
 def _registry(file: Path, yaml_projects: dict, db_projects: dict, instances: dict, builds=None, template_titles=None,
-              failed_results=None) -> ProjectRegistry:
+              failed_results=None, repository_sources=None, revision_project=None) -> ProjectRegistry:
     projects = {}
     errors = {}
     summaries = []
@@ -259,7 +269,8 @@ def _registry(file: Path, yaml_projects: dict, db_projects: dict, instances: dic
                 project = _db_project(row)
             else:
                 project = ProjectConfig(code, row.title, None, source="index")
-            projects[code] = _merge_stands(project, instances.get(code, []), builds, template_titles, failed_results)
+            projects[code] = _merge_stands(project, instances.get(code, []), builds, template_titles, failed_results,
+                                           repository_sources if code == revision_project else None)
         except RegistryError as exc:
             errors[code] = f"Проект {code}: {exc}"
         except (TypeError, ValueError, KeyError, AttributeError, OSError):

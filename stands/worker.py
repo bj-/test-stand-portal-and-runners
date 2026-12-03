@@ -488,21 +488,33 @@ class Worker:
             if not isinstance(response, dict) or type(response.get('cancel')) is not bool:
                 raise LeaseLost('worker: invalid control log acknowledgement')
             self.cancelled |= response['cancel']
-            self.check()
+            if spec.get('action') in ('start', 'stop'):
+                self.checkpoint()  # Preserve lease validation after a confirmed physical result.
+            else:
+                self.check()
         try:
-            stand.obj(spec, ('schema_version', 'stand', 'project', 'target_host', 'action', 'lock', 'parent_job_id'), label='stand control spec')
+            stand.obj(spec, ('schema_version', 'stand', 'project', 'target_host', 'action', 'lock', 'parent_job_id'),
+                      ('expected_status', 'expected_build_id', 'restore_status'), label='stand control spec')
             stand.version(spec['schema_version'], 'stand control spec')
             stand_id = stand.identifier(spec['stand'], 'stand id')
             if (spec['target_host'] != self.config['host_id'] or type(spec['lock']) is not bool
                     or spec['parent_job_id'] is not None or not isinstance(spec['project'], str) or not spec['project']
-                    or spec['action'] not in ('restart', 'status', 'logs')
-                    or spec['action'] == 'restart' and not spec['lock']):
+                    or spec['action'] not in ('restart', 'status', 'logs', 'start', 'stop')
+                    or spec['action'] in ('restart', 'start', 'stop') and not spec['lock']):
                 stand.fail('worker: invalid stand control ownership/metadata')
+            if spec['action'] in ('start', 'stop'):
+                if (spec.get('expected_status') not in (('ready', 'limited') if spec['action'] == 'stop' else ('stopped',))
+                        or spec.get('restore_status') not in ('ready', 'limited')
+                        or not isinstance(spec.get('expected_build_id'), str) or not spec['expected_build_id']):
+                    stand.fail('worker: invalid stand power state metadata')
             workspace = runtime.safe_path(self.root, self.root / 'stands' / stand_id)
             self.check()
             result = runtime.control(workspace, stand_id=stand_id, project=spec['project'], target_host=self.config['host_id'],
                                      action=spec['action'], timeout=self.config['timeout'], cancel=self.checkpoint)
-            self.check()
+            if spec['action'] in ('start', 'stop'):
+                self.checkpoint()
+            else:
+                self.check()
             for service, value in result.get('logs', []):
                 text = self.control_log(value)
                 publish(service + ':\n' + text)
@@ -561,7 +573,7 @@ class Worker:
                 while not self.stopped():
                     try:
                         job = self.api.request('POST', 'claim', {'capabilities': ['stand-template-v1', 'stand-template-v1-delete',
-                            'stand-template-v1-liveness', 'stand-template-v1-control', 'stand-template-v1-data',
+                            'stand-template-v1-liveness', 'stand-template-v1-control', 'stand-template-v1-power', 'stand-template-v1-data',
                             backup_inputs.INPUTS_CAPABILITY], 'host_id': self.config['host_id']})
                     except LeaseLost:
                         if once:

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ApiError, getJson, getStand, sendJson, type Job, type Me, type Stand } from "./api";
+import { ApiError, getJson, getStand, permits, sendJson, type Job, type Me, type Stand } from "./api";
 import { formatDate } from "./common";
 import { bindingTitle, newIdempotencyKey, projectApi, type StandBuild, type StandInstance } from "./stand-api";
 import { ConfirmDialog } from "./confirm";
 import { StandActions } from "./stands";
+import { CommitDate, CommitRef, NewCommits } from "./stand-revisions";
 import "./stand-detail.css";
 
 const ACTIVE = new Set(["pending", "queued", "running", "creating", "waiting", "building", "deploying", "checking"]);
@@ -75,6 +76,10 @@ function StandDetail({ me, project, id }: { me: Me; project: string; id: string 
   const [deleting, setDeleting] = useState(false);
   const deletePending = useRef(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [confirmStop, setConfirmStop] = useState(false);
+  const [powerPending, setPowerPending] = useState(false);
+  const powerRequest = useRef(false);
+  const [powerError, setPowerError] = useState<string | null>(null);
   const mounted = useRef(false);
 
   function saveRetry(value: Retry | null) {
@@ -117,7 +122,7 @@ function StandDetail({ me, project, id }: { me: Me; project: string; id: string 
       if (standResult.status === "rejected") failures.push("Не удалось обновить действия стенда.");
       setLoadError(failures.length ? `${failures.join(" ")}${current.instance || current.builds ? " Показаны последние полученные данные." : ""}` : null);
       setLoading(false);
-      const active = next.instance && (ACTIVE.has(next.instance.status) || ACTIVE.has(next.instance.job_status ?? "") || ACTIVE.has(next.instance.deletion_status ?? ""));
+      const active = next.instance && (ACTIVE.has(next.instance.status) || ACTIVE.has(next.instance.job_status ?? "") || ACTIVE.has(next.instance.deletion_status ?? "") || ACTIVE.has(next.instance.power_status ?? ""));
       const currentBuild = next.builds?.find((build) => build.job_id === next.instance?.job_id);
       const missing = instanceResult.status === "rejected" && instanceResult.reason instanceof ApiError && [403, 404].includes(instanceResult.reason.status);
       if (!missing && (active || next.stand?.jobs.some((job) => ACTIVE.has(job.status)) || (currentBuild && ACTIVE.has(currentBuild.status)) || !next.instance)) {
@@ -131,9 +136,39 @@ function StandDetail({ me, project, id }: { me: Me; project: string; id: string 
   const instance = data.instance;
   const removed = !!instance && (instance.status === "deleted" || !!instance.deleted_at);
   const deletionActive = !!instance && (instance.status === "deleting" || ACTIVE.has(instance.deletion_status ?? ""));
-  const canManage = !me.is_guest && !!instance && !removed && !deletionActive && !deleting && (["admin", "tester"].includes(me.role) || (me.role === "developer" && me.name === instance.owner_login));
+  const canManage = !!instance?.can_rebuild && !removed && !deletionActive && !deleting;
   const canDelete = !me.is_guest && !!instance && !removed && !deletionActive && (instance.can_delete ?? (me.role === "admin" || me.name === instance.owner_login));
-  const jobActive = !!instance && (ACTIVE.has(instance.job_status ?? "") || ACTIVE.has(instance.status));
+  const powerActive = !!instance && ACTIVE.has(instance.power_status ?? "");
+  const jobActive = !!instance && (ACTIVE.has(instance.job_status ?? "") || ACTIVE.has(instance.status) || powerActive || powerPending || !!data.stand?.busy);
+
+  async function changePower(action: "start" | "stop") {
+    if (!instance || powerRequest.current || jobActive || retryRef.current || deleting || deletionActive
+      || !data.stand?.actions.some((item) => item.name === action && item.allowed)) return;
+    powerRequest.current = true;
+    setPowerPending(true);
+    setPowerError(null);
+    try {
+      const job = await sendJson<{ id: number }>(`${projectApi(project)}/stands/${encodeURIComponent(id)}/${action}`, "POST", action === "stop" ? { confirm: true } : {});
+      if (mounted.current) {
+        const next = { ...dataRef.current, instance: { ...dataRef.current.instance!, power_job_id: job.id, power_status: "queued", power_action: action, power_message: null } };
+        dataRef.current = next;
+        setData(next);
+      }
+    } catch (error) {
+      if (mounted.current) setPowerError(error instanceof ApiError && error.status === 409
+        ? "Действие сейчас недоступно: состояние стенда изменилось или стенд занят. Обновите состояние."
+        : error instanceof ApiError && [401, 403].includes(error.status)
+        ? "Недостаточно прав для запуска или остановки стенда."
+        : "Ответ на запрос не получен. Обновите состояние и проверьте журнал: задача могла быть создана.");
+    } finally {
+      powerRequest.current = false;
+      if (mounted.current) {
+        setPowerPending(false);
+        setConfirmStop(false);
+        setRefresh((value) => value + 1);
+      }
+    }
+  }
 
   async function removeStand() {
     if (!canDelete || deletePending.current || jobActive || retryRef.current) return;
@@ -222,6 +257,16 @@ function StandDetail({ me, project, id }: { me: Me; project: string; id: string 
       {instance.status === "limited" && <div className="alert stand-health-limited" role="status">
         Smoke не пройден. Отклик стенда подтверждён.
       </div>}
+      {!removed && !deletionActive && data.stand && <section className="card" aria-label="Запуск и остановка стенда">
+        {data.stand.actions.filter((action) => ["start", "stop"].includes(action.name) && action.allowed).map((action) => <button key={action.name}
+          className={`secondary${action.name === "stop" ? " danger" : ""}`} disabled={jobActive || deleting || retry !== null || !!loadError}
+          onClick={() => action.name === "stop" ? setConfirmStop(true) : void changePower("start")}>{action.title}</button>)}
+        {instance.status === "stopped" && <p>Стенд остановлен. Контейнеры и постоянные тома не удалены. Порты и история сборок сохранены.</p>}
+        {powerActive && <p role="status">{instance.power_action === "stop" ? "Остановка" : "Запуск"} ожидает подтвержденного результата исполнителя.</p>}
+        {instance.power_job_id && <p><Status value={instance.power_status ?? "pending"} /> <Link to={`/jobs/${instance.power_job_id}`}>Журнал {instance.power_action === "stop" ? "остановки" : "запуска"} №{instance.power_job_id} →</Link></p>}
+        {instance.power_message && <p>{instance.power_message}</p>}
+        {powerError && <p role="alert" className="stand-detail-error">{powerError}</p>}
+      </section>}
       {deleteError && <p className="notice stand-detail-error" role="alert">{deleteError}</p>}
       {removed && <p className="notice" role="status">Стенд удалён{instance.deleted_at ? ` ${formatDate(instance.deleted_at)}` : ""}. История сборок сохранена. <Link to="/stands">К списку стендов →</Link></p>}
       {canDelete && jobActive && <p className="sub">Удаление станет доступно после завершения текущей задачи.</p>}
@@ -255,7 +300,7 @@ function StandDetail({ me, project, id }: { me: Me; project: string; id: string 
         {instance.job_status === "running" && <p>Исполнитель готовит стенд. Этапы и результаты появятся в истории сборок.</p>}
         {instance.job_status === "cancelled" && <p>Задача отменена. Результаты предыдущих сборок сохранены.</p>}
         {instance.job_status === "failed" && <p>Сборка завершилась ошибкой. Откройте журнал задачи и результаты проверок ниже.</p>}
-        <p><Link to={`/jobs/${instance.job_id}`}>{jobActive && canManage ? "Журнал задачи и отмена" : "Журнал задачи"} →</Link></p>
+        <p><Link to={`/jobs/${instance.job_id}`}>{jobActive && (permits(me, "job.cancel_any") || (permits(me, "job.cancel_own") && me.name === instance.owner_login)) ? "Журнал задачи и отмена" : "Журнал задачи"} →</Link></p>
       </section>}
       {actionError && <div className="notice stand-detail-error" role="alert">
         <p>{actionError}</p>
@@ -263,7 +308,7 @@ function StandDetail({ me, project, id }: { me: Me; project: string; id: string 
       </div>}
       {actionNotice && <p className="notice" role="status">{actionNotice}</p>}
       {!removed && !deletionActive && data.stand && <section className="card" aria-label="Действия стенда">
-        <StandActions project={project} stand={data.stand} disabled={deleting || retry !== null}
+        <StandActions project={project} stand={{ ...data.stand, actions: data.stand.actions.filter((action) => !["start", "stop"].includes(action.name)) }} disabled={deleting || retry !== null || powerActive || powerPending}
           onQueued={() => setRefresh((value) => value + 1)} />
         {data.stand.jobs.length > 0 && <ul className="plain">{data.stand.jobs.map((job) => <li key={job.id}>
           <Status value={job.status} /> <Link to={`/jobs/${job.id}`}>{job.title}</Link>
@@ -283,6 +328,9 @@ function StandDetail({ me, project, id }: { me: Me; project: string; id: string 
       {confirmDelete && <ConfirmDialog title={`Удалить стенд «${instance.name}»?`} danger confirmWord={instance.name} confirmLabel="Удалить стенд"
         info={{ what: ["Исполнитель остановит и удалит контейнеры и данные этого стенда.", "Порты освободятся после успешного удаления. История сборок останется в портале."], risks: ["Сервисы стенда станут недоступны.", "Данные стенда будут удалены без возможности восстановления через портал."] }}
         onConfirm={removeStand} onClose={() => setConfirmDelete(false)} />}
+      {confirmStop && <ConfirmDialog title={`Остановить стенд «${instance.name}»?`} danger confirmLabel="Остановить стенд"
+        info={{ what: ["Исполнитель остановит сервисы стенда.", "Контейнеры и постоянные тома не удаляются. Порты и история сборок сохранятся."], risks: ["Сервисы стенда будут недоступны до следующего запуска.", "Данные в оперативной памяти и временных томах будут сброшены."] }}
+        onConfirm={() => changePower("stop")} onClose={() => setConfirmStop(false)} />}
     </>}
   </div>;
 }
@@ -313,10 +361,14 @@ function BuildCard({ build, deployed, canManage, removed, disabled, pending, onR
     })}</ol>
     <section className="stand-build-sources" aria-label="Версии исходников">
       <h4>Версии исходников</h4>
-      {build.components.length === 0 ? <p className="sub">Версии ещё не зафиксированы.</p> : <ul className="stand-detail-plain-list">{build.components.map((component) => <li key={component.id}>
-        <div><strong>{component.id}</strong><span className="sub"> Ветка или тег: {component.requested_ref}</span></div>
-        <code className="stand-build-sha">{component.sha}</code>
-      </li>)}</ul>}
+      {build.components.length === 0 ? <p className="sub">Версии еще не зафиксированы.</p> : <div className="table-wrap"><table className="components">
+        <thead><tr><th>Компонент</th><th>Ветка</th><th>Коммит</th><th>Дата коммита</th></tr></thead>
+        <tbody>{build.components.map((component) => <tr key={component.id}>
+          <td>{component.id}</td><td>{component.requested_ref} <NewCommits revision={component} /></td>
+          <td><CommitRef sha={component.sha} href={component.commit_url} /></td>
+          <td className="nowrap"><CommitDate value={component.commit_date} /></td>
+        </tr>)}</tbody>
+      </table></div>}
     </section>
     {build.images.length > 0 && <details className="stand-build-images"><summary>Образы ({build.images.length}): идентификаторы и контрольные суммы</summary>
       <ul className="stand-detail-plain-list">{build.images.map((image, index) => <li key={`${image.id}-${index}`}>

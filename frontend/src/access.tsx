@@ -8,7 +8,7 @@ export const ROLES = [
   ["admin", "Администратор"],
   ["tester", "Тестировщик"],
   ["developer", "Разработчик"],
-  ["viewer", "Только просмотр"],
+  ["viewer", "Наблюдатель"],
 ] as const;
 export const roleTitle = (role: string) => ROLES.find(([value]) => value === role)?.[1] ?? role;
 
@@ -30,6 +30,7 @@ export function LoginPage({ onDone }: { onDone: (me: Me) => void }) {
       <label>Пароль<input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
       {error && <p className="message error">{error}</p>}
       <button className="primary">Войти</button>
+      <Link to="/register">Зарегистрироваться</Link>
     </form>
   );
 }
@@ -238,7 +239,7 @@ export function UsersPage() {
 
   return (
     <>
-      <header className="page-head"><h1>Пользователи</h1></header>
+      <header className="page-head"><h1>Пользователи</h1><Link to="/admin/role-permissions">Права ролей</Link></header>
       {issued && <Issued user={issued} />}
       {error && <p className="message error">{error}</p>}
       <form className="inline-form" onSubmit={add}>

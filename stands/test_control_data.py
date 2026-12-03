@@ -26,6 +26,21 @@ class ControlTests(unittest.TestCase):
         deletion_fixtures.DeletionTests.prepare(self)
 
     def call(self, argv, log, *, capture=False, capture_stderr=False):
+        if argv[:3] == ['docker', 'container', 'inspect']:
+            self.resource_calls.append(argv)
+            return json.dumps([container for container in self.containers if container['Id'] in argv[3:]])
+        if argv[:2] == ['docker', 'compose'] and any(action in argv for action in ('start', 'stop')):
+            self.resource_calls.append(argv)
+            action = 'start' if 'start' in argv else 'stop'
+            targets = argv[argv.index(action) + 1:]
+            config = stand.read_json(argv[argv.index('--file') + 1])
+            self.assertEqual(set(config['services']), set(targets))
+            self.assertTrue(all(set((service.get('depends_on') or {})).issubset(targets) for service in config['services'].values()))
+            for container in self.containers:
+                if container['Config']['Labels']['com.docker.compose.service'] in targets:
+                    container['State'] = {'Status': 'running' if action == 'start' or getattr(self, 'stop_stuck', False) else 'exited',
+                        'Health': {'Status': 'starting' if getattr(self, 'unready', False) else 'healthy'}}
+            return ''
         if argv[:3] == ['docker', 'container', 'restart']:
             self.resource_calls.append(argv)
             for container in self.containers:
@@ -50,6 +65,59 @@ class ControlTests(unittest.TestCase):
         self.assertTrue(self.volumes)
         self.assertFalse(any('down' in argv or 'up' in argv for argv in self.resource_calls))
         self.assertNotIn('secret', json.dumps(result))
+
+    def test_power_uses_compose_only_runtime_services_preserves_inputs_ports_and_history(self):
+        self.config_mutation = lambda config: config['services']['api'].update(
+            depends_on={'runner': {'condition': 'service_completed_successfully'}})
+        self.prepare()
+        setup = copy.deepcopy(self.containers[0])
+        setup['Id'] = 'b' * 64
+        setup['Config']['Labels']['com.docker.compose.service'] = 'runner'
+        setup['State'] = {'Status': 'exited'}
+        self.containers.append(setup)
+        original = {name: (self.root / name).read_bytes() for name in ('snapshot.json', 'execution.json', '.worker-identity.json', 'runtime.effective.json')}
+        self.assertEqual(self.control('stop')['services'], [{'service': 'api', 'state': 'exited', 'health': 'healthy'}])
+        self.assertEqual(self.control('start')['services'], [{'service': 'api', 'state': 'running', 'health': 'healthy'}])
+        power = [argv for argv in self.resource_calls if argv[:2] == ['docker', 'compose']]
+        power = [argv for argv in power if 'start' in argv or 'stop' in argv]
+        self.assertEqual([argv[-2:] for argv in power], [['stop', 'api'], ['start', 'api']])
+        for argv in power:
+            self.assertEqual(argv[argv.index('--project-directory') + 1], str(self.root))
+            self.assertTrue(Path(argv[argv.index('--file') + 1]).name.startswith('runtime.power-'))
+        self.assertEqual(setup['State']['Status'], 'exited')
+        self.assertTrue(self.volumes)
+        self.assertEqual(original, {name: (self.root / name).read_bytes() for name in original})
+        self.assertEqual(list(self.root.glob('runtime.power-*.json')), [])
+        self.assertFalse(any('up' in argv or 'down' in argv or 'build' in argv for argv in self.resource_calls))
+
+    def test_power_missing_foreign_changed_and_cancelled_inputs_fail_before_compose(self):
+        self.prepare()
+        for action in ('start', 'stop'):
+            with self.subTest(action=action):
+                with self.assertRaises(runtime.Cancelled):
+                    self.control(action, cancel=lambda: True)
+                runtime.atomic_json(self.root / '.worker-identity.json', dict(self.identity, target_host='foreign'))
+                with self.assertRaisesRegex(stand.StandError, 'ownership mismatch'):
+                    self.control(action)
+                runtime.atomic_json(self.root / '.worker-identity.json', self.identity)
+                containers, self.containers = self.containers, []
+                with self.assertRaisesRegex(stand.StandError, 'missing'):
+                    self.control(action)
+                self.containers = containers
+        self.assertFalse(any('start' in argv or 'stop' in argv for argv in self.resource_calls))
+        self.assertTrue(self.volumes)
+
+    def test_power_waits_for_confirmation_and_times_out_without_changing_saved_execution(self):
+        self.prepare()
+        saved = (self.root / 'execution.json').read_bytes()
+        self.unready = True
+        with self.assertRaisesRegex(stand.StandError, 'requested state'):
+            self.control('start', timeout=0.01)
+        self.unready, self.stop_stuck = False, True
+        with self.assertRaisesRegex(stand.StandError, 'requested state'):
+            self.control('stop', timeout=0.01)
+        self.assertEqual((self.root / 'execution.json').read_bytes(), saved)
+        self.assertTrue(self.volumes)
 
     def test_restart_targets_skip_setup_container_and_external_smoke_runner(self):
         services = {'api': {'depends_on': {'init': {'condition': 'service_completed_successfully'},
@@ -292,9 +360,43 @@ class WorkerControlTests(unittest.TestCase):
     finishes = worker_fixtures.WorkerTests.finishes
 
     def control_job(self, action='logs'):
-        self.workspace.mkdir(parents=True)
+        self.workspace.mkdir(parents=True, exist_ok=True)
         return {'id': 5, 'kind': 'stand-control', 'spec': {'schema_version': 1, 'stand': 'stand-one', 'project': 'DEMO',
-                'target_host': 'local', 'action': action, 'lock': action == 'restart', 'parent_job_id': None}}
+                'target_host': 'local', 'action': action, 'lock': action in ('restart', 'start', 'stop'), 'parent_job_id': None}}
+
+    def power_job(self, action='stop'):
+        job = self.control_job(action)
+        job['spec'].update(expected_status='ready' if action == 'stop' else 'stopped', expected_build_id='build-one', restore_status='ready')
+        return job
+
+    def test_power_uses_fixed_control_and_requires_state_metadata(self):
+        for action in ('start', 'stop'):
+            with self.subTest(action=action):
+                job = self.power_job(action)
+                with mock.patch.object(runtime, 'control', return_value={'services': []}) as control:
+                    self.assertEqual(self.worker.job(job), 0)
+                self.assertEqual(control.call_args.kwargs['action'], action)
+                self.assertEqual(self.finishes()[-1], {'status': 'done'})
+                del job['spec']['expected_build_id']
+                with mock.patch.object(runtime, 'control') as control:
+                    self.assertEqual(self.worker.job(job), 2)
+                control.assert_not_called()
+
+    def test_power_late_cancel_keeps_confirmed_result_but_lease_loss_never_finishes(self):
+        job = self.power_job()
+        def confirmed(*args, **kwargs):
+            self.api.cancel = True
+            self.worker.cancelled = True
+            return {'services': []}
+        with mock.patch.object(runtime, 'control', side_effect=confirmed):
+            self.assertEqual(self.worker.job(job), 0)
+        self.assertEqual(self.finishes()[-1], {'status': 'done'})
+        self.api.cancel = False
+        before = len(self.finishes())
+        with mock.patch.object(runtime, 'control', side_effect=worker.LeaseLost('lost')):
+            with self.assertRaises(worker.LeaseLost):
+                self.worker.job(job)
+        self.assertEqual(len(self.finishes()), before)
 
     def test_control_uses_normal_finish_and_sanitizes_sensitive_lines_urls_paths(self):
         job = self.control_job()

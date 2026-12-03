@@ -13,6 +13,8 @@ from sqlalchemy.orm import Session
 
 from .db import get_session
 from .models import ApiToken, LoginSession, User
+from .permissions import (ADMIN, AGENT, DEVELOPER, LLM, TESTER, UPDATER, USER_ROLES, VIEWER,
+                          defaults, permission_set)
 
 COOKIE = "portal_session"
 SESSION_TTL = timedelta(days=7)
@@ -20,9 +22,6 @@ MAX_FAILED_LOGINS = 5
 LOCK_TIME = timedelta(minutes=15)
 MIN_PASSWORD = 10
 
-ADMIN, TESTER, DEVELOPER, VIEWER, AGENT, LLM = "admin", "tester", "developer", "viewer", "agent", "llm"
-UPDATER = "updater"
-USER_ROLES = (ADMIN, TESTER, DEVELOPER, VIEWER)
 ALL_ROLES = (*USER_ROLES, AGENT, LLM, UPDATER)
 READERS = (*USER_ROLES, LLM)
 
@@ -32,6 +31,17 @@ class Principal:
     name: str
     role: str
     is_guest: bool = False
+    permissions: frozenset[str] | None = None
+    is_browser: bool = False
+
+    def permits(self, permission: str) -> bool:
+        return permission in self.effective_permissions
+
+    @property
+    def effective_permissions(self) -> frozenset[str]:
+        if self.is_guest:
+            return frozenset()
+        return defaults(self.role) if self.permissions is None else self.permissions
 
 
 def now() -> datetime:
@@ -101,7 +111,7 @@ def visitor(request: Request, session: Session = Depends(get_session)) -> Princi
             request.url.path == "/api/admin/updates" or request.url.path.startswith("/api/admin/updates/")
         ):
             raise HTTPException(403, "токен разрешает только управление обновлениями")
-        return Principal(api_token.name, api_token.role)
+        return Principal(api_token.name, api_token.role, permissions=permission_set(session, api_token.role))
 
     cookie = request.cookies.get(COOKIE)
     record = session.get(LoginSession, token_hash(cookie)) if cookie else None
@@ -115,7 +125,7 @@ def visitor(request: Request, session: Session = Depends(get_session)) -> Princi
         return Principal("Гость", VIEWER, is_guest=True)
     if user.must_change_password and not request.url.path.startswith("/api/auth/"):
         raise HTTPException(403, "password_change_required")
-    return Principal(user.login, user.role)
+    return Principal(user.login, user.role, permissions=permission_set(session, user.role), is_browser=True)
 
 
 def current_user(principal: Principal = Depends(visitor)) -> Principal:
@@ -184,6 +194,15 @@ def require_read(*roles: str):
 def require(*roles: str):
     def check(principal: Principal = Depends(current_user)) -> Principal:
         if principal.role not in roles:
+            raise HTTPException(403, "недостаточно прав")
+        return principal
+
+    return check
+
+
+def require_permission(permission: str):
+    def check(principal: Principal = Depends(current_user)) -> Principal:
+        if not principal.permits(permission):
             raise HTTPException(403, "недостаточно прав")
         return principal
 

@@ -222,7 +222,10 @@ def test_success_artifacts_public_projection_and_retry_frozen_sha(client, sessio
     assert artifact.headers["content-disposition"].startswith("inline;")
     assert artifact.headers["content-type"].startswith("text/html")
     card = client.get("/api/projects/ONE/stands").json()[0]
-    assert card["info"]["components"] == [{"name": "api", "commit": installation[1]}]
+    component, = card["info"]["components"]
+    assert (component["name"], component["commit"], component["ref"]) == ("api", installation[1], "main")
+    assert datetime.fromisoformat(component["commit_date"]).utcoffset() is not None
+    assert component["has_new_commits"] is False
     assert card["health"]["state"] == "ok"
     assert any(link["title"] == "Allure развёрнутой сборки" for link in card["links"])
     retry_url = f"/api/projects/ONE/stand-instances/{instance['id']}/retry"

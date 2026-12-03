@@ -14,7 +14,8 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .auth import ADMIN, DEVELOPER, TESTER, USER_ROLES, Principal, cookie_user, now, require
+from .auth import ADMIN, USER_ROLES, Principal, cookie_user, now, require, require_permission
+from .permissions import DATA_MANAGE, DATA_READ, STAND_CREATE, STAND_PERMANENT, STAND_REBUILD_ANY, STAND_REBUILD_OWN
 from .db import get_session
 from .git_servers import get_server, server_url
 from .models import ApiToken, Job, Project, StandBuild, StandInstance, StandPortReservation, StandRepository, StandTemplate, User
@@ -29,9 +30,9 @@ from .stand_test_data import (BundleIn, InitialDatasetIn, MAX_ENTRIES, applicabl
 
 router = APIRouter(prefix="/api", route_class=DataRoute)
 readers = require(*USER_ROLES)
-creators = require(ADMIN, TESTER, DEVELOPER)
+creators = require_permission(STAND_CREATE)
 admins = require(ADMIN)
-data_managers = require(ADMIN, TESTER)
+data_managers = require_permission(DATA_MANAGE)
 WAITING = "Ожидает подключения исполнителя шаблонов stand-template-v1"
 MUTATION_NAMESPACE = 0x53545631
 STAND_NAME_LIMIT = 200
@@ -330,7 +331,7 @@ def create_project(body: ProjectIn, principal: Principal = Depends(admins), sess
 
 
 @router.get("/projects/{code}/stand-data-bundle")
-def get_data_bundle(code: str, _=Depends(creators), session: Session = Depends(get_session)):
+def get_data_bundle(code: str, _=Depends(require_permission(DATA_READ)), session: Session = Depends(get_session)):
     _project(session, code)
     return project_bundle(session, code)
 
@@ -599,8 +600,8 @@ def _prepare(session: Session, code: str, body: InstanceIn, principal: Principal
         _id(value)
     if len(set(body.environments)) != len(body.environments):
         raise HTTPException(422, "окружения повторяются")
-    if principal.role == DEVELOPER and body.mode != "ephemeral":
-        raise HTTPException(403, "разработчику доступны только временные стенды")
+    if body.mode != "ephemeral" and not principal.permits(STAND_PERMANENT):
+        raise HTTPException(403, "по вашим правам доступны только временные стенды")
     if body.mode == "permanent" and body.expires is not None:
         raise HTTPException(422, "постоянному стенду не нужен срок окончания")
     if body.mode == "ephemeral" and (body.expires is None or body.expires <= datetime.now(UTC)):
@@ -692,8 +693,10 @@ def _queue_deletion(session, row, *, created_by, title):
 
 
 def _instance_out(session, row, principal=None):
+    from .stand_control import power_job
 
     job = _latest_job(session, row)
+    power = power_job(session, row)
     deletion = _deletion_job(session, row)
     record = session.get(StandTemplate, (row.project, row.template_key, row.template_version))
     deleting = deletion is not None and deletion.status in ("queued", "running")
@@ -705,16 +708,22 @@ def _instance_out(session, row, principal=None):
             "job_id": job.id if job else None, "job_status": job.status if job else None,
             "ports": dict(job.spec.get("ports", {})) if job and not row.deleted_at else {},
             "job_message": job.message if job else None,
-            "data_bundle": public_bundle(job.spec.get("test_data")) if job and principal and principal.role in (ADMIN, TESTER, DEVELOPER) else None,
+            "data_bundle": public_bundle(job.spec.get("test_data")) if job and principal and principal.permits(DATA_READ) else None,
             **({"backup_source": row.parameters["backup_source"]} if row.parameters.get("backup_source") else {}),
             "deployed_build_id": row.deployed_build_id,
             "output_binding_titles": binding_titles(record.spec, record.output_binding_titles) if record else {},
             "deletion_job_id": deletion.id if deletion else None,
             "deletion_status": deletion.status if deletion else None,
             "deletion_message": deletion.message if deletion else None,
+            "power_job_id": power.id if power else None,
+            "power_status": power.status if power else None,
+            "power_action": power.spec.get("action") if power else None,
+            "power_message": power.message if power else None,
             "deleted_at": row.deleted_at.replace(tzinfo=UTC) if row.deleted_at else None,
             "can_delete": bool(principal and not row.deleted_at and not deleting and
                                (principal.role == ADMIN or principal.name == row.owner_login)),
+            "can_rebuild": bool(principal and principal.is_browser and not row.deleted_at and not deleting and (
+                principal.permits(STAND_REBUILD_ANY) or (principal.permits(STAND_REBUILD_OWN) and principal.name == row.owner_login))),
             "waiting_reason": waiting_reason(session, row.target_host) if job and job.status == "queued" else None}
 
 
@@ -723,7 +732,7 @@ def preflight(code: str, body: InstanceIn, principal: Principal = Depends(creato
     _, template, _, _, host, observed, ports, _ = _prepare(session, code, body, principal)
     available = executor_available(session, host.id)
     record = session.get(StandTemplate, (code, body.template_key, body.template_version))
-    bundle = applicable_bundle(session, code, template, body.profile, body.install_test_data)
+    bundle = applicable_bundle(session, code, template, body.profile, body.install_test_data) if principal.permits(DATA_READ) else None
     return {"valid": True, "components": observed, "resources": copy.deepcopy(template["profiles"][body.profile]["resources"]),
             "ports": ports, "output_binding_titles": binding_titles(template, record.output_binding_titles),
             "data_bundle": bundle,

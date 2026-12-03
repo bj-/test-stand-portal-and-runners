@@ -94,14 +94,14 @@ export function TestDatasets({ project, stand }: { project: string; stand: strin
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  if (catalog.forbidden || config.forbidden) return <p className="sub">Наборы проекта доступны разработчикам, тестировщикам и администраторам.</p>;
+  if (catalog.forbidden || config.forbidden) return <p className="sub">У вашей роли нет права просматривать наборы проекта.</p>;
 
   return <section className="test-datasets">
     <div className="actions"><h3>Наборы проекта</h3><button className="link" disabled={busy} onClick={() => setReload((n) => n + 1)}>Обновить каталог</button></div>
     <p className="sub">Общие наборы проекта с автором и неизменяемыми версиями. Сохранение не меняет данные стенда.</p>
     {catalog.error && <p role="alert" className="message error">Каталог недоступен: {catalog.error}</p>}
     {!catalog.data && !catalog.error && <p className="sub">Загрузка каталога…</p>}
-    {catalog.data?.length === 0 && <p className="sub">Наборов пока нет. Создайте первый в редакторе ниже.</p>}
+    {catalog.data?.length === 0 && <p className="sub">Наборов пока нет.{config.data?.can_edit_datasets && " Создайте первый в редакторе ниже."}</p>}
     <div className="data-fields">
       <label>Набор<select disabled={busy || !catalog.data} value={selected} onChange={(e) => { setSelected(Number(e.target.value)); setVersion(0); }}>
         <option value={0}>Выберите набор</option>
@@ -118,10 +118,10 @@ export function TestDatasets({ project, stand }: { project: string; stand: strin
     {version > 0 && !content.data && !content.error && <p className="sub">Загрузка JSON…</p>}
     {content.error && <p role="alert" className="message error">JSON недоступен: {content.error}</p>}
     {content.data && <details><summary>JSON версии {version}</summary><pre className="data-json">{content.data}</pre>
-      <div className="actions"><button className="secondary" onClick={download}>Скачать JSON</button><button className="secondary" disabled={busy} onClick={() => { setJson(content.data!); setNotice("Версия скопирована в редактор. Изменения пока не сохранены."); }}>Скопировать в редактор</button></div>
+      <div className="actions"><button className="secondary" onClick={download}>Скачать JSON</button>{config.data?.can_edit_datasets && <button className="secondary" disabled={busy} onClick={() => { setJson(content.data!); setNotice("Версия скопирована в редактор. Изменения пока не сохранены."); }}>Скопировать в редактор</button>}</div>
     </details>}
 
-    <details className="data-editor"><summary>Создать набор или новую версию</summary>
+    {config.data?.can_edit_datasets && <details className="data-editor"><summary>Создать набор или новую версию</summary>
       <div className="data-fields">
         <label>Ключ нового набора<input value={key} onChange={(e) => setKey(e.target.value)} disabled={busy} placeholder="orders-smoke" /></label>
         <label>Название нового набора<input value={title} onChange={(e) => setTitle(e.target.value)} disabled={busy} /></label>
@@ -148,8 +148,8 @@ export function TestDatasets({ project, stand }: { project: string; stand: strin
           setReload((n) => n + 1); setNotice(`Сохранена версия ${saved.version} набора «${dataset?.title}». Выбранная версия и привязки не изменены.`);
         })}>Сохранить новую версию{dataset ? ` «${dataset.title}»` : ""}</button>
       </div>
-      <p className="sub">Новая версия сохраняется в выбранный набор с его прежним форматом. Разработчик может добавлять версии только своих наборов.</p>
-    </details>
+      <p className="sub">Новая версия сохраняется в выбранный набор с его прежним форматом.</p>
+    </details>}
 
     <h3>Данные стенда</h3>
     {config.error && <p role="alert" className="message error">Настройки стенда недоступны: {config.error}</p>}
@@ -160,7 +160,7 @@ export function TestDatasets({ project, stand }: { project: string; stand: strin
     </select></label>
     {dataset && chosenTarget && !compatible && <p className="message">Формат набора {dataset.format} не подходит цели {chosenTarget.format}.</p>}
     <div className="actions">
-      <button className="primary" disabled={busy || !ready || !compatible || !chosenTarget?.can_apply} onClick={() => void perform(() => queue("apply"))}>Залить выбранную версию сейчас</button>
+      {config.data?.can_operate && <button className="primary" disabled={busy || !ready || !compatible || !chosenTarget?.can_apply} onClick={() => void perform(() => queue("apply"))}>Залить выбранную версию сейчас</button>}
       {config.data?.can_manage && <button className="secondary" disabled={busy || !ready || !compatible || !chosenTarget?.can_apply} onClick={() => void perform(async () => {
         await sendJson(`${standBase}/bindings`, "POST", { dataset_id: selected, version, target, enabled: true, auto_apply: true, position: 0 });
         setReload((n) => n + 1); setNotice("Версия подключена. Данные сейчас не изменены.");
@@ -170,13 +170,13 @@ export function TestDatasets({ project, stand }: { project: string; stand: strin
     {chosenTarget && !chosenTarget.can_apply && <p className="sub">Для этой цели применение не настроено.</p>}
     <h3>Подключённые наборы</h3>
     {config.data?.bindings.length === 0 && <p className="sub">К стенду пока не подключены наборы.</p>}
-    {config.data && !config.data.can_manage && <p className="sub">Подключениями управляют тестировщик и администратор.</p>}
+    {config.data && !config.data.can_manage && <p className="sub">У вашей роли нет права менять подключения.</p>}
     {config.data?.bindings.map((binding) => <BindingEditor key={binding.id} binding={binding} base={base} standBase={standBase} revision={reload} canManage={config.data!.can_manage} onChanged={() => setReload((n) => n + 1)} />)}
-    <details><summary>Посмотреть фактические данные</summary>
+    {config.data?.can_operate && <details><summary>Посмотреть фактические данные</summary>
       <label className="data-label">Запрос JSON (до 2 МиБ с учётом пробелов)<textarea className="data-json" rows={5} disabled={busy} spellCheck={false} value={query} onChange={(e) => setQuery(e.target.value)} /></label>
       <button className="secondary" disabled={busy || !chosenTarget?.can_inspect} onClick={() => void perform(() => queue("inspect"))}>Запросить данные выбранной цели</button>
       {chosenTarget && !chosenTarget.can_inspect && <p className="sub">Для этой цели просмотр не настроен.</p>}
-    </details>
+    </details>}
     {busy && <p role="status" className="sub">Отправляю…</p>}
     {error && <p role="alert" className="message error">{error}</p>}
     {notice && <p role="status" className="message">{notice}</p>}

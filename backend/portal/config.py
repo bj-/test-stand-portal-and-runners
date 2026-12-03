@@ -43,6 +43,7 @@ class StandConfig:
     target_host: str | None = None
     output_bindings: dict[str, str] = field(default_factory=dict)
     output_binding_titles: dict[str, str] = field(default_factory=dict)
+    component_repositories: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -70,6 +71,11 @@ class ProjectConfig:
     def can_run_stand(self, stand: StandConfig) -> bool:
         return (self.runner in ("newman", "pytest") and self.tests is not None and stand.source == "database"
                 and stand.state in ("ready", "limited") and bool(stand.target_host and stand.build_info and stand.output_bindings))
+
+    def legacy_run_environments(self, stand: StandConfig) -> list[str]:
+        if stand.source != "yaml" or self.runner not in ("newman", "pytest") or self.tests is None:
+            return []
+        return [env for env in stand.environments if env in self.environments]
 
 
 def database_url() -> str:
@@ -110,6 +116,7 @@ def _stand(name: str, item: dict) -> StandConfig:
         access_roles=item.get("access_roles") or ["admin", "tester", "developer"],
         secrets_files=item.get("secrets_files") or [],
         info_file=item.get("info_file", ""),
+        component_repositories=item.get("component_repositories") or {},
         smoke=item.get("smoke") or {},
         seed_info=item.get("seed_info") or "",
         test_data=item.get("test_data") or {},

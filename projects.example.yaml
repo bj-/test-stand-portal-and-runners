@@ -8,7 +8,7 @@ projects:
     results_url: https://git.example/acme-results.git
     environments: [dev, main]             # белый список: только эти окружения можно запускать из портала
     # Стенды (ADR 0002, п. 5): портал показывает описание и ставит действия в очередь, команды выполняет агент
-    # с возможностью stand-host в каталоге workdir. Действия: deploy (с параметрами), restart, reset (разрушающее,
+    # с возможностью stand-host в каталоге workdir. Действия: deploy (с параметрами), start, stop, restart, reset (разрушающее,
     # с подтверждением), status, logs; у стенда только те, для которых задана команда. Значения параметров приходят
     # в команду переменными окружения, в текст команды не подставляются.
     stands:
@@ -22,6 +22,8 @@ projects:
         environments: [dev]                 # окружения тестов на этом стенде: прогон и пересборка не идут одновременно
         smoke: {suite: suites/smoke.yaml, env: dev}   # прогон после пересборки, перезапуска и сброса
         info_file: /config/stands/dev.info.json        # сведения о сборке и проверка стенда, пишет сам стенд
+        component_repositories:                      # ключи совпадают с components[].name из info_file
+          app: {provider: gitlab, git_url: "https://git.example/acme/app.git"}
         secrets_files: [/config/stands/dev.env]        # KEY=VALUE для ${...} в access; в конфигурацию не копируются
         access:                             # видят только access_roles (по умолчанию admin, tester, developer)
           - {title: База, value: "db.example:5432/${DB_NAME}"}

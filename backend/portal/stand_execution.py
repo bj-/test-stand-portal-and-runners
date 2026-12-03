@@ -13,11 +13,12 @@ from pydantic import Field, model_validator
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from .auth import AGENT, DEVELOPER, USER_ROLES, Principal, cookie_user, now, require
+from .auth import AGENT, USER_ROLES, Principal, cookie_user, now, require, require_permission
 from .config import artifacts_dir
 from .db import get_session
 from .jobs import JobOut, TERMINAL_STATES, _agent_job, _claim_lock
-from .managed_stands import Input, _commit, _mutation_lock, creators
+from .managed_stands import Input, _commit, _mutation_lock
+from .permissions import STAND_REBUILD_ANY, STAND_REBUILD_OWN
 from .models import ApiToken, Job, StandBuild, StandInstance, StandPortReservation, StandTemplate, User
 from .stand_contract import LIVENESS_STAGE, STAGES, StandError, binding_titles, canonical, template_hash, validate_snapshot
 from .stands import _project, lock_key, locks
@@ -233,17 +234,19 @@ async def upload(job_id: int, name: str, request: Request, principal: Principal 
             os.unlink(temporary)
 
 
-def build_out(build, titles=None):
+def build_out(build, titles=None, *, host_id=None, current=False, sources=None):
+    from .stand_revisions import component_revisions
     snapshot = build.snapshot
     result = build.result or {}
+    revisions = component_revisions(build.project, host_id, snapshot.get("components", []), current=current, sources=sources)
     return {"id": build.id, "project": build.project, "stand_id": build.stand_id, "job_id": build.job_id,
         "status": build.status, "created": build.created.replace(tzinfo=UTC),
         "started": build.started.replace(tzinfo=UTC) if build.started else None,
         "finished": build.finished.replace(tzinfo=UTC) if build.finished else None,
         "template_key": build.template_key, "template_version": build.template_version,
         "profile": snapshot.get("profile"),
-        "components": [{"id": c["id"], "repository": c["repository"], "requested_ref": c["requested_ref"], "sha": c["sha"]}
-                       for c in snapshot.get("components", [])],
+        "components": [{"id": c["id"], "repository": c["repository"], "requested_ref": c["requested_ref"], "sha": c["sha"], **revision}
+                       for c, revision in zip(snapshot.get("components", []), revisions)],
         "stages": result.get("stages", []), "images": build.images,
         "output_bindings": result.get("output_bindings", {}),
         "output_binding_titles": binding_titles(snapshot.get("template", {}), titles),
@@ -257,7 +260,13 @@ def get_build(build_id: str, _=Depends(readers), session: Session = Depends(get_
     if build is None:
         raise HTTPException(404, "сборка не найдена")
     template = session.get(StandTemplate, (build.project, build.template_key, build.template_version))
-    return build_out(build, template.output_binding_titles if template else None)
+    row = session.get(StandInstance, build.stand_id)
+    valid_row = row is not None and row.project == build.project
+    from .stand_revisions import repository_sources
+    return build_out(build, template.output_binding_titles if template else None,
+                     host_id=row.target_host if valid_row else None,
+                     current=valid_row and row.deployed_build_id == build.id and build.status == "done",
+                     sources=repository_sources(session, [build.project]))
 
 
 @router.get("/projects/{code}/stand-instances/{instance_id}/builds")
@@ -266,7 +275,11 @@ def builds(code: str, instance_id: str, _=Depends(readers), session: Session = D
     if row is None or row.project != code:
         raise HTTPException(404, "стенд не найден")
     template = session.get(StandTemplate, (code, row.template_key, row.template_version))
-    return [build_out(build, template.output_binding_titles if template else None) for build in session.scalars(select(StandBuild).where(
+    from .stand_revisions import repository_sources
+    sources = repository_sources(session, [code])
+    return [build_out(build, template.output_binding_titles if template else None,
+                      host_id=row.target_host, current=row.deployed_build_id == build.id and build.status == "done", sources=sources)
+            for build in session.scalars(select(StandBuild).where(
         StandBuild.project == code, StandBuild.stand_id == instance_id).order_by(StandBuild.created.desc(), StandBuild.id.desc()))]
 
 
@@ -369,7 +382,7 @@ def delete_finish(job_id: int, body: DeleteFinishIn, principal: Principal = Depe
 @router.post("/projects/{code}/stand-instances/{instance_id}/retry", response_model=JobOut, status_code=201)
 def retry(code: str, instance_id: str, body: RetryIn, response: Response,
           idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=128),
-          principal: Principal = Depends(creators), owner: User = Depends(cookie_user),
+          principal: Principal = Depends(require_permission(STAND_REBUILD_OWN)), owner: User = Depends(cookie_user),
           session: Session = Depends(get_session)):
     if not idempotency_key.strip() or not idempotency_key.isprintable():
         raise HTTPException(422, "неверный ключ идемпотентности")
@@ -412,8 +425,8 @@ def available_instance(session, code, instance_id):
 
 
 def require_owner(instance, principal, owner):
-    if principal.role == DEVELOPER and instance.owner_login != owner.login:
-        raise HTTPException(403, "разработчик управляет только своими стендами")
+    if not principal.permits(STAND_REBUILD_ANY) and instance.owner_login != owner.login:
+        raise HTTPException(403, "можно пересобирать и перезапускать только свои стенды")
 
 
 def queue_rebuild(session, project, instance, build_id, requested_by, **request_metadata):

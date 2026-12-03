@@ -826,11 +826,30 @@ def restart_targets(template, config, selected):
     return deployed - initializers, initializers
 
 
+@contextmanager
+def power_compose(root, config, project, required, fixed, address):
+    # Compose start includes dependencies even with explicit services and has
+    # no --no-deps flag. Give it only the inspected long-running services.
+    value = copy.deepcopy(config)
+    value["services"] = {name: value["services"][name] for name in sorted(required)}
+    for service in value["services"].values():
+        if service.get("depends_on"):
+            service["depends_on"] = {name: options for name, options in service["depends_on"].items() if name in required}
+    validate_config(value, root, list(required), project, fixed=fixed, publish_ip=address)
+    path = safe_path(root, root / ("runtime.power-" + uuid.uuid4().hex + ".json"), exists=False)
+    try:
+        atomic_json(path, value)
+        yield prefix(root, path, project)
+    finally:
+        if path.exists():
+            path.unlink()
+
+
 def control(workspace, *, stand_id, project, target_host, action, timeout=900, cancel=None):
     """Fixed, bounded operations on an inspected worker-owned deployment only."""
     stand.identifier(stand_id, "stand id")
     stand.identifier(target_host, "target host")
-    if action not in ("restart", "status", "logs"):
+    if action not in ("restart", "status", "logs", "start", "stop"):
         stand.fail("runtime: unsupported stand control action")
     root, snapshot, _ = load(workspace)
     with locked(root):
@@ -885,6 +904,34 @@ def control(workspace, *, stand_id, project, target_host, action, timeout=900, c
                                            container["Id"]], log, capture=True, capture_stderr=True)[-24000:]
                 logs.append((service, value))
             return {"logs": logs}
+        if action in ("start", "stop"):
+            required, _ = restart_targets(snapshot["template"], effective, selected)
+            owned = {container["Id"]: container["Config"]["Labels"]["com.docker.compose.service"]
+                     for container in containers if container["Config"]["Labels"]["com.docker.compose.service"] in required}
+            if not required or not required.issubset(owned.values()):
+                stand.fail("runtime: required deployed containers are missing")
+            # Explicit runtime services keep initializers and smoke runners stopped.
+            # start/stop retain the inspected containers, images, ports and volumes.
+            executor.checkpoint()
+            with power_compose(root, effective, state["project_name"], required, fixed, address) as power:
+                executor.call([*power, action, *sorted(required)], log, capture=True)
+            while True:
+                executor.checkpoint()
+                if time.monotonic() >= executor.deadline:
+                    stand.fail("runtime: power operation did not reach the requested state")
+                inspected = json_output(executor.call(["docker", "container", "inspect", *owned], log, capture=True), "power status")
+                if (not isinstance(inspected, list) or len(inspected) != len(owned)
+                        or {container.get("Id") for container in inspected} != set(owned)
+                        or any(((container.get("Config") or {}).get("Labels") or {}).get("com.docker.compose.service")
+                               != owned.get(container.get("Id")) for container in inspected)):
+                    stand.fail("runtime: incomplete power readiness inspection")
+                if all(((container.get("State") or {}).get("Status") == "running"
+                        and ((container.get("State") or {}).get("Health") or {}).get("Status", "healthy") == "healthy")
+                       if action == "start" else (container.get("State") or {}).get("Status") in ("exited", "created")
+                       for container in inspected):
+                    containers = inspected
+                    break
+                time.sleep(0.1)
         if action == "restart":
             executor.checkpoint()
             required, initializers = restart_targets(snapshot["template"], effective, selected)

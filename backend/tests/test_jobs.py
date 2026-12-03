@@ -82,6 +82,34 @@ def web(session):
     app.dependency_overrides.clear()
 
 
+def test_legacy_card_uses_configured_environment_commit_sources_and_power(web, session, installation):
+    file = installation / "projects.yaml"
+    config = yaml.safe_load(file.read_text(encoding="utf-8"))
+    legacy = config["projects"]["ACME"]["stands"]["dev"]
+    legacy["environments"].append("not-whitelisted")
+    legacy["commands"].update(start="./stand.sh dev start", stop="./stand.sh dev stop")
+    legacy["component_repositories"] = {"api": {"provider": "gitlab", "git_url": "https://git.example/team/api.git"}}
+    file.write_text(yaml.safe_dump(config), encoding="utf-8")
+    date = "2026-11-30T15:00:00+03:00"
+    (installation / "info.json").write_text(json.dumps({"components": [
+        {"name": "api", "commit": "1abcdef", "commit_date": date},
+        {"name": "unknown", "commit": "2345678", "commit_url": "https://untrusted.example/unmapped"},
+    ]}), encoding="utf-8")
+    tester = user(web, session, "legacy-tester", "tester")
+    prefix = "/api/projects/ACME"
+    (card,) = tester.get(prefix + "/stands").json()
+    assert card["source"] == "yaml" and card["can_run"]
+    api, unknown = card["info"]["components"]
+    assert api["commit_url"] == "https://git.example/team/api/-/commit/1abcdef" and api["commit_date"] == date
+    assert "commit_url" not in unknown
+    assert tester.get(prefix + "/catalog").json()["legacy_stands"] == {"dev": ["dev"]}
+    assert tester.post(prefix + "/stands/dev/stop", json={}).status_code == 422
+    assert tester.post(prefix + "/stands/dev/stop", json={"confirm": True}).status_code == 201
+    developer = user(web, session, "legacy-developer", "developer")
+    assert developer.post(prefix + "/stands/dev/start", json={}).status_code == 403
+    assert web().get(prefix + "/stands").json()[0]["can_run"] is False
+
+
 def user(web, session, login: str, role: str) -> TestClient:
     auth.create_user(session, login, role, PASSWORD)
     client = web()

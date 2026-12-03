@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { getJson, sendJson, type Me, type Project, type Stand, type StandAction, type StandInfo, type StandRun } from "./api";
+import { getJson, getStand, permits, sendJson, type Me, type Project, type Stand, type StandAction, type StandInfo, type StandRun } from "./api";
 import { Loaded, Markdown, formatDate, useLoad } from "./common";
 import { ConfirmDialog, type Consequences } from "./confirm";
 import { TestDatasets } from "./test-data";
+import { CommitDate, CommitRef, NewCommits } from "./stand-revisions";
 
 const JOB_STATUS: Record<string, { icon: string; tone: string }> = {
   queued: { icon: "○", tone: "muted" },
@@ -57,7 +58,7 @@ function useRefresh<T>(url: string, reload: number) {
 export function StandsPage({ storageScope, me }: { storageScope: string; me: Me }) {
   const [reload, setReload] = useState(0);
   const projects = useRefresh<Project[]>("/api/projects", reload);
-  const canCreate = !me.is_guest && ["admin", "tester", "developer"].includes(me.role);
+  const canCreate = permits(me, "stand.create");
   return (
     <>
       <header className="page-head">
@@ -88,8 +89,8 @@ function ProjectStands({ project, reload, storageScope, me }: { project: Project
         {stands.error && <span className="tag critical">Ошибка загрузки</span>}
       </summary>
       <div className="project-stands-body" aria-busy={stands.loading}>
-        {!me.is_guest && ["admin", "tester", "developer"].includes(me.role) && <p className="links">
-          <Link to={`/stands/new?project=${encodeURIComponent(project.code)}`}>Создать стенд в проекте</Link>
+        {(permits(me, "stand.create") || me.role === "admin") && <p className="links">
+          {permits(me, "stand.create") && <Link to={`/stands/new?project=${encodeURIComponent(project.code)}`}>Создать стенд в проекте</Link>}
           {me.role === "admin" && <Link to={`/stands/catalog/${encodeURIComponent(project.code)}`}>Каталог проекта</Link>}
         </p>}
         {stands.error && <p className="message error" role="alert">Не удалось загрузить стенды: {stands.error}</p>}
@@ -108,19 +109,53 @@ function StandCard({ project, stand, storageScope, me }: { project: string; stan
   const health = HEALTH[stand.health.state] ?? HEALTH.unknown;
   const limited = stand.health.state === "limited";
   const broken = stand.health.state === "broken";
-  const reasons = stand.health.reasons.filter((reason) => reason !== "известная проблема");
   return (
     <details className={`card stand ${limited || broken ? stand.health.state : ""}`} {...disclosure}>
       <summary className="stand-head">
         <h3>{stand.title}</h3>
         {stand.mode === "ephemeral" && <span className="tag info">Временный{stand.expires && <> · до <time dateTime={stand.expires}>{formatDate(stand.expires)}</time></>}</span>}
-        <span className={`tag ${health.tone}`}>{health.icon} {health.label}</span>
+        {stand.state === "stopped" ? <span className="tag muted">Остановлен</span> : <span className={`tag ${health.tone}`}>{health.icon} {health.label}</span>}
         {stand.busy && <span className="tag warning">▶ занят</span>}
       </summary>
+      <StandContents project={project} stand={stand} me={me} />
+    </details>
+  );
+}
+
+export function LegacyStandPage({ me }: { me: Me }) {
+  const { project = "", name = "" } = useParams();
+  return <LegacyStandDetail key={`${project}/${name}`} me={me} project={project} name={name} />;
+}
+
+function LegacyStandDetail({ me, project, name }: { me: Me; project: string; name: string }) {
+  const [reload, setReload] = useState(0);
+  const state = useLoad(async () => ({ stand: await getStand(project, name) }), [project, name, reload]);
+  return <>
+    <p className="links"><Link to="/stands">← Стенды</Link></p>
+    <Loaded state={state}>{({ stand }) => stand?.source === "yaml" ? <>
+      <header className="page-head">
+        <div><h1>{stand.title}</h1><p className="sub">Сборки и состояние · {project}</p></div>
+        <button className="link" onClick={() => setReload((value) => value + 1)}>Обновить</button>
+      </header>
+      <section className="card stand">
+        <StandContents project={project} stand={stand} me={me} detailsPage />
+      </section>
+    </> : <p className="message">Стенд не найден в конфигурации проекта.</p>}</Loaded>
+  </>;
+}
+
+function StandContents({ project, stand, me, detailsPage = false }: { project: string; stand: Stand; me: Me; detailsPage?: boolean }) {
+  const limited = stand.health.state === "limited";
+  const broken = stand.health.state === "broken";
+  const reasons = stand.health.reasons.filter((reason) => reason !== "известная проблема");
+  const managed = stand.source === "database";
+  const standUrl = `/stands/${encodeURIComponent(project)}/${encodeURIComponent(stand.name)}${managed ? "" : "/status"}`;
+  const startQuery = new URLSearchParams({ project, [managed ? "stand" : "legacyStand"]: stand.name });
+  return (
       <div className="stand-body">
-        {stand.source === "database" && !me.is_guest && <p className="links">
-          <Link to={`/stands/${encodeURIComponent(project)}/${encodeURIComponent(stand.name)}`}>Сборки и состояние</Link>
-          {stand.can_run && <Link to={`/start?project=${encodeURIComponent(project)}&stand=${encodeURIComponent(stand.name)}`}>Запустить прогон</Link>}
+        {!me.is_guest && (!detailsPage || stand.can_run) && <p className="links">
+          {!detailsPage && <Link to={standUrl}>Сборки и состояние</Link>}
+          {stand.can_run && <Link to={`/start?${startQuery}`}>Запустить прогон</Link>}
         </p>}
 
         {(limited || broken) && (
@@ -132,7 +167,7 @@ function StandCard({ project, stand, storageScope, me }: { project: string; stan
             )}
           </div>
         )}
-        {stand.health.state === "unknown" && (
+        {stand.health.state === "unknown" && stand.state !== "stopped" && (
           <p className="sub">Нет проверки или прогона после последнего развёртывания.</p>
         )}
 
@@ -161,7 +196,7 @@ function StandCard({ project, stand, storageScope, me }: { project: string; stan
           </Block>
         )}
 
-        {stand.info && <BuildInfo info={stand.info} />}
+        {stand.info ? <BuildInfo info={stand.info} /> : detailsPage && <p className="sub">Нет сохраненных сведений о последней сборке.</p>}
 
         <Block title="Окружения тестов и последние прогоны">
           <ul className="plain">
@@ -207,7 +242,6 @@ function StandCard({ project, stand, storageScope, me }: { project: string; stan
           </Block>
         )}
       </div>
-    </details>
   );
 }
 
@@ -263,15 +297,15 @@ function BuildInfo({ info }: { info: StandInfo }) {
         <div className="table-wrap">
           <table className="components">
             <thead>
-              <tr><th>Компонент</th><th>Ветка</th><th>Коммит</th><th>Срез (время коммита)</th><th>Версия</th><th>API</th></tr>
+              <tr><th>Компонент</th><th>Ветка</th><th>Коммит</th><th>Дата коммита</th><th>Версия</th><th>API</th></tr>
             </thead>
             <tbody>
               {components.map((c) => (
                 <tr key={c.name}>
                   <td>{c.name}</td>
-                  <td>{c.ref ?? "-"}</td>
-                  <td><code title={c.subject}>{c.commit ?? "-"}</code></td>
-                  <td className="nowrap">{c.commit_date ? formatDate(c.commit_date) : "-"}</td>
+                  <td>{c.ref ?? "-"} <NewCommits revision={c} /></td>
+                  <td><CommitRef sha={c.commit} href={c.commit_url} subject={c.subject} /></td>
+                  <td className="nowrap"><CommitDate value={c.commit_date} /></td>
                   <td>{c.version || "-"}</td>
                   <td>{c.api_version || "-"}</td>
                 </tr>
@@ -304,6 +338,10 @@ function RunLine({ run }: { run: StandRun | undefined }) {
 // Что делает каждое действие и чем грозит - показывается в окне подтверждения. Общее для любых стендов: устройство
 // конкретного стенда описано в его манифесте (описание, засев).
 const ACTION_INFO: Record<string, Consequences> = {
+  stop: {
+    what: ["Остановить сервисы стенда, сохранив данные и сборку"],
+    risks: ["Стенд будет недоступен до запуска. Текущие запросы могут прерваться."],
+  },
   deploy: {
     what: [
       "Собрать образы компонентов стенда из указанных веток или коммитов",
@@ -428,10 +466,10 @@ export function StandActions({ project, stand, disabled = false, onQueued }: {
       {open && (
         <ConfirmDialog
           title={`${open.title}: ${stand.title}`}
-          info={stand.source === "database" ? MANAGED_ACTION_INFO[open.name] : ACTION_INFO[open.name]}
+          info={stand.source === "database" && open.name !== "stop" ? MANAGED_ACTION_INFO[open.name] : ACTION_INFO[open.name]}
           danger={open.destructive}
-          confirmWord={open.destructive ? stand.name : undefined}
-          confirmLabel={open.destructive ? "Удалить данные и развернуть" : "Поставить в очередь"}
+          confirmWord={open.destructive && open.name !== "stop" ? stand.name : undefined}
+          confirmLabel={open.name === "stop" ? "Остановить" : open.destructive ? "Удалить данные и развернуть" : "Поставить в очередь"}
           onClose={() => setOpen(null)}
           onConfirm={() => queue(open, open.name === "deploy" ? { params } : open.destructive ? { confirm: true } : {})}
         >

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { getJson, sendJson, type Catalog, type TestCatalog, type Job, type JobDetail, type JobBatch, type Project } from "./api";
+import { getJson, permits, sendJson, type Catalog, type TestCatalog, type Job, type JobDetail, type JobBatch, type Me, type Project } from "./api";
 import { Loaded, formatDate, useLoad } from "./common";
 import { ConfirmDialog } from "./confirm";
 import { TestTree } from "./test-tree";
@@ -72,11 +72,12 @@ function usePolling<T>(url: string, stop: (value: T) => boolean) {
   return { data, error };
 }
 
-export function StartPage({ role }: { role: string }) {
+export function StartPage({ canDestroy }: { canDestroy: boolean }) {
   const [params] = useSearchParams();
   const query = params.toString();
   const requestedProject = params.get("project") || "";
   const requestedStand = params.get("stand");
+  const requestedLegacy = params.get("legacyStand");
   const projects = useLoad(() => getJson<Project[]>("/api/projects"), []);
   const [project, setProject] = useState({ query, code: requestedProject });
   const code = (project.query === query ? project.code : requestedProject) || projects.data?.[0]?.code || "";
@@ -86,8 +87,10 @@ export function StartPage({ role }: { role: string }) {
   const data = catalog.data?.data;
   const targetKey = JSON.stringify([code, query]);
   const [target, setTarget] = useState<{ key: string; value: string; message?: string }>({ key: "", value: "" });
-  const legacyEnvironments = data?.legacy_environments ?? data?.environments ?? [];
-  const runStands = data?.run_stands ?? [];
+  const legacyStandEnvs = code === requestedProject && requestedLegacy !== null && data?.legacy_stands
+    && Object.hasOwn(data.legacy_stands, requestedLegacy) ? data.legacy_stands[requestedLegacy] : undefined;
+  const legacyEnvironments = legacyStandEnvs ?? data?.legacy_environments ?? data?.environments ?? [];
+  const runStands = legacyStandEnvs ? [] : data?.run_stands ?? [];
   const legacyValue = (env: string) => JSON.stringify(["legacy", env]);
   const managedValue = (stand: string, binding: string) => JSON.stringify(["managed", stand, binding]);
   const targetValue = target.key === targetKey ? target.value : "";
@@ -99,9 +102,12 @@ export function StartPage({ role }: { role: string }) {
     if (!data || target.key === targetKey) return;
     const stand = code === requestedProject && requestedStand !== null ? data.run_stands?.find((item) => item.id === requestedStand) : undefined;
     const binding = stand?.bindings.find((item) => item.id === "baseUrl") ?? stand?.bindings[0];
-    setTarget({ key: targetKey, value: stand && binding ? managedValue(stand.id, binding.id) : "",
-      ...(code === requestedProject && requestedStand !== null && !binding ? { message: "Стенд из ссылки недоступен для запуска или не содержит сервисов. Выберите окружение или стенд вручную." } : {}) });
-  }, [data, target.key, targetKey, code, requestedProject, requestedStand]);
+    setTarget({ key: targetKey, value: stand && binding ? managedValue(stand.id, binding.id)
+        : legacyStandEnvs?.length === 1 ? legacyValue(legacyStandEnvs[0]) : "",
+      ...(legacyStandEnvs && legacyStandEnvs.length > 1 ? { message: "Выберите окружение этого стенда." }
+        : code === requestedProject && ((requestedStand !== null && !binding) || (requestedLegacy !== null && !legacyStandEnvs))
+          ? { message: "Стенд из ссылки недоступен для запуска. Выберите окружение или стенд вручную." } : {}) });
+  }, [data, target.key, targetKey, code, requestedProject, requestedStand, requestedLegacy, legacyStandEnvs]);
   const [form, setForm] = useState({ ref: "", tags: "", groups: "", destructive: false });
   const [branches, setBranches] = useState<{ code: string; data?: string[]; error?: string }>({ code: "" });
   useEffect(() => {
@@ -149,7 +155,6 @@ export function StartPage({ role }: { role: string }) {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const navigate = useNavigate();
-  const canDestroy = role === "admin" || role === "tester";
   const destructive = suites.some((name) => data?.suites.find((s) => s.path === name)?.destructive || currentCatalog?.[name]?.destructive);
   const blocked = !validTarget || !suites.length || suites.length > 20 || !currentBranches?.includes(form.ref) || submitting ||
     (destructive && (!canDestroy || !form.destructive)) ||
@@ -200,7 +205,7 @@ export function StartPage({ role }: { role: string }) {
           <p className="sub">Выберите хотя бы один тест в каждом наборе, не более 500 на набор.</p><label>Поиск по списку<input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Название или путь теста" /></label>
           {suites.map((name) => { const c = currentCatalog[name]; const ids = selected[name] ?? []; const visible = c.items.filter((item) => `${item.label} ${item.id}`.toLowerCase().includes(search.toLowerCase()));
             return <details className="test-selection" key={name} open><summary>{name}</summary><p className="sub">Ветка: {c.ref}{c.commit ? ` · ${c.commit.slice(0, 12)}` : ""}. {c.gate && "Gate запустится дополнительно. "}{c.runner === "pytest" && "Выбор теста pytest включает все варианты его параметров."}</p>
-              {c.destructive && <p className="message">Набор содержит разрушающие тесты. {canDestroy ? "Для запуска отметьте разрешение ниже." : "Запуск доступен тестировщику или администратору."}</p>}
+              {c.destructive && <p className="message">Набор содержит разрушающие тесты. {canDestroy ? "Для запуска отметьте разрешение ниже." : "Для запуска нужно отдельное право."}</p>}
               <div className="selection-actions"><span>Выбрано: {ids.length} из {c.items.length} (не более 500){!ids.length && " · выберите хотя бы один тест"}</span><button type="button" className="secondary" disabled={!visible.length} onClick={() => setSelected((previous) => ({ ...previous, [name]: [...new Set([...(previous[name] ?? []), ...visible.map((item) => item.id)])].slice(0, 500) }))}>Выбрать видимые</button><button type="button" className="secondary" disabled={!ids.length} onClick={() => setSelected((previous) => ({ ...previous, [name]: [] }))}>Очистить</button></div><TestTree items={c.items} visible={visible} runner={c.runner} selected={ids} setSelected={(value) => setSelected((previous) => ({ ...previous, [name]: value }))} searching={search.length > 0} />
             </details>; })}
         </>)}
@@ -258,7 +263,7 @@ export function JobsPage({ canRun }: { canRun: boolean }) {
   );
 }
 
-export function JobPage({ canRun }: { canRun: boolean }) {
+export function JobPage({ me }: { me: Me }) {
   const { id = "" } = useParams();
   const state = usePolling<JobDetail>(`/api/jobs/${id}`, (job) => !active(job.status));
   const [error, setError] = useState<string | null>(null);
@@ -275,7 +280,7 @@ export function JobPage({ canRun }: { canRun: boolean }) {
               <div className="sub">Задача {job.id}, запустил {job.created_by}{job.agent ? `, агент ${job.agent}` : ""}</div>
             </div>
             <Status value={job.status} />
-            {canRun && active(job.status) && (
+            {active(job.status) && (permits(me, "job.cancel_any") || (permits(me, "job.cancel_own") && job.created_by === me.name)) && (
               <button className="link" disabled={job.cancel_requested} onClick={() => setAsking(true)}>
                 {job.cancel_requested ? "Отменяется…" : "Отменить"}
               </button>

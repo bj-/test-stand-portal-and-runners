@@ -15,10 +15,11 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .auth import ADMIN, DEVELOPER, READERS, TESTER, USER_ROLES, VIEWER, Principal, now, require, require_read
+from .auth import ADMIN, DEVELOPER, READERS, TESTER, USER_ROLES, Principal, now, require, require_read
 from .config import ProjectConfig, StandConfig
 from .db import get_session
 from .models import Job, Project, Run
+from .permissions import DATA_READ, RUN_CREATE, STAND_DIAGNOSTICS, STAND_LEGACY_OPERATE, STAND_LEGACY_RESET
 from .registry import RegistryError, load_registry
 from .stand_contract import LIVENESS_STAGE
 
@@ -38,6 +39,8 @@ class Action:
 ACTIONS: dict[str, Action] = {
     "deploy": Action("Пересобрать и развернуть", (ADMIN, TESTER), lock=True, params=True),
     "restart": Action("Перезапустить", (ADMIN, TESTER), lock=True),
+    "start": Action("Запустить стенд", (ADMIN, TESTER), lock=True),
+    "stop": Action("Остановить стенд", (ADMIN, TESTER), lock=True, destructive=True),
     "seed": Action("Засеять тестовые данные", (ADMIN, TESTER), lock=True),
     "reset": Action("Сбросить данные", (ADMIN, TESTER), lock=True, destructive=True),
     "status": Action("Состояние", (ADMIN, TESTER, DEVELOPER), lock=False),
@@ -143,9 +146,9 @@ class ActionIn(BaseModel):
     confirm: bool = False  # явное подтверждение разрушающего действия
 
 
-def _project(session: Session, code: str) -> ProjectConfig:
+def _project(session: Session, code: str, *, observe_revisions=False) -> ProjectConfig:
     try:
-        return load_registry(session).get(code)
+        return load_registry(session, revision_project=code if observe_revisions else None).get(code)
     except RegistryError as error:
         raise HTTPException(409, str(error)) from None
     except KeyError:
@@ -244,7 +247,30 @@ def _info(stand: StandConfig) -> dict | None:
         data = json.loads(Path(stand.info_file).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    return data if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return None
+    from .stand_revisions import commit_url
+
+    sources = stand.component_repositories if isinstance(stand.component_repositories, dict) else {}
+    components = data.get("components")
+    for component in components if isinstance(components, list) else []:
+        if not isinstance(component, dict):
+            continue
+        component.pop("commit_url", None)  # Links use the installation mapping, not the build-info file.
+        name = component.get("name")
+        source = sources.get(name) if isinstance(name, str) else None
+        if isinstance(source, dict):
+            component["commit_url"] = commit_url(source.get("git_url"), source.get("provider"),
+                                                component.get("commit"), allow_short=True)
+    return data
+
+
+def _legacy_action_allowed(principal: Principal, action: str) -> bool:
+    if action in ("start", "stop"):
+        return not principal.is_guest and principal.role in (ADMIN, TESTER)
+    if action in ("status", "logs"):
+        return principal.permits(STAND_DIAGNOSTICS)
+    return principal.permits(STAND_LEGACY_RESET if action == "reset" else STAND_LEGACY_OPERATE)
 
 
 def product_on(stand: StandConfig | None) -> dict | None:
@@ -317,8 +343,8 @@ def _health(stand: StandConfig, info: dict | None, runs: list[Run]) -> Health:
 
 @router.get("/projects/{code}/stands", response_model=list[StandOut])
 # Ассистенту (llm) стенды видны для разбора прогонов - без доступов: llm нет в access_roles.
-def stands(code: str, request: Request, principal: Principal = Depends(require_read(*READERS)), session: Session = Depends(get_session)):
-    project = _project(session, code)
+def stands(code: str, principal: Principal = Depends(require_read(*READERS)), session: Session = Depends(get_session)):
+    project = _project(session, code, observe_revisions=True)
     deleting = deleting_stands(session, code)
     result = []
     for stand in project.stands:
@@ -333,12 +359,12 @@ def stands(code: str, request: Request, principal: Principal = Depends(require_r
             state=stand.state,
             mode=stand.mode,
             expires=stand.expires,
-            can_run=not principal.is_guest and principal.role in (ADMIN, TESTER, DEVELOPER)
-            and stand.name not in deleting and project.can_run_stand(stand),
+            can_run=principal.permits(RUN_CREATE) and stand.name not in deleting
+            and (project.can_run_stand(stand) or bool(project.legacy_run_environments(stand))),
             description=stand.description,
             problem=stand.problem,
-            seed_info=stand.seed_info if not principal.is_guest and principal.role != VIEWER else "",
-            can_view_test_data=not principal.is_guest and principal.role != VIEWER,
+            seed_info=stand.seed_info if principal.permits(DATA_READ) else "",
+            can_view_test_data=principal.permits(DATA_READ),
             environments=stand.environments,
             links=[LinkOut(**link) for link in stand.links],
             access=_access(stand, principal.role),
@@ -347,8 +373,9 @@ def stands(code: str, request: Request, principal: Principal = Depends(require_r
             runs=[RunBrief(id=r.id, env=r.stand_name or "", suite=r.suite, kind=r.kind, started=r.started, tests=r.tests,
                            passed=r.passed, failed=r.failed, errors=r.errors, gate_failed=r.gate_failed) for r in runs],
             params=[ParamOut(name=p.name, title=p.title, default=p.default) for p in stand.params],
-            actions=managed_actions(session, code, stand, principal, request) if stand.source == "database" else [
-                ActionOut(name=name, title=action.title, destructive=action.destructive, allowed=principal.role in action.roles)
+            actions=managed_actions(session, project, stand, principal) if stand.source == "database" else [
+                ActionOut(name=name, title=action.title, destructive=action.destructive,
+                          allowed=_legacy_action_allowed(principal, name))
                 for name, action in ACTIONS.items() if name in stand.commands
             ],
             busy=_busy(session, project, stand),
@@ -372,8 +399,10 @@ def stand_action(
     spec_action = ACTIONS.get(action)
     if spec_action is None or action not in stand.commands:
         raise HTTPException(404, "у стенда нет такого действия")
-    if principal.role not in spec_action.roles:
+    if not _legacy_action_allowed(principal, action):
         raise HTTPException(403, "недостаточно прав для этого действия")
+    if action == "stop" and not data.confirm:
+        raise HTTPException(422, "остановку стенда нужно явно подтвердить")
     if spec_action.destructive and not data.confirm:
         raise HTTPException(422, "действие разрушающее: нужно явное подтверждение")
     if not stand.workdir:

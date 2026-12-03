@@ -133,7 +133,7 @@ def _git(path: Path, *args: str) -> str:
            if not key.upper().startswith("GIT_")}
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_SYSTEM=os.devnull,
                GIT_CONFIG_GLOBAL=os.devnull, GIT_OPTIONAL_LOCKS="0",
-               GIT_NO_REPLACE_OBJECTS="1", GIT_TERMINAL_PROMPT="0")
+               GIT_NO_REPLACE_OBJECTS="1", GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1")
     try:
         done = subprocess.run(
             ["git", "--no-pager", "-c", "core.fsmonitor=false", "-c", f"safe.directory={path}",
@@ -157,13 +157,19 @@ def _clone(host: Host, project: str, repository: str) -> Path:
         path = host.repositories[project][repository]
         if not path.is_absolute() or not path.is_dir():
             raise CatalogError("Репозиторий стенда недоступен")
-        path = path.resolve()
-        if (_git(path, "rev-parse", "--is-bare-repository") != "false"
-                or Path(_git(path, "rev-parse", "--show-toplevel")).resolve() != path):
-            raise CatalogError("Репозиторий стенда недоступен")
-        return path
+        return checked_clone(path)
     except (KeyError, OSError, ValueError, TypeError):
         raise CatalogError("Репозиторий стенда недоступен") from None
+
+
+def checked_clone(path: Path) -> Path:
+    """Validate a trusted installation path without reading its worktree files."""
+    path = path.resolve()
+    if (not path.is_absolute() or not path.is_dir()
+            or _git(path, "rev-parse", "--is-bare-repository") != "false"
+            or Path(_git(path, "rev-parse", "--show-toplevel")).resolve() != path):
+        raise CatalogError("Репозиторий стенда недоступен")
+    return path
 
 
 def _ref_prefixes(host: Host) -> tuple[str, str]:

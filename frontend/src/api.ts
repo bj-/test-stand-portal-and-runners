@@ -80,7 +80,8 @@ export type Stats = {
 
 export type Project = { code: string; title: string };
 
-export type Me = { name: string; role: string; is_guest: boolean; must_change_password: boolean; password_change_suggested: boolean; theme?: string };
+export type Me = { name: string; role: string; permissions: string[]; is_guest: boolean; must_change_password: boolean; password_change_suggested: boolean; theme?: string };
+export const permits = (me: Me, permission: string) => !me.is_guest && (me.permissions?.includes(permission) ?? false);
 export type PortalUser = {
   login: string;
   name: string;
@@ -96,7 +97,7 @@ export type PortalUser = {
 
 export type Suite = { path: string; description: string; destructive: boolean };
 export type RunStand = { id: string; name: string; status: "ready" | "limited"; bindings: { id: string; title: string }[] };
-export type Catalog = { suites: Suite[]; environments: string[]; legacy_environments?: string[]; run_stands?: RunStand[] };
+export type Catalog = { suites: Suite[]; environments: string[]; legacy_environments?: string[]; legacy_stands?: Record<string, string[]>; run_stands?: RunStand[] };
 export type TestCatalog = { runner: string; ref: string; commit: string | null; gate: string | null; destructive: boolean; items: { id: string; label: string }[] };
 export type Job = {
   id: number;
@@ -128,7 +129,11 @@ export type StandComponent = {
   name: string;
   ref?: string;
   commit?: string;
-  commit_date?: string;
+  commit_date?: string | null;
+  commit_url?: string | null;
+  has_new_commits?: boolean | null;
+  revision_source?: "local" | "origin" | null;
+  revision_checked_at?: string | null;
   version?: string;
   api_version?: string | null;
   subject?: string;
@@ -222,5 +227,5 @@ export type DatasetDetail = DatasetSummary & { versions: DatasetVersion[] };
 export type DatasetContent = DatasetVersion & { data: Record<string, unknown> };
 export type DataTarget = { name: string; title: string; format: string; can_apply: boolean; can_inspect: boolean };
 export type DataBinding = { id: number; dataset_id: number; version: number; target: string; enabled: boolean; auto_apply: boolean; position: number; title: string; key: string; format: string };
-export type StandTestData = { targets: DataTarget[]; bindings: DataBinding[]; can_manage: boolean };
+export type StandTestData = { targets: DataTarget[]; bindings: DataBinding[]; can_manage: boolean; can_edit_datasets: boolean; can_operate: boolean };
 export type DataJob = { id: number; status: string; message: string | null; result: Record<string, unknown> | null };

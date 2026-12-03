@@ -122,6 +122,26 @@ class User(Base):
     theme: Mapped[str] = mapped_column(String(10), default="", server_default="")  # "" - по умолчанию (тёмная)
 
 
+class RegistrationRequest(Base):
+    __tablename__ = "registration_requests"
+
+    login: Mapped[str] = mapped_column(String(80), primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    requested_role: Mapped[str] = mapped_column(String(20))
+    password_hash: Mapped[str | None] = mapped_column(String(200))
+    status: Mapped[str] = mapped_column(String(20), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    reviewed_by: Mapped[str | None] = mapped_column(String(80))
+
+
+class RolePolicy(Base):
+    __tablename__ = "role_policies"
+
+    role: Mapped[str] = mapped_column(String(20), primary_key=True)
+    permissions: Mapped[list[str]] = mapped_column(Json)
+
+
 class LoginSession(Base):
     __tablename__ = "sessions"
 

@@ -11,9 +11,10 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .auth import ADMIN, AGENT, DEVELOPER, TESTER, Principal, now, require
+from .auth import AGENT, Principal, now, require, require_permission
 from .db import get_session
 from .models import DataBinding, DataOperation, Dataset, DatasetVersion, Job
+from .permissions import DATA_APPLY, DATA_EDIT_OWN, DATA_MANAGE, DATA_READ
 from .stands import _project, _stand, ensure_project, require_executor
 
 class DataRoute(APIRoute):
@@ -33,8 +34,10 @@ class DataRoute(APIRoute):
 
 
 router = APIRouter(prefix="/api", route_class=DataRoute)
-readers = require(ADMIN, TESTER, DEVELOPER)
-managers = require(ADMIN, TESTER)
+readers = require_permission(DATA_READ)
+editors = require_permission(DATA_EDIT_OWN)
+managers = require_permission(DATA_MANAGE)
+operators = require_permission(DATA_APPLY)
 MAX_DATA = 2 * 1024 * 1024
 FORMAT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
 
@@ -126,6 +129,8 @@ class StandDataOut(BaseModel):
     targets: list[TargetOut]
     bindings: list[BindingOut]
     can_manage: bool
+    can_edit_datasets: bool
+    can_operate: bool
 
 
 class ApplyIn(Input):
@@ -177,7 +182,8 @@ def _version(session, dataset, version):
 def _summary(dataset, principal):
     fields = ("id", "key", "title", "description", "format", "version", "created_by", "created")
     return {**{name: getattr(dataset, name) for name in fields},
-            "can_edit": principal.role in (ADMIN, TESTER) or dataset.created_by == principal.name}
+            "can_edit": principal.permits(DATA_MANAGE) or
+            (principal.permits(DATA_EDIT_OWN) and dataset.created_by == principal.name)}
 
 
 def _commit(session, detail):
@@ -199,7 +205,7 @@ def datasets(code: str, created_by: str | None = None, principal: Principal = De
 
 
 @router.post("/projects/{code}/datasets", response_model=DatasetSummary, status_code=201)
-def create_dataset(code: str, data: DatasetIn, principal: Principal = Depends(readers),
+def create_dataset(code: str, data: DatasetIn, principal: Principal = Depends(editors),
                    session: Session = Depends(get_session)):
     project = _project(session, code)
     ensure_project(session, project)
@@ -228,13 +234,13 @@ def dataset_detail(code: str, dataset_id: int, principal: Principal = Depends(re
 
 
 @router.post("/projects/{code}/datasets/{dataset_id}/versions", response_model=VersionSummary, status_code=201)
-def create_version(code: str, dataset_id: int, data: VersionIn, principal: Principal = Depends(readers),
+def create_version(code: str, dataset_id: int, data: VersionIn, principal: Principal = Depends(editors),
                    session: Session = Depends(get_session)):
     _project(session, code)
     # PostgreSQL: сериализуем публикации одного набора, версия и указатель обновляются одним commit.
     dataset = _dataset(session, code, dataset_id, lock=True)
-    if principal.role == DEVELOPER and dataset.created_by != principal.name:
-        raise HTTPException(403, "разработчик изменяет только свои наборы")
+    if not principal.permits(DATA_MANAGE) and dataset.created_by != principal.name:
+        raise HTTPException(403, "можно изменять только свои наборы")
     dataset.version += 1
     version = DatasetVersion(dataset_id=dataset.id, version=dataset.version, data=data.data,
                              created_by=principal.name, created=now())
@@ -296,7 +302,8 @@ def stand_data(code: str, name: str, principal: Principal = Depends(readers), se
     bindings = session.scalars(select(DataBinding).where(DataBinding.project == code, DataBinding.stand == name)
                                .order_by(DataBinding.position, DataBinding.id)).all()
     return StandDataOut(targets=targets, bindings=[_binding_out(session, b) for b in bindings],
-                        can_manage=principal.role in (ADMIN, TESTER))
+                        can_manage=principal.permits(DATA_MANAGE), can_edit_datasets=principal.permits(DATA_EDIT_OWN),
+                        can_operate=principal.permits(DATA_APPLY))
 
 
 @router.post("/projects/{code}/stands/{name}/test-data/bindings", response_model=BindingOut, status_code=201)
@@ -381,8 +388,8 @@ def _queue_operation(session, code, name, principal, data, operation):
         if (parent is None or parent.project != code or parent.kind != "run" or parent.status != "running"
                 or parent.cancel_requested or project.stand_of(parent.target) != name):
             raise HTTPException(409, "нужен активный прогон этого стенда")
-        if principal.role == DEVELOPER and parent.created_by != principal.name:
-            raise HTTPException(403, "разработчик обслуживает только свой прогон")
+        if not principal.permits(DATA_MANAGE) and parent.created_by != principal.name:
+            raise HTTPException(403, "можно обслуживать только свой прогон")
     snapshot = operation_snapshot(session, code, stand, operation, data.target,
         getattr(data, "dataset_id", None), getattr(data, "version", None), getattr(data, "query", None))
     ensure_project(session, project)
@@ -398,13 +405,13 @@ def _queue_operation(session, code, name, principal, data, operation):
 
 
 @router.post("/projects/{code}/stands/{name}/test-data/apply", response_model=QueuedOut, status_code=201)
-def apply_data(code: str, name: str, data: ApplyIn, principal: Principal = Depends(readers),
+def apply_data(code: str, name: str, data: ApplyIn, principal: Principal = Depends(operators),
                session: Session = Depends(get_session)):
     return _queue_operation(session, code, name, principal, data, "apply")
 
 
 @router.post("/projects/{code}/stands/{name}/test-data/inspect", response_model=QueuedOut, status_code=201)
-def inspect_data(code: str, name: str, data: InspectIn, principal: Principal = Depends(readers),
+def inspect_data(code: str, name: str, data: InspectIn, principal: Principal = Depends(operators),
                  session: Session = Depends(get_session)):
     return _queue_operation(session, code, name, principal, data, "inspect")
 

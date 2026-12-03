@@ -60,7 +60,7 @@ def test_actions_dispatch_controls_and_log_results(client, session, installation
     assert log in client.get(f"/api/jobs/{job_id}").json()["log"]
     stand = client.get("/api/projects/ONE/stands").json()[0]
     assert stand["jobs"][0]["id"] == job_id
-    assert {a["name"] for a in stand["actions"]} == {"deploy", "restart", "status", "logs"}
+    assert {a["name"] for a in stand["actions"]} == {"deploy", "restart", "status", "logs", "start", "stop"}
 
 
 def test_deploy_shares_retry_snapshot_and_creates_new_history(client, session, installation):

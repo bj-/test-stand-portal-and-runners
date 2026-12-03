@@ -3,15 +3,17 @@ import secrets
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import auth
 from .auth import ADMIN, COOKIE, SESSION_TTL, USER_ROLES, Principal, current_user, now, require
 from .config import cookie_secure
 from .db import get_session
-from .models import LoginSession, User
+from .models import LoginSession, RegistrationRequest, User
+from .permissions import permission_set
 
 router = APIRouter(prefix="/api")
 
@@ -28,6 +30,7 @@ class LoginIn(BaseModel):
 class MeOut(BaseModel):
     name: str
     role: str
+    permissions: list[str] = Field(default_factory=list)
     is_guest: bool = False
     must_change_password: bool = False
     password_change_suggested: bool = False
@@ -124,7 +127,8 @@ def login(data: LoginIn, response: Response, session: Session = Depends(get_sess
     response.set_cookie(
         COOKIE, token, max_age=int(SESSION_TTL.total_seconds()), httponly=True, samesite="lax", secure=cookie_secure(),
     )
-    return MeOut(name=user.login, role=user.role, must_change_password=user.must_change_password,
+    return MeOut(name=user.login, role=user.role, permissions=sorted(permission_set(session, user.role)),
+                 must_change_password=user.must_change_password,
                  password_change_suggested=user.password_change_suggested, theme=user.theme or "dark")
 
 
@@ -140,7 +144,8 @@ def me(principal: Principal = Depends(auth.visitor), session: Session = Depends(
     if principal.is_guest:
         return MeOut(name=principal.name, role=principal.role, is_guest=True)
     user = session.get(User, principal.name)
-    return MeOut(name=principal.name, role=principal.role, must_change_password=bool(user and user.must_change_password),
+    return MeOut(name=principal.name, role=principal.role, permissions=sorted(principal.effective_permissions),
+                 must_change_password=bool(user and user.must_change_password),
                  password_change_suggested=bool(user and user.password_change_suggested),
                  theme=(user.theme if user else "") or "dark")
 
@@ -208,10 +213,18 @@ def add_user(data: UserIn, session: Session = Depends(get_session)):
         raise HTTPException(422, "неизвестная роль")
     if not data.login.strip() or session.get(User, data.login):
         raise HTTPException(409, "логин пуст или занят")
+    request = session.get(RegistrationRequest, data.login.strip().lower())
+    if request and request.status == "pending":
+        raise HTTPException(409, "на этот логин уже есть заявка на регистрацию")
     password = _temporary_password()
-    user = auth.create_user(session, data.login, data.role, password, data.name, must_change=True)
-    _apply_profile(user, ProfilePatch(email=data.email, telegram=data.telegram))
-    session.commit()
+    user = User(login=data.login, role=data.role, password_hash=auth.hash_password(password), must_change_password=True)
+    _apply_profile(user, ProfilePatch(name=data.name, email=data.email, telegram=data.telegram))
+    session.add(user)
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(409, "логин уже используется") from None
     return _out(user, password)
 
 

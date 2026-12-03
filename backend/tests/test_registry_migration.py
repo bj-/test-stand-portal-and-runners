@@ -64,8 +64,9 @@ def test_registry_migration_defaults_and_roundtrip_preserve_existing_data(tmp_pa
     before_technical = snapshot()
     migrate("upgrade", "head")
     after = snapshot()
-    assert set(after) == set(before) | {"git_servers"}
-    assert after["git_servers"]["rows"] == []
+    added = {"git_servers", "registration_requests", "role_policies"}
+    assert set(after) == set(before) | added
+    assert all(after[table]["rows"] == [] for table in added)
     changed = {"projects": ["configuration", "stand_data_bundle"],
                "stand_instances": ["environments", "request_hash", "deployed_build_id", "deleted_at", "delete_after"],
                "stand_templates": ["output_binding_titles", "name_ref_exclusions", "technical_components"],

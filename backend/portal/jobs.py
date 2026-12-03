@@ -12,10 +12,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .auth import ADMIN, AGENT, DEVELOPER, TESTER, USER_ROLES, Principal, now, require, require_read
+from .auth import AGENT, USER_ROLES, Principal, now, require, require_permission, require_read
 from .config import ProjectConfig, StandConfig, artifacts_dir
 from .db import get_session
 from .models import ApiToken, Job, JobLog, StandBuild, StandInstance
+from .permissions import JOB_CANCEL_ANY, JOB_CANCEL_OWN, RUN_CREATE, RUN_DESTRUCTIVE
 from .registry import RegistryError, load_registry
 from .stand_contract import DATA_CAPABILITY, INPUTS_CAPABILITY, LIVENESS_CAPABILITY, LIVENESS_STAGE
 from .stands import _project, deleting_stands, ensure_project, lock_key, locks, product_on, require_executor
@@ -41,7 +42,7 @@ MANAGED_RUN_CAPABILITY = "managed-newman-v1"
 MANAGED_PYTEST_CAPABILITY = "managed-pytest-v1"
 
 people = Depends(require_read(*USER_ROLES))
-runners = require(ADMIN, TESTER, DEVELOPER)
+runners = require_permission(RUN_CREATE)
 agents = require(AGENT)
 
 
@@ -67,6 +68,7 @@ class CatalogOut(BaseModel):
     suites: list[SuiteOut]
     environments: list[str]
     legacy_environments: list[str]
+    legacy_stands: dict[str, list[str]]
     run_stands: list[RunStandOut]
 
 
@@ -187,6 +189,7 @@ def _catalog(project: ProjectConfig, deleting: set[str] | None = None) -> Catalo
     return CatalogOut(
         suites=suites, environments=project.environments,
         legacy_environments=[env for env in project.environments if env not in managed_envs],
+        legacy_stands={stand.name: envs for stand in project.stands if (envs := project.legacy_run_environments(stand))},
         run_stands=[
             RunStandOut(id=stand.name, name=stand.title, status=stand.state, bindings=[
                 RunBindingOut(id=name, title=stand.output_binding_titles.get(name, name)) for name in stand.output_bindings
@@ -318,8 +321,8 @@ def validate_run(project: ProjectConfig, data: JobIn, principal: Principal) -> l
     if data.test_ids is not None:
         if not set(data.test_ids) <= {item["id"] for item in metadata["items"]}:
             raise HTTPException(422, "выбранные тесты отсутствуют в каталоге набора и ветки")
-    if (data.destructive or metadata["destructive"]) and principal.role not in (ADMIN, TESTER):
-        raise HTTPException(403, "разрушающие тесты запускает тестировщик")
+    if (data.destructive or metadata["destructive"]) and not principal.permits(RUN_DESTRUCTIVE):
+        raise HTTPException(403, "нет права запускать разрушающие тесты")
     if metadata["destructive"] and not data.destructive:
         raise HTTPException(422, "набор разрушающий: нужно явное подтверждение")
     return tests
@@ -330,13 +333,19 @@ def _run_target(session: Session, project: ProjectConfig, data: RunOptions) -> t
         return project, None
     # Синхронизируем постановку с удалением/пересборкой после чтения каталога тестов.
     from .managed_stands import _mutation_lock
+    from .stand_control import power_job
 
     _mutation_lock(session)
     _claim_lock(session)
     project = _project(session, project.code)
     if data.stand_id in deleting_stands(session, project.code):
         raise HTTPException(409, "стенд удаляется")
-    return project, _run_stand(project, data.stand_id, data.env)
+    stand = _run_stand(project, data.stand_id, data.env)
+    instance = session.get(StandInstance, stand.name)
+    power = power_job(session, instance) if instance is not None else None
+    if power and power.status in ("queued", "running"):
+        raise HTTPException(409, "стенд ожидает запуска или остановки")
+    return project, stand
 
 
 @router.post("/jobs", response_model=JobOut, status_code=201)
@@ -485,13 +494,13 @@ def job_detail(job_id: int, session: Session = Depends(get_session)):
 
 
 @router.post("/jobs/{job_id}/cancel", response_model=JobOut)
-def cancel_job(job_id: int, principal: Principal = Depends(runners), session: Session = Depends(get_session)):
+def cancel_job(job_id: int, principal: Principal = Depends(require_permission(JOB_CANCEL_OWN)), session: Session = Depends(get_session)):
     _claim_lock(session)
     job = session.scalars(select(Job).where(Job.id == job_id).with_for_update()).first()
     if job is None:
         raise HTTPException(404, "задача не найдена")
-    if principal.role == DEVELOPER and job.created_by != principal.name:
-        raise HTTPException(403, "разработчик отменяет только свои задачи")
+    if not principal.permits(JOB_CANCEL_ANY) and job.created_by != principal.name:
+        raise HTTPException(403, "можно отменять только свои задачи")
     if job.status == "queued":
         job.status = "cancelled"
         job.finished = now()
@@ -537,6 +546,10 @@ def required_capability(project: ProjectConfig | None, job: Job) -> str | None:
     if job.kind == "stand-delete":
         return "stand-template-v1-delete"
     if job.kind == "stand-control":
+        from .stand_control import POWER_ACTIONS, POWER_CAPABILITY
+
+        if (job.spec or {}).get("action") in POWER_ACTIONS:
+            return POWER_CAPABILITY
         return "stand-template-v1-control"
     if job.kind == "stand":
         return "stand-host"
@@ -585,7 +598,7 @@ def _claim(data, response, principal, session, parent_id=None):
     token = session.scalar(select(ApiToken).where(ApiToken.name == principal.name,
         ApiToken.role == AGENT, ApiToken.active.is_(True)))
     bound_host = token.stand_host if token and token.stand_host == data.host_id else None
-    if bound_host and set(data.capabilities) & {"stand-template-v1", "stand-template-v1-delete", "stand-template-v1-control", LIVENESS_CAPABILITY, DATA_CAPABILITY, INPUTS_CAPABILITY}:
+    if bound_host and set(data.capabilities) & {"stand-template-v1", "stand-template-v1-delete", "stand-template-v1-control", "stand-template-v1-power", LIVENESS_CAPABILITY, DATA_CAPABILITY, INPUTS_CAPABILITY}:
         token.last_seen = now()
     projects = registry.projects
     key = lambda job: lock_key(projects.get(job.project), job)  # noqa: E731
@@ -618,6 +631,11 @@ def _claim(data, response, principal, session, parent_id=None):
                 continue
             if job.kind == "stand-control" and (job.spec.get("stand") != instance.id or job.spec.get("project") != instance.project):
                 job.status, job.finished, job.message = "failed", now(), "несогласованная операция стенда"
+                continue
+            if job.kind == "stand-control" and job.spec.get("action") in ("start", "stop") and (
+                    instance.status != job.spec.get("expected_status")
+                    or instance.deployed_build_id != job.spec.get("expected_build_id")):
+                job.status, job.finished, job.message = "failed", now(), "состояние стенда изменилось"
                 continue
         project = projects.get(job.project)
         if project is None:
@@ -768,7 +786,9 @@ def finish_job(job_id: int, data: FinishIn, principal: Principal = Depends(agent
     parent = session.get(Job, job.parent_job_id) if job.parent_job_id is not None else None
     cancelled = job.cancel_requested or (job.parent_job_id is not None and (
         parent is None or parent.status != "running" or parent.cancel_requested))
-    job.status = "cancelled" if cancelled else data.status
+    # A confirmed physical power operation remains authoritative after late cancellation.
+    power = job.kind == "stand-control" and (job.spec or {}).get("action") in ("start", "stop")
+    job.status = data.status if power and data.status == "done" else "cancelled" if cancelled else data.status
     if job.status == "done":
         from .models import DataOperation
 
@@ -782,6 +802,10 @@ def finish_job(job_id: int, data: FinishIn, principal: Principal = Depends(agent
     job.message = (None if job.status == "done" else "операция с данными " + job.status) if (
         job.spec or {}).get("data_operation") else data.message
     job.finished = now()
+    if power:
+        from .stand_control import finish_power
+
+        finish_power(session, job)
     _cancel_children(session, job.id)
     if job.status == "done":
         _smoke_after(session, job)

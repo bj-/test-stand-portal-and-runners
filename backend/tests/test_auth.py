@@ -51,7 +51,7 @@ def test_personal_and_mutating_routes_require_login(client):
     checked = 0
     for path, methods in get_openapi(title="t", version="1", routes=app.routes)["paths"].items():
         for method in methods:
-            if not (method == "get" and path in public_reads) and path != "/api/auth/login":
+            if not (method == "get" and path in public_reads) and path not in {"/api/auth/login", "/api/auth/register"}:
                 url = path.replace("{", "").replace("}", "")
                 response = client.request(method.upper(), url, json={})
                 assert response.status_code == 401, f"{method} {path}"
@@ -239,7 +239,7 @@ def test_theme_in_profile_dark_by_default(client, session):
 
 def test_guest_contract_creates_no_identity_records(client, session):
     assert client.get("/api/auth/me").json() == {
-        "name": "Гость", "role": "viewer", "is_guest": True,
+        "name": "Гость", "role": "viewer", "is_guest": True, "permissions": [],
         "must_change_password": False, "password_change_suggested": False, "theme": "dark",
     }
     assert not list(session.scalars(select(User)))
