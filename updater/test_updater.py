@@ -151,6 +151,35 @@ class UpdaterTests(unittest.TestCase):
         self.assertEqual(self.result(request)["available_version"], "0.4.0")
         self.assertEqual(self.adapter.calls, ["current"])
 
+    def test_apply_skips_intermediate_release_and_passes_complete_latest_source(self):
+        (self.repo / "intermediate.txt").write_text("intermediate feature", encoding="utf-8")
+        intermediate = self.commit("intermediate", "0.4.0")
+        latest = self.commit("latest", "0.5.0")
+        source = self.config.work_dir / "releases" / latest
+
+        def verify_source(command):
+            if command in {"prepare", "activate"}:
+                self.assertEqual((source / "intermediate.txt").read_text(), "intermediate feature")
+                self.assertEqual((source / "content.txt").read_text(), "latest")
+                self.assertEqual((source / "VERSION").read_text(), "0.5.0")
+
+        self.adapter.callback = verify_source
+        request = self.request()
+        with mock.patch.object(self.adapter, "run", wraps=self.adapter.run) as run:
+            self.updater.execute(request)
+
+        source_calls = [call.args[0] for call in run.call_args_list
+                        if call.args[0][:2] == self.config.adapter
+                        and call.args[0][2] in {"prepare", "activate"}]
+        self.assertEqual(source_calls, [self.config.adapter + ["prepare", str(source), latest],
+                                        self.config.adapter + ["activate", str(source), latest]])
+        self.assertEqual(self.adapter.calls, ["current", "prepare", "drain", "backup", "activate", "health", "resume"])
+        self.assertEqual(self.adapter.previous, self.first)
+        self.assertEqual(self.adapter.current, latest)
+        self.assertEqual(self.result(request)["phase"], "succeeded")
+        self.assertEqual(self.result(request)["current_revision"], latest)
+        self.assertFalse((self.config.work_dir / "releases" / intermediate).exists())
+
     def test_missing_or_invalid_metadata_is_optional_and_never_stale(self):
         self.commit("release", "0.4.0")
         self.updater.execute(self.request("check"))

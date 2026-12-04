@@ -7,10 +7,10 @@ from sqlalchemy import select
 from portal import auth
 from portal.models import Job, StandBuild, StandInstance, StandPortReservation
 from portal.stand_control import POWER_CAPABILITY
-from portal.stand_power_state import PAUSE_CAPABILITY, POWER_ACTIONS
+from portal.stand_power_state import LEGACY_POWER_CAPABILITY, PAUSE_CAPABILITY, POWER_ACTIONS
 from test_managed_stands import installation, session, client
 from test_stand_controls import deployed, action_url, control_claim
-from test_stand_execution import as_user
+from test_stand_execution import as_user, claim, completion, snapshot
 
 
 def queue(client, instance, action="stop", **payload):
@@ -68,6 +68,121 @@ def test_stop_start_preserves_build_ports_history_and_limited(client, session, i
     assert after["deployed_build_id"] == before["deployed_build_id"]
     assert len(session.scalars(select(StandBuild)).all()) == 1
     assert [(r.port, r.stand_id) for r in session.scalars(select(StandPortReservation))] == reservations
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_start_after_volatile_data_loss_uses_the_same_frozen_build(client, session, installation, cancel):
+    instance, _, build_id, _, _, secret = deployed(client, session, installation)
+    row = session.get(StandInstance, instance["id"])
+    build = session.get(StandBuild, build_id)
+    original = session.get(Job, build.job_id)
+    stop_id = queue(client, instance).json()["id"]
+    assert finish(client, secret, stop_id).status_code == 200
+    as_user(client)
+    start_id = queue(client, instance, "start").json()["id"]
+    assert control_claim(client, secret, capabilities=[POWER_CAPABILITY]).json()["id"] == start_id
+    session.get(Job, start_id).cancel_requested = cancel
+    session.commit()
+    result = client.post(f"/api/agent/jobs/{start_id}/finish", json={"status": "needs_rebuild"})
+    assert result.status_code == 200, result.text
+    assert row.deployed_build_id == build_id
+    retries = session.scalars(select(Job).where(Job.kind == "stand-build", Job.id != build.job_id)).all()
+    if cancel:
+        assert result.json()["status"] == "cancelled" and result.json()["recovery_job_id"] is None
+        assert row.status == "stopped" and not retries
+    else:
+        assert result.json()["status"] == "done" and row.status == "waiting"
+        rebuild, = retries
+        assert result.json()["recovery_job_id"] == rebuild.id
+        as_user(client)
+        assert client.get(f"/api/jobs/{start_id}").json()["recovery_job_id"] == rebuild.id
+        assert rebuild.status == "queued" and rebuild.target == instance["id"]
+        assert rebuild.spec == dict(original.spec, snapshot=build.snapshot)
+
+
+def test_only_a_start_job_may_request_cold_recovery(client, session, installation):
+    instance, _, _, _, _, secret = deployed(client, session, installation)
+    job_id = queue(client, instance).json()["id"]
+    assert finish(client, secret, job_id, "needs_rebuild").status_code == 422
+    assert session.get(StandInstance, instance["id"]).status == "ready"
+
+
+def test_older_worker_waits_for_upgrade_instead_of_reporting_partial_stop(client, session, installation):
+    instance, _, _, _, _, secret = deployed(client, session, installation)
+    job_id = queue(client, instance).json()["id"]
+    assert control_claim(client, secret, capabilities=[LEGACY_POWER_CAPABILITY]).status_code == 204
+    assert session.get(StandInstance, instance["id"]).status == "ready"
+    as_user(client)
+    card = client.get("/api/projects/ONE/stands").json()[0]
+    assert card["power_status"] == "queued" and "обновленного исполнителя" in card["power_message"]
+    assert finish(client, secret, job_id).status_code == 200
+    assert session.get(Job, job_id).message is None
+    assert session.get(StandInstance, instance["id"]).status == "stopped"
+
+
+@pytest.mark.parametrize("result, message", [
+    ("done", None),
+    ("failed", "Тестовая ошибка восстановления"),
+    ("cancelled", "Восстановление стенда отменено."),
+])
+def test_card_follows_the_recovery_job_and_clears_handoff_on_completion(client, session, installation, result, message):
+    instance, _, build_id, _, _, secret = deployed(client, session, installation)
+    route = f"/api/projects/ONE/stand-instances/{instance['id']}"
+    stop_id = queue(client, instance).json()["id"]
+    assert finish(client, secret, stop_id).status_code == 200
+    as_user(client)
+    start_id = queue(client, instance, "start").json()["id"]
+    accepted = finish(client, secret, start_id, "needs_rebuild")
+    assert accepted.status_code == 200, accepted.text
+    recovery_id = accepted.json()["recovery_job_id"]
+    recovery = session.get(Job, recovery_id)
+
+    def check_card(job_id, status, power_message):
+        as_user(client)
+        detail = client.get(route).json()
+        card = client.get("/api/projects/ONE/stands").json()[0]
+        for view in (detail, card):
+            assert view["power_job_id"] == job_id
+            assert view["power_action"] == "start"
+            assert view["power_status"] == status
+            assert view["power_message"] == power_message
+        return detail, card
+
+    working_message = "Восстановление из исходной сборки."
+    detail, card = check_card(recovery_id, "queued", working_message)
+    assert detail["status"] == "waiting" and card["can_run"] is False
+    assert not any(a["allowed"] for a in card["actions"] if a["name"] in ("start", "stop", "deploy", "restart"))
+    assert client.post(action_url(instance, "restart"), json={}).status_code == 409
+
+    client.cookies.clear()
+    client.headers["Authorization"] = secret
+    assert claim(client).json()["id"] == recovery_id
+    next_build, _ = snapshot(client, recovery, installation)
+    check_card(recovery_id, "running", working_message)
+    client.cookies.clear()
+    client.headers["Authorization"] = secret
+    agent = f"/api/agent/jobs/{recovery_id}/stand"
+    if result == "done":
+        assert client.put(f"{agent}/artifacts/allure-report.html", content=b"recovery report").status_code == 204
+        payload = completion(recovery)
+    else:
+        payload = {"status": result, "stages": [], "message": message if result == "failed" else None}
+    finished = client.post(f"{agent}/finish", json=payload)
+    assert finished.status_code == 200, finished.text
+
+    detail, card = check_card(recovery_id, result, message)
+    assert detail["status"] == card["state"] == ("ready" if result == "done" else "failed")
+    assert detail["deployed_build_id"] == (next_build if result == "done" else build_id)
+    history = client.get(f"/api/jobs/{start_id}").json()
+    assert history["recovery_job_id"] == recovery_id
+    assert f"№{recovery_id}" in history["message"]
+
+    if result == "failed":
+        superseding = client.post(f"{route}/retry", json={"build_id": build_id},
+                                  headers={"Idempotency-Key": "retry-after-cold-start"})
+        assert superseding.status_code == 201, superseding.text
+        detail, _ = check_card(start_id, "done", None)
+        assert detail["job_id"] == superseding.json()["id"]
 
 
 @pytest.mark.parametrize("role,owned,expected", [("admin", False, 201), ("tester", False, 201),

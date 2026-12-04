@@ -513,6 +513,10 @@ class Worker:
             self.check()
             result = runtime.control(workspace, stand_id=stand_id, project=spec['project'], target_host=self.config['host_id'],
                                      action=spec['action'], timeout=self.config['timeout'], cancel=self.checkpoint)
+            if spec['action'] == 'start' and result.get('rebuild_required'):
+                self.check()  # No physical start has happened yet.
+                self.api.request('POST', path, {'status': 'needs_rebuild'})
+                return 0
             if spec['action'] in ('start', 'stop', 'pause', 'resume'):
                 self.checkpoint()
             else:
@@ -576,7 +580,7 @@ class Worker:
                     try:
                         job = self.api.request('POST', 'claim', {'capabilities': ['stand-template-v1', 'stand-template-v1-delete',
                             'stand-template-v1-liveness', 'stand-template-v1-control', 'stand-template-v1-power',
-                            'stand-template-v1-pause', 'stand-template-v1-data',
+                            'stand-template-v1-power-v2', 'stand-template-v1-pause', 'stand-template-v1-data',
                             backup_inputs.INPUTS_CAPABILITY], 'host_id': self.config['host_id']})
                     except LeaseLost:
                         if once:

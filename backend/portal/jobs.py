@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import yaml
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AliasChoices, AliasPath, BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
@@ -19,7 +19,8 @@ from .models import ApiToken, Job, JobLog, Project, StandBuild, StandInstance
 from .permissions import JOB_CANCEL_ANY, JOB_CANCEL_OWN, RUN_CREATE, RUN_DESTRUCTIVE
 from .registry import RegistryError, load_registry
 from .stand_contract import DATA_CAPABILITY, INPUTS_CAPABILITY, LIVENESS_CAPABILITY, LIVENESS_STAGE
-from .stand_power_state import PAUSE_ACTIONS, PAUSE_CAPABILITY, POWER_ACTIONS, POWER_CAPABILITY, POWER_FROM, latest_power_job, legacy_state
+from .stand_power_state import (LEGACY_POWER_CAPABILITY, PAUSE_ACTIONS, PAUSE_CAPABILITY, POWER_ACTIONS,
+                                POWER_CAPABILITY, POWER_FROM, POWER_UPGRADE_REQUIRED, latest_power_job, legacy_state)
 from .stands import _project, deleting_stands, ensure_project, lock_key, locks, product_on, require_executor
 from .test_catalog import suite_metadata, test_catalog
 
@@ -127,6 +128,8 @@ class JobOut(BaseModel):
     run_id: str | None
     message: str | None
     cancel_requested: bool
+    recovery_job_id: int | None = Field(
+        default=None, validation_alias=AliasChoices("recovery_job_id", AliasPath("spec", "recovery_job_id")))
 
     @field_validator("created", "started", "finished")
     @classmethod
@@ -667,7 +670,7 @@ def _claim(data, response, principal, session, parent_id=None):
         ApiToken.role == AGENT, ApiToken.active.is_(True)))
     bound_host = token.stand_host if token and token.stand_host == data.host_id else None
     if bound_host and set(data.capabilities) & {"stand-template-v1", "stand-template-v1-delete", "stand-template-v1-control",
-            POWER_CAPABILITY, PAUSE_CAPABILITY, LIVENESS_CAPABILITY, DATA_CAPABILITY, INPUTS_CAPABILITY}:
+            POWER_CAPABILITY, LEGACY_POWER_CAPABILITY, PAUSE_CAPABILITY, LIVENESS_CAPABILITY, DATA_CAPABILITY, INPUTS_CAPABILITY}:
         token.last_seen = now()
     projects = registry.projects
     key = lambda job: lock_key(projects.get(job.project), job)  # noqa: E731
@@ -755,7 +758,10 @@ def _claim(data, response, principal, session, parent_id=None):
                 job.status, job.finished = "cancelled", now()
                 job.message = "родительский прогон завершён или отменён"
                 continue
-        if required_capability(project, job) not in data.capabilities:
+        capability = required_capability(project, job)
+        if capability not in data.capabilities:
+            if capability == POWER_CAPABILITY and LEGACY_POWER_CAPABILITY in data.capabilities:
+                job.message = POWER_UPGRADE_REQUIRED
             continue
         if job.kind == "stand-build":
             template = (job.spec or {}).get("template", {})
@@ -858,14 +864,16 @@ def finish_job(job_id: int, data: FinishIn, principal: Principal = Depends(agent
         from .stand_control import require_control_agent
 
         require_control_agent(session, job, principal)
-    if data.status not in ("done", "failed", "cancelled"):
+    recovery = data.status == "needs_rebuild" and job.kind == "stand-control" and job.spec.get("action") == "start"
+    if not recovery and data.status not in ("done", "failed", "cancelled"):
         raise HTTPException(422, "неизвестный итог")
     parent = session.get(Job, job.parent_job_id) if job.parent_job_id is not None else None
     cancelled = job.cancel_requested or (job.parent_job_id is not None and (
         parent is None or parent.status != "running" or parent.cancel_requested))
     # A confirmed physical power operation remains authoritative after late cancellation.
     power = job.kind in ("stand-control", "stand") and (job.spec or {}).get("action") in POWER_ACTIONS
-    job.status = data.status if power and data.status == "done" else "cancelled" if cancelled else data.status
+    outcome = "done" if recovery else data.status
+    job.status = outcome if power and data.status == "done" else "cancelled" if cancelled else outcome
     if job.status == "done":
         from .models import DataOperation
 
@@ -879,7 +887,16 @@ def finish_job(job_id: int, data: FinishIn, principal: Principal = Depends(agent
     job.message = (None if job.status == "done" else "операция с данными " + job.status) if (
         job.spec or {}).get("data_operation") else data.message
     job.finished = now()
-    if power and job.kind == "stand-control":
+    if recovery and job.status == "done":
+        from .stand_execution import queue_rebuild
+
+        instance = session.get(StandInstance, job.target)
+        rebuild = queue_rebuild(session, _project(session, job.project), instance,
+                                job.spec["expected_build_id"], job.created_by)
+        session.flush()
+        job.spec = {**job.spec, "recovery_job_id": rebuild.id}
+        job.message = f"Данные в памяти очищены. Запланировано восстановление из исходной сборки, задача №{rebuild.id}."
+    elif power and job.kind == "stand-control":
         from .stand_control import finish_power
 
         finish_power(session, job)

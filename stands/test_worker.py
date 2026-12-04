@@ -259,7 +259,7 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(self.worker.run(once=True), 0)
         self.assertEqual(self.api.calls[0][2], {'capabilities': ['stand-template-v1', 'stand-template-v1-delete',
             'stand-template-v1-liveness', 'stand-template-v1-control', 'stand-template-v1-power',
-            'stand-template-v1-pause', 'stand-template-v1-data', 'stand-template-v1-inputs'],
+            'stand-template-v1-power-v2', 'stand-template-v1-pause', 'stand-template-v1-data', 'stand-template-v1-inputs'],
             'host_id': 'local'})
         self.assertFalse((self.config['work_root'] / 'status.json').exists())
         self.assertTrue((self.config['work_root'] / '.worker.lock').exists())

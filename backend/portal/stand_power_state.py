@@ -15,7 +15,9 @@ POWER_FROM = {
 }
 POWER_ACTIONS = tuple(POWER_FROM)
 PAUSE_ACTIONS = ("pause", "resume")
-POWER_CAPABILITY = "stand-template-v1-power"
+LEGACY_POWER_CAPABILITY = "stand-template-v1-power"
+POWER_CAPABILITY = "stand-template-v1-power-v2"
+POWER_UPGRADE_REQUIRED = "Запуск или остановка ожидают обновленного исполнителя стендов на этом хосте."
 PAUSE_CAPABILITY = "stand-template-v1-pause"
 OBSERVATION_TTL = timedelta(seconds=60)
 
@@ -39,10 +41,32 @@ def legacy_state(stand, *, now=None):
         return None
 
 
-def power_fields(job):
-    return {"power_job_id": job.id if job else None, "power_status": job.status if job else None,
-            "power_action": (job.spec or {}).get("action") if job else None,
-            "power_message": job.message if job else None}
+def latest_build_job(session, project, stand):
+    return session.scalar(select(Job).where(Job.project == project, Job.target == stand,
+        Job.kind == "stand-build").order_by(Job.id.desc()).limit(1))
+
+
+def power_fields(session, job, *, build_job=None):
+    spec = (job.spec or {}) if job else {}
+    action = spec.get("action")
+    current = job
+    recovery_id = spec.get("recovery_job_id")
+    if action == "start" and job.status == "done" and type(recovery_id) is int and recovery_id > job.id:
+        latest = build_job or latest_build_job(session, job.project, job.target)
+        if (latest and latest.id == recovery_id and latest.kind == "stand-build"
+                and latest.project == job.project and latest.target == job.target):
+            current = latest
+    status = current.status if current else None
+    message = current.message if current and status != "done" else None
+    if current is not job:
+        if status in ("queued", "running"):
+            message = "Восстановление из исходной сборки."
+        elif status == "failed":
+            message = message or "Не удалось восстановить стенд после запуска."
+        elif status == "cancelled":
+            message = message or "Восстановление стенда отменено."
+    return {"power_job_id": current.id if current else None, "power_status": status,
+            "power_action": action, "power_message": message}
 
 
 def latest_power_job(session, project, stand, kind):

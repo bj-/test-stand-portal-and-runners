@@ -30,10 +30,10 @@ export function StandPower({ project, stand, me, disabled = false, onRefresh, on
     let timer = 0;
     async function tick() {
       try {
-        const job = await getJson<{ status: string }>(`/api/jobs/${jobId}`);
+        const job = await getJson<{ status: string; recovery_job_id?: number | null }>(`/api/jobs/${jobId}`);
         if (!alive) return;
         if (!ACTIVE.has(job.status)) {
-          setQueued(null);
+          setQueued(job.recovery_job_id ?? null);
           callbacks.current.onRefresh();
           return;
         }
@@ -85,7 +85,9 @@ export function StandPower({ project, stand, me, disabled = false, onRefresh, on
     {error && <span className="stand-power-error" role="alert">{error}</span>}
     {stand.power_message && <span className="sub">{stand.power_message}</span>}
     {confirmStop && createPortal(<ConfirmDialog title={`Остановить стенд «${stand.title}»?`} danger confirmLabel="Остановить стенд"
-      info={{ what: ["Остановить сервисы стенда, сохранив постоянные данные и сборку."], risks: ["Стенд будет недоступен до запуска. Текущие запросы могут прерваться."] }}
+      info={{ what: ["Остановить все контейнеры стенда, сохранив постоянные данные и сборку."],
+        risks: ["Стенд будет недоступен до запуска. Текущие запросы могут прерваться.",
+          "Если база хранится в памяти, изменения после сборки будут потеряны. Следующий запуск восстановит исходные данные."] }}
       onConfirm={() => change("stop")} onClose={() => setConfirmStop(false)} />, document.body)}
   </span>;
 }

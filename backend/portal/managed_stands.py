@@ -658,11 +658,6 @@ def _prepare(session: Session, code: str, body: InstanceIn, principal: Principal
     return project, template, selected, parameters, host, observed, mapping, allocations
 
 
-def _latest_job(session, instance):
-    return session.scalar(select(Job).where(Job.project == instance.project, Job.kind == "stand-build",
-                                           Job.target == instance.id).order_by(Job.id.desc()).limit(1))
-
-
 def executor_available(session, host):
     return session.scalar(select(ApiToken.name).where(ApiToken.role == "agent", ApiToken.active.is_(True),
         ApiToken.stand_host == host, ApiToken.last_seen >= now() - timedelta(seconds=60)).limit(1)) is not None
@@ -694,10 +689,10 @@ def _queue_deletion(session, row, *, created_by, title):
 
 def _instance_out(session, row, principal=None):
     from .stand_control import power_job
-    from .stand_power_state import power_fields
+    from .stand_power_state import latest_build_job, power_fields
 
-    job = _latest_job(session, row)
-    power = power_job(session, row)
+    job = latest_build_job(session, row.project, row.id)
+    power = power_fields(session, power_job(session, row), build_job=job)
     deletion = _deletion_job(session, row)
     record = session.get(StandTemplate, (row.project, row.template_key, row.template_version))
     deleting = deletion is not None and deletion.status in ("queued", "running")
@@ -716,7 +711,7 @@ def _instance_out(session, row, principal=None):
             "deletion_job_id": deletion.id if deletion else None,
             "deletion_status": deletion.status if deletion else None,
             "deletion_message": deletion.message if deletion else None,
-            **power_fields(power),
+            **power,
             "deleted_at": row.deleted_at.replace(tzinfo=UTC) if row.deleted_at else None,
             "can_delete": bool(principal and not row.deleted_at and not deleting and
                                (principal.role == ADMIN or principal.name == row.owner_login)),

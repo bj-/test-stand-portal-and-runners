@@ -24,6 +24,17 @@ class ControlTests(unittest.TestCase):
         self.template['lifecycle']['deploy'][0]['argv'] = ['docker', 'compose', 'up', '-d', 'api']
         self.write_snapshot()
         deletion_fixtures.DeletionTests.prepare(self)
+        self.containers[0]['State'] = {'Status': 'running', 'Health': {'Status': 'healthy'}}
+
+    def add_container(self, char, service, status, *, one_off=False):
+        container = copy.deepcopy(self.containers[0])
+        container['Id'] = char * 64
+        container['Config']['Labels']['com.docker.compose.service'] = service
+        container['Config']['Labels']['com.docker.compose.oneoff'] = str(one_off).lower()
+        container['Mounts'] = []
+        container['State']['Status'] = status
+        self.containers.append(container)
+        return container
 
     def call(self, argv, log, *, capture=False, capture_stderr=False):
         if argv[:3] == ['docker', 'container', 'inspect']:
@@ -39,16 +50,26 @@ class ControlTests(unittest.TestCase):
             if getattr(self, 'freeze_failure', False):
                 raise runtime.CommandFailed('synthetic partial Docker failure')
             return ''
-        if argv[:2] == ['docker', 'compose'] and any(action in argv for action in ('start', 'stop')):
+        if argv[:3] == ['docker', 'container', 'stop']:
             self.resource_calls.append(argv)
-            action = 'start' if 'start' in argv else 'stop'
-            targets = argv[argv.index(action) + 1:]
+            for container in self.containers[:]:
+                if container['Id'] in argv[3:] and not getattr(self, 'stop_stuck', False):
+                    if runtime.one_off(container):
+                        self.containers.remove(container)
+                    else:
+                        container['State']['Status'] = 'exited'
+            if getattr(self, 'stop_failure', False):
+                raise runtime.CommandFailed('synthetic partial stop failure')
+            return ''
+        if argv[:2] == ['docker', 'compose'] and 'start' in argv:
+            self.resource_calls.append(argv)
+            targets = argv[argv.index('start') + 1:]
             config = stand.read_json(argv[argv.index('--file') + 1])
             self.assertEqual(set(config['services']), set(targets))
             self.assertTrue(all(set((service.get('depends_on') or {})).issubset(targets) for service in config['services'].values()))
             for container in self.containers:
-                if container['Config']['Labels']['com.docker.compose.service'] in targets:
-                    container['State'] = {'Status': 'running' if action == 'start' or getattr(self, 'stop_stuck', False) else 'exited',
+                if not runtime.one_off(container) and runtime.service_name(container) in targets:
+                    container['State'] = {'Status': 'running',
                         'Health': {'Status': 'starting' if getattr(self, 'unready', False) else 'healthy'}}
             return ''
         if argv[:3] == ['docker', 'container', 'restart']:
@@ -77,12 +98,7 @@ class ControlTests(unittest.TestCase):
         self.prepare()
         self.containers[0]['State'] = {'Status': 'running', 'Health': {'Status': 'unhealthy'}}
         for char, service, status in [('b', 'database', 'running'), ('c', 'init', 'exited'), ('d', 'runner', 'exited')]:
-            container = copy.deepcopy(self.containers[0])
-            container['Id'] = char * 64
-            container['Config']['Labels']['com.docker.compose.service'] = service
-            container['Mounts'] = []
-            container['State']['Status'] = status
-            self.containers.append(container)
+            self.add_container(char, service, status)
 
     def freeze_calls(self):
         return [argv for argv in self.resource_calls if argv[:3] in
@@ -198,24 +214,31 @@ class ControlTests(unittest.TestCase):
         self.assertFalse(any('down' in argv or 'up' in argv for argv in self.resource_calls))
         self.assertNotIn('secret', json.dumps(result))
 
-    def test_power_uses_compose_only_runtime_services_preserves_inputs_ports_and_history(self):
-        self.config_mutation = lambda config: config['services']['api'].update(
-            depends_on={'runner': {'condition': 'service_completed_successfully'}})
+    def test_power_stops_owned_ids_and_starts_only_runtime_services_from_all_stages(self):
+        self.template['profiles']['laptop']['services'].append('app')
+        self.template['lifecycle']['healthcheck'][0]['argv'] = [
+            'docker', 'compose', 'up', '--wait', '--wait-timeout', '60', 'app']
+        def config_with_app(config):
+            config['services']['api']['depends_on'] = {'runner': {'condition': 'service_completed_successfully'}}
+            config['services']['app'] = {'image': 'app:fixture'}
+        self.config_mutation = config_with_app
         self.prepare()
-        setup = copy.deepcopy(self.containers[0])
-        setup['Id'] = 'b' * 64
-        setup['Config']['Labels']['com.docker.compose.service'] = 'runner'
-        setup['State'] = {'Status': 'exited'}
-        self.containers.append(setup)
+        setup = self.add_container('b', 'runner', 'exited')
+        self.add_container('c', 'app', 'running')
+        self.add_container('d', 'runner', 'running', one_off=True)
+        self.add_container('e', 'abandoned', 'paused')
         original = {name: (self.root / name).read_bytes() for name in ('snapshot.json', 'execution.json', '.worker-identity.json', 'runtime.effective.json')}
-        self.assertEqual(self.control('stop')['services'], [{'service': 'api', 'state': 'exited', 'health': 'healthy'}])
-        self.assertEqual(self.control('start')['services'], [{'service': 'api', 'state': 'running', 'health': 'healthy'}])
-        power = [argv for argv in self.resource_calls if argv[:2] == ['docker', 'compose']]
-        power = [argv for argv in power if 'start' in argv or 'stop' in argv]
-        self.assertEqual([argv[-2:] for argv in power], [['stop', 'api'], ['start', 'api']])
-        for argv in power:
-            self.assertEqual(argv[argv.index('--project-directory') + 1], str(self.root))
-            self.assertTrue(Path(argv[argv.index('--file') + 1]).name.startswith('runtime.power-'))
+        stopped = self.control('stop')['services']
+        self.assertEqual({item['service'] for item in stopped}, {'api', 'runner', 'app', 'abandoned'})
+        self.assertTrue(all(item['state'] == 'exited' for item in stopped))
+        self.assertIn(['docker', 'container', 'stop', *[x * 64 for x in 'acde']], self.resource_calls)
+        self.assertIn(['docker', 'container', 'unpause', 'e' * 64], self.resource_calls)
+        self.assertEqual(self.control('start')['services'], [
+            {'service': service, 'state': 'running', 'health': 'healthy'} for service in ('api', 'app')])
+        start, = [argv for argv in self.resource_calls if argv[:2] == ['docker', 'compose'] and 'start' in argv]
+        self.assertEqual(start[-3:], ['start', 'api', 'app'])
+        self.assertEqual(start[start.index('--project-directory') + 1], str(self.root))
+        self.assertTrue(Path(start[start.index('--file') + 1]).name.startswith('runtime.power-'))
         self.assertEqual(setup['State']['Status'], 'exited')
         self.assertTrue(self.volumes)
         self.assertEqual(original, {name: (self.root / name).read_bytes() for name in original})
@@ -232,10 +255,14 @@ class ControlTests(unittest.TestCase):
                 with self.assertRaisesRegex(stand.StandError, 'ownership mismatch'):
                     self.control(action)
                 runtime.atomic_json(self.root / '.worker-identity.json', self.identity)
-                containers, self.containers = self.containers, []
-                with self.assertRaisesRegex(stand.StandError, 'missing'):
-                    self.control(action)
-                self.containers = containers
+        containers, self.containers = self.containers, []
+        with self.assertRaisesRegex(stand.StandError, 'missing'):
+            self.control('start')
+        self.assertEqual(self.control('stop'), {'services': []})
+        self.containers = containers
+        containers[0]['Config']['Labels']['com.docker.compose.project.config_files'] = str(self.root / 'foreign.json')
+        with self.assertRaisesRegex(stand.StandError, 'path mismatch'):
+            self.control('stop')
         self.assertFalse(any('start' in argv or 'stop' in argv for argv in self.resource_calls))
         self.assertTrue(self.volumes)
 
@@ -251,14 +278,47 @@ class ControlTests(unittest.TestCase):
         self.assertEqual((self.root / 'execution.json').read_bytes(), saved)
         self.assertTrue(self.volumes)
 
-    def test_restart_targets_skip_setup_container_and_external_smoke_runner(self):
+    def test_stop_checks_the_whole_group_again_and_confirms_even_after_a_command_error(self):
+        self.prepare()
+        self.stop_failure = True
+        self.assertEqual(self.control('stop')['services'][0]['state'], 'exited')
+        self.containers[0]['State']['Status'] = 'running'
+        def late_container(argv, log, **kwargs):
+            value = self.call(argv, log, **kwargs)
+            if argv[:3] == ['docker', 'container', 'stop']:
+                self.add_container('b', 'abandoned', 'running')
+            return value
+        self.stop_failure = False
+        with mock.patch.object(runtime.Executor, 'call', side_effect=late_container):
+            with self.assertRaisesRegex(stand.StandError, 'stop did not reach'):
+                runtime.control(self.root, stand_id='one', project='DEMO', target_host='local',
+                                action='stop', timeout=0.02)
+        self.assertEqual(self.control('stop')['services'][1]['state'], 'exited')
+
+    def test_cold_tmpfs_start_requires_rebuild_but_a_live_mount_keeps_normal_start(self):
+        def volatile(config):
+            config['volumes']['data'].update(
+                driver='local', driver_opts={'type': 'tmpfs', 'device': 'tmpfs', 'o': 'size=8m,mode=0750'})
+        self.config_mutation = volatile
+        self.prepare()
+        self.assertEqual(self.control('start')['services'][0]['state'], 'running')
+        self.control('stop')
+        old_calls = len(self.resource_calls)
+        self.assertEqual(self.control('start'), {'rebuild_required': True})
+        self.assertFalse(any('start' in argv or 'up' in argv for argv in self.resource_calls[old_calls:]))
+
+    def test_runtime_targets_include_healthcheck_and_run_dependencies_but_not_tools_or_option_values(self):
         services = {'api': {'depends_on': {'init': {'condition': 'service_completed_successfully'},
                                           'db': {'condition': 'service_healthy'}}},
-                    'init': {}, 'db': {}, 'smoke': {}}
-        template = {'lifecycle': {'deploy': [{'argv': ['docker', 'compose', 'up', '-d', 'api', 'init']}]},
+                    'init': {}, 'db': {}, 'app': {}, '60': {},
+                    'smoke': {'depends_on': {'cache': {'condition': 'service_started'}}}, 'cache': {}}
+        template = {'lifecycle': {
+                    'deploy': [{'argv': ['docker', 'compose', 'up', '-d', 'api', 'init']}],
+                    'healthcheck': [{'argv': ['docker', 'compose', 'up', '--wait', '--wait-timeout', '60', 'app']}],
+                    'smoke': [{'argv': ['docker', 'compose', 'run', 'smoke', '60']}]},
                     'output_bindings': {'baseUrl': {'service': 'api'}}}
-        self.assertEqual(runtime.restart_targets(template, {'services': services}, list(services)),
-                         ({'api', 'db'}, {'init'}))
+        self.assertEqual(runtime.runtime_targets(template, {'services': services}, list(services)),
+                         ({'api', 'db', 'app', 'cache'}, {'init'}))
 
     def test_status_and_logs_are_read_only_tail_is_fixed(self):
         self.prepare()
@@ -514,6 +574,19 @@ class WorkerControlTests(unittest.TestCase):
                 with mock.patch.object(runtime, 'control') as control:
                     self.assertEqual(self.worker.job(job), 2)
                 control.assert_not_called()
+
+    def test_cold_start_requests_recovery_only_if_not_cancelled(self):
+        job = self.power_job('start')
+        with mock.patch.object(runtime, 'control', return_value={'rebuild_required': True}):
+            self.assertEqual(self.worker.job(job), 0)
+        self.assertEqual(self.finishes()[-1], {'status': 'needs_rebuild'})
+
+        def cancelled(*args, **kwargs):
+            self.worker.cancelled = True
+            return {'rebuild_required': True}
+        with mock.patch.object(runtime, 'control', side_effect=cancelled):
+            self.assertEqual(self.worker.job(job), 2)
+        self.assertEqual(self.finishes()[-1]['status'], 'cancelled')
 
     def test_power_late_cancel_keeps_confirmed_result_but_lease_loss_never_finishes(self):
         def confirmed(*args, **kwargs):

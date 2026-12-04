@@ -421,7 +421,7 @@ def effective_config(config, root, selected, project, template, ports, resources
     return value
 
 
-def normalize(command, stage, selected):
+def compose_command(command, stage, selected):
     argv = command["argv"]
     if argv[:2] != ["docker", "compose"] or len(argv) < 3:
         stand.fail("runtime: lifecycle supports only docker compose argv; host commands/global overrides are forbidden")
@@ -460,7 +460,7 @@ def normalize(command, stage, selected):
                     options.append("--rm")
                 if stage == "liveness" and "--no-deps" not in options:
                     options.append("--no-deps")
-                return [operation, *options, arg, *tail]
+                return operation, options, targets, tail
         index += 1
     if operation == "run":
         stand.fail("runtime: compose run requires a selected service")
@@ -468,7 +468,12 @@ def normalize(command, stage, selected):
         stand.fail("runtime: healthcheck up must use --wait; ps is not a readiness check")
     if operation == "up" and not ({"-d", "--detach", "--wait"} & set(options)):
         stand.fail("runtime: compose up must be detached or --wait")
-    return [operation, *options, *(targets or selected)]
+    return operation, options, targets or selected, []
+
+
+def normalize(command, stage, selected):
+    operation, options, targets, tail = compose_command(command, stage, selected)
+    return [operation, *options, *targets, *tail]
 
 
 def existing_state(root, snapshot):
@@ -747,18 +752,18 @@ def stop(workspace, timeout=900):
             raise
 
 
-def deletion_resources(executor, config, compose, project, log):
-    """Refuse same-name foreign resources before Compose can remove anything."""
+def owned_containers(executor, compose, project, log):
     label = "com.docker.compose.project"
     ids = executor.call(["docker", "ps", "-aq", "--no-trunc", "--filter", f"label={label}={project}"], log, capture=True).split()
+    if any(not re.fullmatch(r"[a-f0-9]{64}", ident) for ident in ids):
+        stand.fail("runtime: invalid container identity")
     containers = json_output(executor.call(["docker", "container", "inspect", *ids], log, capture=True), "container inspect") if ids else []
     if (not isinstance(containers, list) or len(containers) != len(ids)
+            or any(not isinstance(container, dict) for container in containers)
             or {container.get("Id") for container in containers} != set(ids)):
         stand.fail("runtime: incomplete container ownership inspection")
     files = [str(Path(compose[index + 1]).resolve()) for index, arg in enumerate(compose[:-1]) if arg == "--file"]
     directory = str(Path(compose[compose.index("--project-directory") + 1]).resolve())
-    volume_keys = {f"{project}_{key}": key for key in config.get("volumes", {})}
-    used_volumes = set(volume_keys)
     for container in containers:
         labels = (container.get("Config") or {}).get("Labels") or {}
         actual_files = labels.get("com.docker.compose.project.config_files", "").split(",")
@@ -766,6 +771,17 @@ def deletion_resources(executor, config, compose, project, log):
                 or [str(Path(path).resolve()) for path in actual_files] != files
                 or str(Path(labels.get("com.docker.compose.project.working_dir", "")).resolve()) != directory):
             stand.fail("runtime: container ownership/configuration path mismatch")
+    return containers
+
+
+def deletion_resources(executor, config, compose, project, log):
+    """Refuse same-name foreign resources before Compose can remove anything."""
+    label = "com.docker.compose.project"
+    containers = owned_containers(executor, compose, project, log)
+    ids = {container["Id"] for container in containers}
+    volume_keys = {f"{project}_{key}": key for key in config.get("volumes", {})}
+    used_volumes = set(volume_keys)
+    for container in containers:
         for mount in container.get("Mounts") or []:
             if mount.get("Type") == "volume":
                 name = mount.get("Name", "")
@@ -804,25 +820,31 @@ def deletion_resources(executor, config, compose, project, log):
     return containers
 
 
-def restart_targets(template, config, selected):
+def runtime_targets(template, config, selected):
     services = config["services"]
-    deployed = set()
+    deployed = {binding["service"] for binding in template["output_bindings"].values()}
     initializers = set()
-    for command in template["lifecycle"]["deploy"]:
-        argv = normalize(command, "deploy", selected)
-        targets = set(argv) & set(selected)
-        if "--no-deps" not in argv:
+    for stage in ("deploy", "migrate", "seed", "healthcheck", "smoke"):
+        for command in template["lifecycle"].get(stage, ()):
+            operation, options, targets, _ = compose_command(command, stage, selected)
+            if operation == "up":
+                deployed.update(targets)
+            # `run` itself is a one-off, but without --no-deps it can start
+            # regular containers. Probe commands always use --no-deps.
+            if "--no-deps" in options:
+                continue
+            visited = set(targets)
             pending = list(targets)
             while pending:
                 name = pending.pop()
-                for dependency, options in (services[name].get("depends_on") or {}).items():
-                    if options.get("condition") == "service_completed_successfully":
+                for dependency, edge in (services[name].get("depends_on") or {}).items():
+                    if edge.get("condition") == "service_completed_successfully":
                         initializers.add(dependency)
-                    if options.get("required", True) and dependency not in targets:
-                        targets.add(dependency)
-                        pending.append(dependency)
-        deployed.update(targets)
-    deployed.update(binding["service"] for binding in template["output_bindings"].values())
+                    if edge.get("required", True):
+                        deployed.add(dependency)
+                        if dependency not in visited:
+                            visited.add(dependency)
+                            pending.append(dependency)
     return deployed - initializers, initializers
 
 
@@ -856,6 +878,27 @@ def inspected_control(executor, owned, log, label):
     return containers
 
 
+def service_name(container):
+    return container["Config"]["Labels"]["com.docker.compose.service"]
+
+
+def one_off(container):
+    value = container["Config"]["Labels"].get("com.docker.compose.oneoff", "false")
+    return str(value).lower() != "false"
+
+
+def container_state(container):
+    return (container.get("State") or {}).get("Status")
+
+
+def runtime_containers(containers, required):
+    owned = {container["Id"]: service_name(container)
+             for container in containers if not one_off(container) and service_name(container) in required}
+    if not required or set(owned.values()) != required or len(owned) != len(required):
+        stand.fail("runtime: required deployed containers are missing or duplicated")
+    return owned
+
+
 def freeze_containers(executor, containers, required, action, log):
     targets = [container for container in containers
                if container["Config"]["Labels"]["com.docker.compose.service"] in required]
@@ -885,24 +928,63 @@ def freeze_containers(executor, containers, required, action, log):
     return inspected
 
 
-def unpause_for_deletion(executor, containers, log):
+def unpause_containers(executor, containers, log, action):
     owned = {container["Id"]: container["Config"]["Labels"]["com.docker.compose.service"]
              for container in containers if (container.get("State") or {}).get("Status") == "paused"}
     if not owned:
         return
-    if any(not re.fullmatch(r"[a-f0-9]{64}", str(ident)) for ident in owned):
-        stand.fail("runtime: invalid paused container identity")
     executor.checkpoint()
     failure = None
     try:
         executor.call(["docker", "container", "unpause", *owned], log, capture=True)
     except CommandFailed as error:
         failure = error
-    inspected = inspected_control(executor, owned, log, "delete unpause status")
+    inspected = inspected_control(executor, owned, log, action + " unpause status")
     if any((container.get("State") or {}).get("Status") != "running" for container in inspected):
         if failure:
             raise failure
-        stand.fail("runtime: paused containers did not resume before deletion")
+        stand.fail("runtime: paused containers did not resume before " + action)
+
+
+INACTIVE_STATES = ("exited", "created", "dead")
+
+
+def stop_owned_containers(executor, containers, compose, project, log):
+    # Stop everything proven to belong to this workspace, including a leftover
+    # one-off or a service not listed in the current startup plan.
+    executor.checkpoint()
+    unpause_containers(executor, containers, log, "stop")
+    ids = [container["Id"] for container in containers
+           if container_state(container) not in (*INACTIVE_STATES, "removing")]
+    failure = None
+    if ids:
+        try:
+            executor.call(["docker", "container", "stop", *ids], log, capture=True)
+        except CommandFailed as error:
+            failure = error
+    while True:
+        executor.checkpoint()
+        if time.monotonic() >= executor.deadline:
+            stand.fail("runtime: stop did not reach the requested state")
+        current = owned_containers(executor, compose, project, log)
+        if all(container_state(container) in INACTIVE_STATES for container in current):
+            return current
+        if failure:
+            raise failure
+        time.sleep(0.1)
+
+
+def cold_start_requires_rebuild(template, config, project, containers, required):
+    if not any(template["lifecycle"].get(stage) for stage in ("migrate", "seed")) and "backup_restore" not in template:
+        return False
+    volatile = {key for key, volume in (config.get("volumes") or {}).items() if local_tmpfs(volume.get("driver_opts"))}
+    needed = {mount["source"] for service in required for mount in config["services"][service].get("volumes") or []
+              if mount["type"] == "volume" and mount.get("source") in volatile}
+    live = {mount.get("Name") for container in containers if container_state(container) in ("running", "paused")
+            for mount in container.get("Mounts") or [] if mount.get("Type") == "volume"}
+    # The local driver drops each tmpfs on last unmount. Do not publish a
+    # half-initialized application or bypass the frozen restore/seed inputs.
+    return any(f"{project}_{key}" not in live for key in needed)
 
 
 def control(workspace, *, stand_id, project, target_host, action, timeout=900, cancel=None):
@@ -945,13 +1027,11 @@ def control(workspace, *, stand_id, project, target_host, action, timeout=900, c
         executor = Executor(root, environment(root, snapshot), timeout, cancel=cancel or (lambda: False))
         executor.docker_check(log)
         compose = prefix(root, effective_path, state["project_name"])
-        containers = deletion_resources(executor, effective, compose, state["project_name"], log)
-        for container in containers:
-            labels = (container.get("Config") or {}).get("Labels") or {}
-            if (labels.get("com.docker.compose.service") not in selected
-                    or str(labels.get("com.docker.compose.oneoff", "false")).lower() != "false"
-                    or not re.fullmatch(r"[a-f0-9]{64}", str(container.get("Id", "")))):
-                stand.fail("runtime: stand control found an unexpected container")
+        project_name = state["project_name"]
+        containers = deletion_resources(executor, effective, compose, project_name, log)
+        if action not in ("start", "stop") and any(
+                service_name(container) not in selected or one_off(container) for container in containers):
+            stand.fail("runtime: stand control found an unexpected container")
         if action == "logs":
             logs = []
             for container in containers:
@@ -965,43 +1045,34 @@ def control(workspace, *, stand_id, project, target_host, action, timeout=900, c
                 logs.append((service, value))
             return {"logs": logs}
         if action in ("pause", "resume"):
-            required, _ = restart_targets(snapshot["template"], effective, selected)
+            required, _ = runtime_targets(snapshot["template"], effective, selected)
             containers = freeze_containers(executor, containers, required, action, log)
-        if action in ("start", "stop"):
-            required, _ = restart_targets(snapshot["template"], effective, selected)
-            owned = {container["Id"]: container["Config"]["Labels"]["com.docker.compose.service"]
-                     for container in containers if container["Config"]["Labels"]["com.docker.compose.service"] in required}
-            if not required or not required.issubset(owned.values()):
-                stand.fail("runtime: required deployed containers are missing")
-            # Explicit runtime services keep initializers and smoke runners stopped.
-            # start/stop retain the inspected containers, images, ports and volumes.
+        if action == "stop":
+            containers = stop_owned_containers(executor, containers, compose, project_name, log)
+        if action == "start":
+            required, _ = runtime_targets(snapshot["template"], effective, selected)
+            owned = runtime_containers(containers, required)
             executor.checkpoint()
-            with power_compose(root, effective, state["project_name"], required, fixed, address) as power:
-                executor.call([*power, action, *sorted(required)], log, capture=True)
+            if cold_start_requires_rebuild(snapshot["template"], effective, project_name, containers, required):
+                return {"rebuild_required": True}
+            with power_compose(root, effective, project_name, required, fixed, address) as power:
+                executor.call([*power, "start", *sorted(required)], log, capture=True)
             while True:
                 executor.checkpoint()
                 if time.monotonic() >= executor.deadline:
                     stand.fail("runtime: power operation did not reach the requested state")
-                inspected = json_output(executor.call(["docker", "container", "inspect", *owned], log, capture=True), "power status")
-                if (not isinstance(inspected, list) or len(inspected) != len(owned)
-                        or {container.get("Id") for container in inspected} != set(owned)
-                        or any(((container.get("Config") or {}).get("Labels") or {}).get("com.docker.compose.service")
-                               != owned.get(container.get("Id")) for container in inspected)):
-                    stand.fail("runtime: incomplete power readiness inspection")
-                if all(((container.get("State") or {}).get("Status") == "running"
-                        and ((container.get("State") or {}).get("Health") or {}).get("Status", "healthy") == "healthy")
-                       if action == "start" else (container.get("State") or {}).get("Status") in ("exited", "created")
+                inspected = inspected_control(executor, owned, log, "power readiness")
+                if all(container_state(container) == "running"
+                       and ((container.get("State") or {}).get("Health") or {}).get("Status", "healthy") == "healthy"
                        for container in inspected):
                     containers = inspected
                     break
                 time.sleep(0.1)
         if action == "restart":
             executor.checkpoint()
-            required, initializers = restart_targets(snapshot["template"], effective, selected)
-            owned_services = {container["Id"]: container["Config"]["Labels"]["com.docker.compose.service"] for container in containers}
-            ids = [ident for ident, service in owned_services.items() if service not in initializers]
-            if not ids or not required.issubset(owned_services.values()):
-                stand.fail("runtime: required deployed containers are missing")
+            required, _ = runtime_targets(snapshot["template"], effective, selected)
+            owned = runtime_containers(containers, required)
+            ids = list(owned)
             if any(local_tmpfs(volume.get("driver_opts")) for volume in (effective.get("volumes") or {}).values()):
                 # Do not stop the last consumer of a shared in-memory volume.
                 for ident in ids:
@@ -1012,12 +1083,7 @@ def control(workspace, *, stand_id, project, target_host, action, timeout=900, c
                 executor.checkpoint()
                 if time.monotonic() >= executor.deadline:
                     stand.fail("runtime: restarted containers did not become ready")
-                containers = json_output(executor.call(["docker", "container", "inspect", *ids], log, capture=True), "restart status")
-                if (not isinstance(containers, list) or len(containers) != len(ids)
-                        or {container.get("Id") for container in containers} != set(ids)
-                        or any(((container.get("Config") or {}).get("Labels") or {}).get("com.docker.compose.service")
-                               != owned_services.get(container.get("Id")) for container in containers)):
-                    stand.fail("runtime: incomplete restart readiness inspection")
+                containers = inspected_control(executor, owned, log, "restart readiness")
                 if all((container.get("State") or {}).get("Status") == "running"
                        and ((container.get("State") or {}).get("Health") or {}).get("Status", "healthy") == "healthy"
                        for container in containers):
@@ -1186,7 +1252,7 @@ def delete(workspace, *, stand_id, project, target_host, workspace_required=True
             executor.docker_check(log)
             compose = prefix(root, effective_path, state["project_name"])
             containers = deletion_resources(executor, effective, compose, state["project_name"], log)
-            unpause_for_deletion(executor, containers, log)
+            unpause_containers(executor, containers, log, "deletion")
             executor.call([*compose, "down", "--volumes", "--remove-orphans"], log)
             delete_build_images(executor, effective, state["project_name"], log)
             for path in paths:

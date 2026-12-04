@@ -5,7 +5,7 @@ from sqlalchemy import select
 from .auth import ADMIN, TESTER, USER_ROLES, cookie_user, now
 from .models import Job, StandBuild, StandInstance
 from .permissions import STAND_DIAGNOSTICS, STAND_REBUILD_ANY, STAND_REBUILD_OWN
-from .stand_power_state import POWER_ACTIONS, POWER_CAPABILITY, POWER_FROM, latest_power_job
+from .stand_power_state import POWER_ACTIONS, POWER_CAPABILITY, POWER_FROM, latest_power_job, power_fields
 from .stands import ACTIONS, ActionOut
 
 MANAGED_ACTIONS = ("deploy", "restart", "status", "logs", *POWER_ACTIONS)
@@ -61,7 +61,7 @@ def latest_build(session, code, instance_id):
         StandBuild.stand_id == instance_id).order_by(StandBuild.created.desc(), StandBuild.id.desc()).limit(1))
 
 
-def managed_actions(session, project, stand, principal):
+def managed_actions(session, project, stand, principal, *, power_pending):
     code = project.code
     instance = session.get(StandInstance, stand.name)
     if instance is None or instance.project != code or instance.deleted_at is not None:
@@ -74,8 +74,6 @@ def managed_actions(session, project, stand, principal):
         return []
     browser_owner = principal.is_browser and principal.name == instance.owner_login
     pending = control_pending(session, project, instance)
-    power = power_job(session, instance)
-    power_pending = bool(power and power.status in ("queued", "running"))
     permissions = {name: principal.permits(STAND_DIAGNOSTICS) for name in ("logs", "status")}
     manage = principal.permits(STAND_REBUILD_ANY) or (principal.permits(STAND_REBUILD_OWN) and browser_owner)
     permissions["deploy"] = manage and not power_pending and not instance.paused
@@ -133,8 +131,8 @@ def queue_action(session, project, stand, action, data, principal, request):
                     raise HTTPException(409, "стенд уже ожидает или выполняет другую операцию")
                 metadata = power_metadata(session, instance, action)
             elif action == "restart":
-                power = power_job(session, instance)
-                if instance.status == "stopped" or power and power.status in ("queued", "running"):
+                power = power_fields(session, power_job(session, instance))
+                if instance.status == "stopped" or power["power_status"] in ("queued", "running"):
                     raise HTTPException(409, "стенд остановлен или ожидает запуска либо остановки")
             job = Job(project=project.code, kind="stand-control", status="queued", target=instance.id,
                 title=ACTIONS[action].title + ": " + instance.name,

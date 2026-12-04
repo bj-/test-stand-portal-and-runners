@@ -369,7 +369,8 @@ def stands(code: str, principal: Principal = Depends(require_read(*READERS)), se
         managed = stand.source == "database"
         state = stand.state if managed else legacy_state(stand)
         kind = "stand-control" if managed else "stand"
-        power = latest_power_job(session, code, stand.name, kind)
+        power = power_fields(session, latest_power_job(session, code, stand.name, kind))
+        power_pending = power["power_status"] in ("queued", "running")
         legacy_blocked = not managed and _busy(session, project, stand, include_waiting=True)
         health = _health(stand, info, runs)
         if not managed and stand.power_state_file and state is None:
@@ -382,7 +383,7 @@ def stands(code: str, principal: Principal = Depends(require_read(*READERS)), se
             mode=stand.mode,
             expires=stand.expires,
             can_run=principal.permits(RUN_CREATE) and stand.name not in deleting
-            and state not in ("stopped", "paused") and not (power and power.status in ("queued", "running"))
+            and state not in ("stopped", "paused") and not power_pending
             and (project.can_run_stand(stand) or bool(project.legacy_run_environments(stand))),
             description=stand.description,
             problem=stand.problem,
@@ -396,14 +397,14 @@ def stands(code: str, principal: Principal = Depends(require_read(*READERS)), se
             runs=[RunBrief(id=r.id, env=r.stand_name or "", suite=r.suite, kind=r.kind, started=r.started, tests=r.tests,
                            passed=r.passed, failed=r.failed, errors=r.errors, gate_failed=r.gate_failed) for r in runs],
             params=[ParamOut(name=p.name, title=p.title, default=p.default) for p in stand.params],
-            actions=managed_actions(session, project, stand, principal) if managed else [
+            actions=managed_actions(session, project, stand, principal, power_pending=power_pending) if managed else [
                 ActionOut(name=name, title=action.title, destructive=action.destructive,
                           allowed=_legacy_action_allowed(principal, name) and _legacy_action_available(name, state, legacy_blocked))
                 for name, action in ACTIONS.items() if name in stand.commands
             ],
             busy=_busy(session, project, stand),
             jobs=[StandJob.model_validate(job, from_attributes=True) for job in _stand_jobs(session, code, stand)],
-            **power_fields(power),
+            **power,
         ))
     return result
 
