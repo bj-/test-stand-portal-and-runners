@@ -2,12 +2,11 @@
 
 ## Цель
 
-Единый открытый комплект портала, стендов и исполнителей под Apache-2.0.
-Состав и границы конфигурации описаны в [ADR 0002](decisions/0002-unified-platform.md).
-[Развёртывание](../DEPLOY.md) доступно из одного checkout.
+Портал, стенды и исполнители под Apache-2.0. [ADR 0002](decisions/0002-unified-platform.md) · [Развертывание](../DEPLOY.md).
 
 ## Версия
 
+v0.10.0 - основные наборы и скрытие служебных из формы. [ADR 0013](decisions/0013-curated-run-suites.md).
 v0.9.1 - полная остановка и холодный запуск стендов. [ADR 0012](decisions/0012-stand-power.md).
 v0.9.0 - аналитическое ревью веток, условий, границ и требований в Сводках.
 [Формат и приемка](project-coverage.md) · [ADR 0011](decisions/0011-coverage-review-in-summaries.md).
