@@ -58,6 +58,9 @@ class SuiteOut(BaseModel):
     path: str
     description: str
     destructive: bool
+    title: str | None = None
+    order: int | None = None
+    hidden_from_picker: bool = False
 
 
 class RunBindingOut(BaseModel):
@@ -206,10 +209,17 @@ def _catalog(project: ProjectConfig, deleting: set[str] | None = None) -> Catalo
         root = project.tests / "suites"
         for file in sorted(root.rglob("*.yaml")):
             data = yaml.safe_load(file.read_text(encoding="utf-8")) or {}
+            display = data.get("portal")
+            hidden_from_picker = display is False
+            display = display if isinstance(display, dict) else {}
+            title, order = display.get("title"), display.get("order")
             suites.append(SuiteOut(
                 path=file.relative_to(project.tests).as_posix(),
                 description=data.get("description") or "",
                 destructive=data.get("only") == "destructive",
+                title=title.strip() if isinstance(title, str) and title.strip() else None,
+                order=order if type(order) is int and order >= 0 else None,
+                hidden_from_picker=hidden_from_picker,
             ))
     managed_envs = {env for stand in project.stands if stand.source == "database" for env in stand.environments}
     return CatalogOut(

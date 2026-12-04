@@ -95,7 +95,7 @@ export type PortalUser = {
   password?: string | null;
 };
 
-export type Suite = { path: string; description: string; destructive: boolean };
+export type Suite = { path: string; description: string; destructive: boolean; title?: string | null; order?: number | null; hidden_from_picker?: boolean };
 export type RunStand = { id: string; name: string; status: "ready" | "limited"; bindings: { id: string; title: string }[] };
 export type Catalog = { suites: Suite[]; environments: string[]; legacy_environments?: string[]; legacy_stands?: Record<string, string[]>; run_stands?: RunStand[] };
 export type TestCatalog = { runner: string; ref: string; commit: string | null; gate: string | null; destructive: boolean; items: { id: string; label: string }[] };

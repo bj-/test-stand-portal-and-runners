@@ -30,6 +30,35 @@ export function SuiteTree({ suites, selected, toggleSuite }: {
   selected: string[];
   toggleSuite: (path: string, checked: boolean) => void;
 }) {
+  const curated = useMemo(() => suites.filter((suite) => suite.title).sort((a, b) =>
+    (a.order ?? Infinity) - (b.order ?? Infinity) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)), [suites]);
+  if (!curated.length) return <SuitePathTree suites={suites} selected={selected} toggleSuite={toggleSuite} />;
+  const additional = suites.filter((suite) => !suite.title);
+  return <>
+    <ul className="curated-suites" aria-label="Основные наборы тестов">
+      {curated.map((suite) => {
+        const checked = selected.includes(suite.path);
+        return <li key={suite.path}><label className="check test-option">
+          <input type="checkbox" checked={checked} disabled={!checked && selected.length >= 20} onChange={(e) => toggleSuite(suite.path, e.target.checked)} />
+          <span><strong>{suite.title}{suite.destructive ? " · разрушающий" : ""}</strong>
+            {suite.description && <span className="sub suite-description">{suite.description}</span>}
+            <span className="sub suite-description">{suite.path}</span>
+          </span>
+        </label></li>;
+      })}
+    </ul>
+    {additional.length > 0 && <details className="additional-suites">
+      <summary>Дополнительные наборы <span className="tree-count">{additional.filter((suite) => selected.includes(suite.path)).length}/{additional.length}</span></summary>
+      <SuitePathTree suites={additional} selected={selected} toggleSuite={toggleSuite} />
+    </details>}
+  </>;
+}
+
+function SuitePathTree({ suites, selected, toggleSuite }: {
+  suites: Suite[];
+  selected: string[];
+  toggleSuite: (path: string, checked: boolean) => void;
+}) {
   const { root, keys } = useMemo(() => makeTree(suites), [suites]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const selectedPaths = new Set(selected);
