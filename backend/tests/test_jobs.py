@@ -238,6 +238,59 @@ def test_catalog_lists_suites_and_allowed_environments(web, session):
     assert {s["path"]: s["destructive"] for s in catalog["suites"]} == {SUITE: False, DANGEROUS: True}
 
 
+def test_catalog_includes_optional_portal_display_without_changing_suite_identity(web, session, installation):
+    for path in (SUITE, DANGEROUS):
+        file = installation / "tests" / path
+        data = yaml.safe_load(file.read_text(encoding="utf-8"))
+        data["portal"] = {"title": "  Заказы: основной набор  ", "order": 0}
+        file.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+    response = user(web, session, "ann", "viewer").get("/api/projects/ACME/catalog")
+    assert response.status_code == 200
+    suites = {suite["path"]: suite for suite in response.json()["suites"]}
+    assert suites[SUITE] == {"path": SUITE, "description": "смоук", "destructive": False,
+                             "title": "Заказы: основной набор", "order": 0, "hidden_from_picker": False}
+    assert suites[DANGEROUS]["destructive"] is True
+    assert suites[DANGEROUS]["title"] == "Заказы: основной набор"
+
+
+@pytest.mark.parametrize("display,title,order", [
+    (None, None, None), ([], None, None), ("основной", None, None), (True, None, None),
+    ({}, None, None), ({"title": " \t ", "order": -1}, None, None),
+    ({"title": 42, "order": "1"}, None, None),
+    ({"title": ["имя"], "order": 1.5}, None, None),
+    ({"title": False, "order": True}, None, None),
+    ({"title": "Основной", "order": False}, "Основной", None),
+    ({"title": "Основной"}, "Основной", None),
+    ({"order": 3}, None, 3),
+])
+def test_catalog_ignores_malformed_display_metadata(web, session, installation, display, title, order):
+    file = installation / "tests" / SUITE
+    file.write_text(yaml.safe_dump({"description": "смоук", "portal": display}, allow_unicode=True), encoding="utf-8")
+    response = user(web, session, "ann", "viewer").get("/api/projects/ACME/catalog")
+    assert response.status_code == 200
+    suites = {suite["path"]: suite for suite in response.json()["suites"]}
+    assert suites[SUITE] == {"path": SUITE, "description": "смоук", "destructive": False,
+                             "title": title, "order": order, "hidden_from_picker": False}
+    assert suites[DANGEROUS]["title"] is None and suites[DANGEROUS]["order"] is None
+
+
+@pytest.mark.parametrize("display,hidden", [(False, True), (True, False), (None, False), (0, False), ("false", False)])
+def test_hidden_picker_suite_remains_in_catalog_and_can_be_queued(web, session, installation, display, hidden):
+    file = installation / "tests" / SUITE
+    data = yaml.safe_load(file.read_text(encoding="utf-8"))
+    data["portal"] = display
+    file.write_text(yaml.safe_dump(data), encoding="utf-8")
+    client = user(web, session, "ann", "tester")
+    catalog = client.get("/api/projects/ACME/catalog")
+    assert catalog.status_code == 200
+    suite = next(suite for suite in catalog.json()["suites"] if suite["path"] == SUITE)
+    assert suite["hidden_from_picker"] is hidden
+    assert suite["description"] == "смоук" and suite["destructive"] is False
+    response = client.post("/api/jobs", json=run_request())
+    assert response.status_code == 201
+    assert session.get(Job, response.json()["id"]).spec["suite"] == SUITE
+
+
 @pytest.mark.parametrize(("role", "status"), [("admin", 201), ("tester", 201), ("developer", 201), ("viewer", 403)])
 def test_who_can_start_a_run(web, session, role, status):
     assert user(web, session, "ann", role).post("/api/jobs", json=run_request()).status_code == status

@@ -133,6 +133,13 @@ export function StartPage({ canDestroy }: { canDestroy: boolean }) {
   const [selected, setSelected] = useState<Record<string, string[]>>({});
   const [search, setSearch] = useState("");
   useEffect(() => {
+    if (!data) return;
+    const available = new Set(data.suites.filter((suite) => !suite.hidden_from_picker && (canDestroy || !suite.destructive)).map((suite) => suite.path));
+    setSuites((previous) => previous.every((path) => available.has(path)) ? previous : previous.filter((path) => available.has(path)));
+    setSelected((previous) => Object.keys(previous).every((path) => available.has(path)) ? previous
+      : Object.fromEntries(Object.entries(previous).filter(([path]) => available.has(path))));
+  }, [data, canDestroy]);
+  useEffect(() => {
     setSuites([]);
     setSelected({});
     setSearch("");
@@ -156,7 +163,7 @@ export function StartPage({ canDestroy }: { canDestroy: boolean }) {
   const [submitting, setSubmitting] = useState(false);
   const navigate = useNavigate();
   const destructive = suites.some((name) => data?.suites.find((s) => s.path === name)?.destructive || currentCatalog?.[name]?.destructive);
-  const blocked = !validTarget || !suites.length || suites.length > 20 || !currentBranches?.includes(form.ref) || submitting ||
+  const blocked = !validTarget || !suites.length || suites.length > 20 || suites.some((path) => !data?.suites.some((suite) => suite.path === path && !suite.hidden_from_picker)) || !currentBranches?.includes(form.ref) || submitting ||
     (destructive && (!canDestroy || !form.destructive)) ||
     (mode === "exact" && (!currentCatalog || !!catalogError || suites.some((name) => !selected[name]?.length || selected[name].length > 500)));
   const words = (value: string) => value.split(/[\s,]+/).filter(Boolean);
@@ -181,7 +188,8 @@ export function StartPage({ canDestroy }: { canDestroy: boolean }) {
     <Loaded state={catalog}>{({ data }) => !data ? <p className="message">Проектов нет</p> : <form className="card form" onSubmit={submit}>
       <fieldset className="test-picker"><legend>Наборы (выбрано {suites.length} из 20)</legend>
         <p className="sub">Каждый набор запускается отдельной задачей с собственным отчётом. Общий тест в двух наборах выполнится дважды.</p>
-        <SuiteTree key={code} suites={data.suites.filter((s) => canDestroy || !s.destructive)} selected={suites} toggleSuite={toggleSuite} />
+        <SuiteTree key={code} suites={data.suites.filter((s) => !s.hidden_from_picker && (canDestroy || !s.destructive))} selected={suites} toggleSuite={toggleSuite} />
+        {suites.length > 0 && <p className="sub">Выбрано: {suites.map((path) => data.suites.find((suite) => suite.path === path)?.title || path).join("; ")}</p>}
       </fieldset>
       <label>Окружение или стенд<select required value={validTarget ? targetValue : ""} onChange={(e) => setTarget({ key: targetKey, value: e.target.value })}>
         <option value="">Выберите окружение или сервис стенда</option>
@@ -204,7 +212,7 @@ export function StartPage({ canDestroy }: { canDestroy: boolean }) {
         {mode === "exact" && suites.length > 0 && (!form.ref.trim() ? <p className="sub">Укажите ветку.</p> : catalogError ? <p className="message error">Не удалось загрузить тесты: {catalogError}</p> : !currentCatalog ? <p className="sub">Загрузка списков тестов…</p> : <>
           <p className="sub">Выберите хотя бы один тест в каждом наборе, не более 500 на набор.</p><label>Поиск по списку<input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Название или путь теста" /></label>
           {suites.map((name) => { const c = currentCatalog[name]; const ids = selected[name] ?? []; const visible = c.items.filter((item) => `${item.label} ${item.id}`.toLowerCase().includes(search.toLowerCase()));
-            return <details className="test-selection" key={name} open><summary>{name}</summary><p className="sub">Ветка: {c.ref}{c.commit ? ` · ${c.commit.slice(0, 12)}` : ""}. {c.gate && "Gate запустится дополнительно. "}{c.runner === "pytest" && "Выбор теста pytest включает все варианты его параметров."}</p>
+            return <details className="test-selection" key={name} open><summary>{data.suites.find((suite) => suite.path === name)?.title || name}</summary><p className="sub">{name}</p><p className="sub">Ветка: {c.ref}{c.commit ? ` · ${c.commit.slice(0, 12)}` : ""}. {c.gate && "Gate запустится дополнительно. "}{c.runner === "pytest" && "Выбор теста pytest включает все варианты его параметров."}</p>
               {c.destructive && <p className="message">Набор содержит разрушающие тесты. {canDestroy ? "Для запуска отметьте разрешение ниже." : "Для запуска нужно отдельное право."}</p>}
               <div className="selection-actions"><span>Выбрано: {ids.length} из {c.items.length} (не более 500){!ids.length && " · выберите хотя бы один тест"}</span><button type="button" className="secondary" disabled={!visible.length} onClick={() => setSelected((previous) => ({ ...previous, [name]: [...new Set([...(previous[name] ?? []), ...visible.map((item) => item.id)])].slice(0, 500) }))}>Выбрать видимые</button><button type="button" className="secondary" disabled={!ids.length} onClick={() => setSelected((previous) => ({ ...previous, [name]: [] }))}>Очистить</button></div><TestTree items={c.items} visible={visible} runner={c.runner} selected={ids} setSelected={(value) => setSelected((previous) => ({ ...previous, [name]: value }))} searching={search.length > 0} />
             </details>; })}

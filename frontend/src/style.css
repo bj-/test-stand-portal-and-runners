@@ -506,6 +506,10 @@ textarea.data-json { resize: vertical; min-height: 100px; padding: 8px; }
 .test-list { max-height: 280px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
 .form .test-option { padding: 4px 0; overflow-wrap: anywhere; }
 .test-option span { min-width: 0; }
+.curated-suites { list-style: none; margin: 0; padding: 0; }
+.curated-suites > li + li { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 6px; }
+.suite-description { display: block; }
+.additional-suites > summary { cursor: pointer; margin: 12px 0; }
 .tree-children { list-style: none; margin: 0; padding-left: 16px; min-width: 0; }
 .test-list > .tree-children { padding-left: 0; }
 .tree-toggle { display: flex; align-items: baseline; gap: 6px; width: 100%; min-width: 0; padding: 4px 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
