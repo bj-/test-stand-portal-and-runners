@@ -54,6 +54,29 @@ python3 deployment/site/site.py --config /srv/example/site.json portal compose u
 на хосте, файловое наблюдение подключается к порталу только на чтение. Доступ к
 Docker из API портала не требуется.
 
+CLI запускается на Linux-хосте с доступом к Docker:
+
+```bash
+python3 deployment/site/legacy_power.py --project legacy-example --state-file /srv/example/power.json observe
+python3 deployment/site/legacy_power.py --project legacy-example --state-file /srv/example/power.json --project-directory /srv/example --env-file /srv/example/stand.env --compose-file /srv/example/compose.yaml start
+```
+
+Флаги передаются перед действием: `observe`, `start`, `stop`, `pause`, `resume`.
+`--env-file` и `--compose-file` можно повторять. `--docker` задаёт исполняемый
+файл Docker (по умолчанию `docker`). `--state-file` принимает абсолютный путь
+или путь относительно текущего каталога; родительский каталог должен существовать.
+`observe` публикует текущее состояние или `null`, если Docker не подтвердил его.
+После каждой операции, включая ошибку, публикуется итоговое наблюдение.
+
+`start` и `stop` требуют явные Compose-файлы и непустой набор существующих
+контейнеров с точной меткой проекта. Набор сверяется с выбранной Compose-
+конфигурацией до и после операции. Смешанное или приостановленное состояние
+отклоняется до изменения. Одноразовые контейнеры исключаются. Используются
+`docker compose --project-name NAME ... start --wait --wait-timeout 60` и `stop`;
+создание и удаление контейнеров не вызываются. Таймаут команды — 120 секунд.
+Ошибка Docker или неподтверждённый результат дают ненулевой код выхода.
+Пауза и продолжение используют существующие `change()` и проверку наблюдения.
+
 ## Обновление портала
 
 Для Linux используйте [установщик службы updater](../../updater/INSTALL.md).

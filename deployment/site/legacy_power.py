@@ -1,10 +1,12 @@
 """Наблюдение и пауза установленного Compose-проекта на хосте стенда."""
+import argparse
 from datetime import UTC, datetime
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 from uuid import uuid4
 
 
@@ -18,10 +20,10 @@ FORMAT = ('{{.Id}} {{index .Config.Labels "com.docker.compose.project"}} '
           '{{index .Config.Labels "com.docker.compose.oneoff"}} {{.State.Status}}')
 
 
-def _run(docker, *args):
+def _run(docker, *args, timeout=15):
     try:
         done = subprocess.run([*docker, *args], check=True, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, timeout=15, encoding="utf-8", shell=False)
+                              stderr=subprocess.PIPE, timeout=timeout, encoding="utf-8", shell=False)
     except (OSError, UnicodeError, subprocess.SubprocessError):
         raise PowerError("Docker не подтвердил операцию Compose-проекта") from None
     return done.stdout
@@ -31,6 +33,10 @@ def containers(docker, project):
     if not PROJECT.fullmatch(project):
         raise PowerError("некорректное имя Compose-проекта")
     ids = _run(docker, "ps", "--all", "--quiet", "--no-trunc", "--filter", f"label=com.docker.compose.project={project}").split()
+    return _inspect(docker, project, ids)
+
+
+def _inspect(docker, project, ids):
     if not ids:
         return {}
     if len(ids) != len(set(ids)) or any(not ID.fullmatch(ident) for ident in ids):
@@ -95,3 +101,70 @@ def publish(path, docker, project):
     finally:
         temporary.unlink(missing_ok=True)
     return observed
+
+
+def compose_change(docker, project, action, *, compose_files, project_directory=None, env_files=()):
+    """Start/stop only the verified existing services of an explicit Compose configuration."""
+    if action not in ("start", "stop") or not compose_files:
+        raise PowerError("start/stop требуют явные Compose-файлы")
+    before = containers(docker, project)
+    if state(before) not in ("ready", "stopped"):
+        raise PowerError("пустой, смешанный или приостановленный проект не допускает start/stop")
+    command = ["compose", "--project-name", project]
+    if project_directory is not None:
+        command.extend(["--project-directory", str(project_directory)])
+    for file in env_files:
+        command.extend(["--env-file", str(file)])
+    for file in compose_files:
+        command.extend(["-f", str(file)])
+
+    def matched():
+        ids = _run(docker, *command, "ps", "--all", "--quiet").split()
+        observed = _inspect(docker, project, ids)
+        if set(observed) != set(before):
+            raise PowerError("Compose не подтвердил исходный набор контейнеров")
+        return observed
+
+    if matched() != before:
+        raise PowerError("состояние проекта изменилось до операции")
+    operation = ["start", "--wait", "--wait-timeout", "60"] if action == "start" else ["stop"]
+    # Allow the Compose wait and graceful shutdown to finish before the host deadline.
+    _run(docker, *command, *operation, timeout=120)
+    after = containers(docker, project)
+    expected = "ready" if action == "start" else "stopped"
+    if set(after) != set(before) or state(after) != expected or matched() != after:
+        raise PowerError("Docker не подтвердил итоговое состояние всех контейнеров проекта")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--project", required=True)
+    parser.add_argument("--state-file", required=True)
+    parser.add_argument("--project-directory")
+    parser.add_argument("--env-file", action="append", default=[])
+    parser.add_argument("--compose-file", action="append", default=[])
+    parser.add_argument("--docker", default="docker")
+    parser.add_argument("action", choices=("observe", "start", "stop", "pause", "resume"))
+    args = parser.parse_args(argv)
+    docker = [args.docker]
+    failed = False
+    try:
+        if args.action in ("start", "stop"):
+            compose_change(docker, args.project, args.action, compose_files=args.compose_file,
+                           project_directory=args.project_directory, env_files=args.env_file)
+        elif args.action in ("pause", "resume"):
+            change(docker, args.project, args.action)
+    except PowerError as error:
+        print(str(error), file=sys.stderr)
+        failed = True
+    finally:
+        try:
+            publish(args.state_file, docker, args.project)
+        except (OSError, ValueError) as error:
+            print(f"Не удалось записать наблюдение: {error}", file=sys.stderr)
+            failed = True
+    return int(failed)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
