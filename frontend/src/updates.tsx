@@ -2,6 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, getJson, sendJson } from "./api";
 import { formatDate } from "./common";
 
+type Channel = "stable" | "dev";
+type Channels = Partial<Record<Channel, string>>;
+const CHANNEL_TITLE: Record<Channel, string> = { stable: "Стабильный", dev: "Разработка" };
+function channelLabel(channel: Channel, ref?: string) {
+  const branch = ref?.replace(/^refs\/(heads|tags)\//, "");
+  return branch ? `${CHANNEL_TITLE[channel]} · ${branch}` : CHANNEL_TITLE[channel];
+}
+
 type UpdateOperation = {
   id?: string;
   action?: string;
@@ -13,6 +21,7 @@ type UpdateOperation = {
   available_revision?: string;
   failure_phase?: string;
   error_code?: string;
+  checked_channel?: Channel;
 };
 type UpdateStatus = UpdateOperation & {
   enabled: boolean;
@@ -21,10 +30,13 @@ type UpdateStatus = UpdateOperation & {
   maintenance: boolean;
   last_checked_at?: string;
   last_operation_id?: string;
+  channels?: Channels;
+  channel?: Channel;
 };
 type VersionInfo = { release: string; modules: Record<string, string> };
 const STORAGE_KEY = "portal:update-operation";
-const TERMINAL = new Set(["unchanged", "available", "succeeded", "failed", "recovery_required", "done", "rolled_back", "paused"]);
+const TERMINAL = new Set(["unchanged", "available", "succeeded", "failed", "recovery_required", "done",
+  "rolled_back", "paused", "channel_changed", "channel_behind"]);
 const BUSY = new Set(["queued", "checking", "preparing", "draining", "backing_up", "activating", "verifying",
   "resuming", "rolling_back", "building", "applying", "restarting"]);
 const PHASE_TITLES: Record<string, string> = {
@@ -69,6 +81,7 @@ export function UpdatesPage() {
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [policySending, setPolicySending] = useState(false);
+  const [channelSending, setChannelSending] = useState(false);
   const [policyError, setPolicyError] = useState<string | null>(null);
   const policyPending = useRef(false);
   const policyGeneration = useRef(0);
@@ -145,6 +158,27 @@ export function UpdatesPage() {
     }
   };
 
+  const changeChannel = async (channel: Channel) => {
+    if (!status?.enabled || !status.channels?.[channel] || status.channel === channel || policyPending.current) return;
+    policyPending.current = true;
+    policyGeneration.current += 1;
+    setChannelSending(true);
+    setPolicyError(null);
+    try {
+      const result = await sendJson<{ channel: Channel }>("/api/admin/updates/channel", "PUT", { channel });
+      setStatus(current => current ? {
+        ...current, channel: result.channel, available_version: undefined, available_revision: undefined,
+        last_checked_at: undefined, phase: "idle", message: "Ожидается проверка выбранного канала.",
+      } : current);
+    } catch {
+      setPolicyError("Не удалось сменить канал обновлений. Проверьте состояние и попробуйте снова.");
+    } finally {
+      policyGeneration.current += 1;
+      policyPending.current = false;
+      setChannelSending(false);
+    }
+  };
+
   const request = async (action: "check" | "apply") => {
     setSending(true);
     setError(null);
@@ -160,7 +194,7 @@ export function UpdatesPage() {
     } finally { setSending(false); }
   };
   const busy = sending || !!operationId || BUSY.has(status?.phase ?? "") || BUSY.has(operation?.phase ?? "");
-  const disabled = !status?.enabled || busy || policySending || !!error;
+  const disabled = !status?.enabled || busy || policySending || channelSending || !!error;
   return <>
     <h1>Обновления портала</h1>
     <p>Когда обновления включены, служба проверяет Git при запуске и затем каждый час.</p>
@@ -173,7 +207,7 @@ export function UpdatesPage() {
       {!status.enabled && <p className="message">Обновления не настроены. Администратору сервера нужно подключить службу обновлений.</p>}
       <div className="actions">
         <button role="switch" aria-label="Обновления из репозитория" aria-checked={!status.paused}
-          disabled={!status.enabled || !status.pause_supported || sending || policySending || !!error}
+          disabled={!status.enabled || !status.pause_supported || sending || policySending || channelSending || !!error}
           onClick={() => void changePolicy()}>
           {policySending ? "Сохранение…" : status.paused ? "Включить обновления из репозитория" : "Отключить обновления из репозитория"}
         </button>
@@ -185,6 +219,19 @@ export function UpdatesPage() {
         Проверки по расписанию и установка приостановлены. Ручная проверка доступна.
         Если обслуживание уже началось, служба завершит установку.
       </p>}
+      {status.enabled && status.channels?.stable && <div className="field">
+        <label>Канал обновлений{" "}
+          {status.channels.dev ? <select value={status.channel ?? "stable"}
+            disabled={disabled || status.maintenance} onChange={event => void changeChannel(event.target.value as Channel)}>
+            <option value="stable">{channelLabel("stable", status.channels.stable)}</option>
+            <option value="dev">{channelLabel("dev", status.channels.dev)}</option>
+          </select> : <strong>{channelLabel("stable", status.channels.stable)}</strong>}
+        </label>
+        {status.channels.dev ? <p className="sub">
+          Стабильный канал получает выпуски. Канал разработки получает изменения из своей ветки.
+          Смена канала не откатывает установленную версию.
+        </p> : <p className="sub">Чтобы включить второй канал, укажите ветку разработки в настройках службы.</p>}
+      </div>}
       <dl>
         <dt>Установленная версия</dt><dd><Version version={status.current_version ?? versions?.release} revision={status.current_revision} /></dd>
         <dt>Доступная версия</dt><dd><Version version={status.available_version} revision={status.available_revision} /></dd>
@@ -205,11 +252,13 @@ export function UpdatesPage() {
     {versionsUnavailable && <p><small>Состав выпуска временно недоступен.</small></p>}
     <div className="actions">
       <button disabled={disabled} onClick={() => void request("check")}>Проверить обновления</button>
-      <button disabled={disabled || status?.paused || status?.maintenance || status?.phase === "recovery_required"}
+      <button disabled={disabled || status?.paused || status?.maintenance ||
+        status?.phase === "recovery_required" || status?.phase === "channel_behind"}
         onClick={() => void request("apply")}>Установить обновление</button>
     </div>
     {operation && <div aria-live="polite" className="message">
       <p>{operation.action === "apply" ? "Установка" : "Проверка"}: {operation.message}</p>
+      {operation.checked_channel && <p>Канал операции: {channelLabel(operation.checked_channel, status?.channels?.[operation.checked_channel])}</p>}
       {(operation.current_version || operation.available_version || operation.current_revision || operation.available_revision) && <dl>
         <dt>Текущая версия</dt><dd><Version version={operation.current_version} revision={operation.current_revision} /></dd>
         <dt>Целевая версия</dt><dd><Version version={operation.available_version} revision={operation.available_revision} /></dd>

@@ -64,10 +64,11 @@ def test_registry_migration_defaults_and_roundtrip_preserve_existing_data(tmp_pa
     before_technical = snapshot()
     migrate("upgrade", "head")
     after = snapshot()
-    added = {"git_servers", "registration_requests", "role_policies"}
+    added = {"git_servers", "registration_requests", "role_policies",
+             "project_documents", "project_stages", "project_stage_documents"}
     assert set(after) == set(before) | added
     assert all(after[table]["rows"] == [] for table in added)
-    changed = {"projects": ["configuration", "stand_data_bundle"],
+    changed = {"projects": ["configuration", "stand_data_bundle", "description", "title_override"],
                "stand_instances": ["environments", "request_hash", "deployed_build_id", "deleted_at", "delete_after", "paused"],
                "stand_templates": ["output_binding_titles", "name_ref_exclusions", "technical_components"],
                "api_tokens": ["stand_host", "last_seen"], "stand_repositories": ["git_url", "git_server_id"]}
@@ -79,8 +80,10 @@ def test_registry_migration_defaults_and_roundtrip_preserve_existing_data(tmp_pa
         assert after[table]["columns"][:-count] == previous["columns"]
         assert [row[:-count] for row in after[table]["rows"]] == previous["rows"]
         assert [column[1] for column in after[table]["columns"][-count:]] == changed[table]
-    assert all(column[2:5] == ("JSON", 0, None) for column in after["projects"]["columns"][-2:])
-    assert after["projects"]["rows"][0][-2:] == (None, None)
+    assert all(column[2:5] == ("JSON", 0, None) for column in after["projects"]["columns"][-4:-2])
+    assert after["projects"]["columns"][-2][2:5] == ("TEXT", 1, "''")
+    assert after["projects"]["columns"][-1][2:5] == ("VARCHAR(200)", 0, None)
+    assert after["projects"]["rows"][0][-4:] == (None, None, "", None)
     assert after["stand_instances"]["columns"][-6][2:5] == ("JSON", 1, "'[]'")
     assert json.loads(after["stand_instances"]["rows"][0][-6]) == []
     assert after["stand_instances"]["columns"][-5][2:5] == ("VARCHAR(64)", 0, None)

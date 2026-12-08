@@ -118,8 +118,78 @@ class UpdaterTests(unittest.TestCase):
         module.atomic_json(self.config.state_dir / "policy.json", {"paused": paused, "generation": generation})
         return generation
 
+    def enable_channels(self):
+        self.config.development_ref = "refs/heads/dev"
+        self.config.channels["dev"] = self.config.development_ref
+        self.git("branch", "dev")
+
+    def set_channel(self, channel):
+        generation = uuid.uuid4().hex
+        module.atomic_json(self.config.state_dir / "channel.json", {"channel": channel, "generation": generation})
+        return {"channel": channel, "channel_generation": generation}
+
     def result(self, request):
         return module.read_json(self.config.state_dir / "operations" / (request["id"] + ".json"))
+
+    def test_config_limits_development_to_a_different_branch(self):
+        data = dict(repository=str(self.repo), ref="refs/heads/main", state_dir=str(self.root / "state"),
+                    work_dir=str(self.root / "work"), adapter=[sys.executable])
+        self.assertEqual(module.Config(data | {"development_ref": "refs/heads/dev"}).channels,
+                         {"stable": "refs/heads/main", "dev": "refs/heads/dev"})
+        for ref in ("dev", "refs/tags/dev", "refs/heads/main", "refs/heads/dev\nextra"):
+            with self.assertRaises(ValueError):
+                module.Config(data | {"development_ref": ref})
+
+    def test_selected_branch_is_persistent_and_never_rolls_back_database(self):
+        self.enable_channels()
+        self.git("checkout", "dev")
+        preview = self.commit("preview", "0.4.0")
+        self.updater.tick()
+        self.assertEqual(self.adapter.current, self.first)
+        self.set_channel("dev")
+        self.updater.tick()  # no wait for the next hourly tick
+        self.assertEqual(self.adapter.current, preview)
+        self.assertEqual(self.updater.status["checked_channel"], "dev")
+        self.assertEqual(self.make_updater().channel_selection()[0], "dev")
+        request = self.request() | self.set_channel("stable")
+        self.updater.execute(request)
+        self.assertEqual(self.result(request)["phase"], "channel_behind")
+        self.assertEqual(self.adapter.current, preview)
+        self.assertEqual(self.adapter.calls.count("activate"), 1)
+        self.git("checkout", "main")
+        self.git("merge", "--ff-only", "dev")
+        release = self.commit("release including preview", "0.4.1")
+        self.updater.execute(request := self.request() | self.set_channel("stable"))
+        self.assertEqual(self.result(request)["phase"], "succeeded")
+        self.assertEqual(self.adapter.current, release)
+
+    def test_changing_channel_invalidates_queued_request_and_prepared_target(self):
+        self.enable_channels()
+        self.git("checkout", "dev")
+        self.commit("preview")
+        selection = self.set_channel("dev")
+        stale = self.request() | selection
+        self.set_channel("stable")
+        request = self.request() | self.set_channel("dev")
+        self.updater.execute(stale)
+        self.assertEqual(self.result(stale)["phase"], "channel_changed")
+        self.assertEqual(self.adapter.calls, [])
+        self.adapter.callback = lambda command: self.set_channel("stable") if command == "prepare" else None
+        self.updater.execute(request)
+        self.assertEqual(self.result(request)["phase"], "channel_changed")
+        self.assertNotIn("drain", self.adapter.calls)
+
+    def test_change_during_backup_reopens_queue_without_activation(self):
+        self.enable_channels()
+        self.git("checkout", "dev")
+        self.commit("preview")
+        request = self.request() | self.set_channel("dev")
+        self.adapter.callback = lambda command: self.set_channel("stable") if command == "backup" else None
+        self.updater.execute(request)
+        self.assertEqual(self.result(request)["phase"], "channel_changed")
+        self.assertNotIn("activate", self.adapter.calls)
+        self.assertEqual(self.adapter.calls[-2:], ["health", "resume"])
+        self.assertFalse(self.adapter.maintenance)
 
     def test_unchanged_does_not_build_or_drain(self):
         request = self.request()
@@ -462,9 +532,9 @@ class UpdaterTests(unittest.TestCase):
     def test_status_and_operation_expose_only_contract_fields(self):
         request = self.request()
         self.updater.execute(request)
-        versions = {"current_revision", "available_revision", "current_version", "available_version"}
+        versions = {"current_revision", "available_revision", "current_version", "available_version", "checked_channel"}
         self.assertLessEqual(set(self.result(request)), versions | {"id", "action", "requested_by", "created_at", "started_at", "finished_at", "phase", "message", "failure_phase", "error_code"})
-        self.assertLessEqual(set(self.updater.status), versions | {"enabled", "pause_supported", "last_checked_at", "phase", "message", "last_operation_id", "updated_at", "failure_phase", "error_code"})
+        self.assertLessEqual(set(self.updater.status), versions | {"enabled", "pause_supported", "channels", "last_checked_at", "phase", "message", "last_operation_id", "updated_at", "failure_phase", "error_code"})
 
     @unittest.skipUnless(os.name == "posix", "Unix filesystem permissions")
     def test_export_source_readable_by_unprivileged_agents_under_restrictive_umask(self):

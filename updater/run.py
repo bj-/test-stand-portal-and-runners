@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Single-host, fixed-ref updater. Python 3 standard library; Linux production host."""
+"""Single-host Git updater. Python 3 standard library; Linux production host."""
 from __future__ import annotations
 
 import argparse
@@ -24,9 +24,11 @@ from urllib.parse import urlsplit
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
 STABLE_VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
-RELEASE_FIELDS = ("current_revision", "available_revision", "current_version", "available_version")
+RELEASE_FIELDS = ("current_revision", "available_revision", "current_version", "available_version",
+                  "checked_channel")
 POLICY_GENERATION = re.compile(r"[a-f0-9]{32}")
-TERMINAL = {"unchanged", "available", "succeeded", "failed", "recovery_required", "paused"}
+TERMINAL = {"unchanged", "available", "succeeded", "failed", "recovery_required", "paused",
+            "channel_changed", "channel_behind"}
 DANGEROUS = {"activating", "verifying", "rolling_back", "resuming"}
 PAUSED_MESSAGE = "Installation canceled by the update pause"
 
@@ -73,6 +75,7 @@ class Config:
     def __init__(self, data):
         self.repository = data["repository"]
         self.ref = data.get("ref", "refs/heads/main")
+        self.development_ref = data.get("development_ref")
         self.state_dir = Path(data["state_dir"])
         self.work_dir = Path(data["work_dir"])
         self.adapter = data["adapter"]
@@ -85,6 +88,13 @@ class Config:
             raise ValueError("Unsupported repository transport")
         if not isinstance(self.ref, str) or not self.ref.startswith(("refs/heads/", "refs/tags/")) or any(c in self.ref for c in "\r\n\0"):
             raise ValueError("A full branch or tag ref is required")
+        self.channels = {"stable": self.ref}
+        if self.development_ref is not None:
+            if (not isinstance(self.development_ref, str)
+                    or not re.fullmatch(r"refs/heads/[A-Za-z0-9_./-]{1,200}", self.development_ref)
+                    or self.development_ref == self.ref):
+                raise ValueError("A different full development branch ref is required")
+            self.channels["dev"] = self.development_ref
         if not isinstance(self.adapter, list) or not self.adapter or not all(isinstance(x, str) and x for x in self.adapter):
             raise ValueError("Adapter must be an argument array")
         if not Path(self.adapter[0]).is_absolute():
@@ -167,6 +177,8 @@ class Updater:
         self.active = []
         self.effective_apply = False
         self.apply_generation = None
+        self.active_channel = None
+        self.seen_channel = self.channel_selection()
         self.next_check = self.monotonic()
         self.startup_pending = True
         self.script_path = Path(__file__).resolve()
@@ -190,7 +202,8 @@ class Updater:
             if self.status.get("failure_phase"):
                 self.internal["failure_phase"] = self.status["failure_phase"]
             atomic_json(self.work / "worker.json", self.internal)
-        self.status.update(enabled=True, pause_supported=True, phase=phase, message=message, updated_at=now())
+        self.status.update(enabled=True, pause_supported=True, channels=self.config.channels,
+                           phase=phase, message=message, updated_at=now())
         self.status.setdefault("current_revision", "")
         self.status.setdefault("available_revision", "")
         self.status.setdefault("last_checked_at", None)
@@ -212,6 +225,29 @@ class Updater:
                 return paused, generation
         return True, None
 
+    def channel_selection(self):
+        if self.config.development_ref is None:
+            return "stable", None
+        try:
+            with (self.state / "channel.json").open("rb") as stream:
+                raw = stream.read(4097)
+            data = json.loads(raw) if len(raw) <= 4096 else None
+        except FileNotFoundError:
+            return "stable", None
+        except (OSError, ValueError):
+            return None
+        if isinstance(data, dict):
+            channel, generation = data.get("channel"), data.get("generation")
+            if (isinstance(channel, str) and channel in self.config.channels
+                    and isinstance(generation, str) and POLICY_GENERATION.fullmatch(generation)):
+                return channel, generation
+        # Do not fall back to another branch when the persisted choice is unreadable.
+        return None
+
+    @staticmethod
+    def request_channel(request):
+        return request.get("channel", "stable"), request.get("channel_generation")
+
     def pending(self):
         requests = []
         for path in sorted((self.state / "requests").glob("*.json")):
@@ -231,7 +267,9 @@ class Updater:
             if not isinstance(created, str) or len(created) > 64 or any(ord(c) < 32 for c in created):
                 created = now()
             requests.append(dict(id=ident, action=value["action"], requested_by=who, created_at=created,
-                                 policy_generation=value.get("policy_generation")))
+                                 policy_generation=value.get("policy_generation"),
+                                 channel=value.get("channel", "stable"),
+                                 channel_generation=value.get("channel_generation")))
         return requests
 
     def attach(self, request):
@@ -241,11 +279,12 @@ class Updater:
     def releases(self):
         return {key: self.status[key] for key in RELEASE_FIELDS if key in self.status}
 
-    def record_paused(self, request):
+    def record_canceled(self, request, phase, message):
         operation = {key: request[key] for key in ("id", "action", "requested_by", "created_at")}
         timestamp = now()
-        operation.update(phase="paused", message=PAUSED_MESSAGE, started_at=timestamp, finished_at=timestamp,
-                         **self.releases())
+        operation.update(phase=phase, message=message, started_at=timestamp, finished_at=timestamp)
+        if phase == "paused":
+            operation.update(self.releases())
         atomic_json(self.state / "operations" / (operation["id"] + ".json"), operation)
 
     def phase(self, phase, message, finished=False):
@@ -255,7 +294,8 @@ class Updater:
         active_ids = {operation["id"] for operation in self.active}
         for request in self.pending():
             same_policy = can_join_apply and request["policy_generation"] == self.apply_generation
-            if request["id"] not in active_ids and (request["action"] == "check" or same_policy):
+            if (request["id"] not in active_ids and self.request_channel(request) == self.active_channel
+                    and (request["action"] == "check" or same_policy)):
                 self.attach(request)
         self.save_status(phase, message)
         for operation in self.active:
@@ -295,7 +335,7 @@ class Updater:
             atomic_json(path, operation)
         if unsafe or interrupted or previous_phase not in TERMINAL:
             self.save_status(phase if unsafe or interrupted else "idle", message if unsafe or interrupted else "Updater ready")
-        elif self.status.get("pause_supported") is not True:
+        elif self.status.get("pause_supported") is not True or self.status.get("channels") != self.config.channels:
             self.save_status(previous_phase, self.status.get("message", "Updater ready"))
 
     def git(self, *args, capture=False, output=None):
@@ -304,12 +344,13 @@ class Updater:
                                 "--git-dir=" + str(self.work / "repository.git"), *args],
                                self.config.git_timeout_seconds, capture=capture, output=output)
 
-    def fetch(self):
+    def fetch(self, channel="stable"):
         mirror = self.work / "repository.git"
         if not mirror.exists():
             self.runner.run(["git", "init", "--bare", str(mirror)], self.config.git_timeout_seconds)
-        self.git("check-ref-format", self.config.ref)
-        self.git("fetch", "--no-tags", "--force", self.config.repository, self.config.ref)
+        ref = self.config.channels[channel]
+        self.git("check-ref-format", ref)
+        self.git("fetch", "--no-tags", "--force", self.config.repository, ref)
         revision = self.git("rev-parse", "--verify", "FETCH_HEAD^{commit}", capture=True)
         if not SHA.fullmatch(revision):
             raise UpdateError("Invalid fetched revision")
@@ -369,16 +410,37 @@ class Updater:
         self.adapter("health")
         self.adapter("resume")
 
+    def advances(self, installed, candidate):
+        if self.config.development_ref is None or not installed:
+            return True
+        try:
+            return self.git("merge-base", installed, candidate, capture=True) == installed
+        except UpdateError as error:
+            if str(error) == "Command failed":
+                return False
+            raise
+
     def execute(self, request, automatic=False):
         paused, generation = self.policy()
         if automatic and paused:
             return
+        selection = self.channel_selection()
+        if selection is None:
+            if not automatic:
+                self.record_canceled(request, "channel_changed", "Selected update channel is invalid")
+            else:
+                self.seen_channel = None
+            return
+        if not automatic and self.request_channel(request) != selection:
+            self.record_canceled(request, "channel_changed", "Update channel changed before the request started")
+            return
         if request["action"] == "apply" and (paused or request.get("policy_generation") != generation):
-            self.record_paused(request)
+            self.record_canceled(request, "paused", PAUSED_MESSAGE)
             return
         self.active = []
         self.effective_apply = request["action"] == "apply" or (automatic and self.config.auto_apply)
         self.apply_generation = generation
+        self.active_channel = self.seen_channel = selection
         self.attach(request)
         self.status["last_operation_id"] = request["id"]
         blocked = self.internal.get("recovery_required") is True or self.status.get("phase") == "recovery_required"
@@ -392,6 +454,9 @@ class Updater:
             if blocked and self.effective_apply:
                 self.phase("recovery_required", "Manual recovery is required before applying updates", finished=True)
                 return
+            self.status["checked_channel"] = selection[0]
+            self.status.pop("available_version", None)
+            self.status.pop("available_revision", None)
             self.phase("checking", "Checking configured source")
             self.status["last_checked_at"] = now()
             installed = self.adapter("current", json_output=True).get("revision", "")
@@ -399,7 +464,7 @@ class Updater:
                 raise UpdateError("Invalid installed revision")
             if installed != self.status.get("current_revision"):
                 self.describe_release("current", installed, None)
-            candidate = self.fetch()
+            candidate = self.fetch(selection[0])
             version = self.release_version(candidate)
             self.describe_release("available", candidate, version)
             self.describe_release("current", installed, version if installed == candidate else self.release_version(installed))
@@ -410,11 +475,17 @@ class Updater:
             if candidate == installed:
                 self.phase("unchanged", "Installed revision is current", finished=True)
                 return
+            if not self.advances(installed, candidate):
+                self.phase("channel_behind", "The selected channel does not contain the installed revision", finished=True)
+                return
             if not self.effective_apply:
                 self.phase("available", "An update is available", finished=True)
                 return
             if self.policy() != (False, self.apply_generation):
                 self.phase("paused", PAUSED_MESSAGE, finished=True)
+                return
+            if self.channel_selection() != selection:
+                self.phase("channel_changed", "Update channel changed before preparation", finished=True)
                 return
             if automatic and self.internal.get("failed_revision") == candidate:
                 self.phase("failed", "This revision previously failed; an explicit apply is required to retry", finished=True)
@@ -427,6 +498,9 @@ class Updater:
                 atomic_json(prepared, {"revision": candidate})
             if self.policy() != (False, self.apply_generation):
                 self.phase("paused", PAUSED_MESSAGE, finished=True)
+                return
+            if self.channel_selection() != selection:
+                self.phase("channel_changed", "Update channel changed before maintenance", finished=True)
                 return
             self.phase("draining", "Waiting for active runs to finish")
             disruptive = True
@@ -447,6 +521,10 @@ class Updater:
             backup = self.adapter("backup", request["id"], json_output=True).get("backup")
             if not isinstance(backup, str) or not backup:
                 raise UpdateError("Adapter did not confirm a database backup")
+            if self.channel_selection() != selection:
+                self.healthy_resume()
+                self.phase("channel_changed", "Update channel changed before activation", finished=True)
+                return
             self.phase("activating", "Activating prepared candidate")
             activated = True  # persist before invoking an operation that may partially fail
             self.adapter("activate", source, candidate)
@@ -493,6 +571,7 @@ class Updater:
                        finished=True)
         finally:
             self.active = []
+            self.active_channel = None
 
     def tick(self):
         pending = self.pending()
@@ -504,6 +583,8 @@ class Updater:
         if self.policy()[0]:
             self.next_check = self.monotonic()
             return
+        if self.channel_selection() != self.seen_channel:
+            self.next_check = self.monotonic()
         if self.monotonic() >= self.next_check:
             if self.startup_pending:
                 try:

@@ -4,7 +4,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import Session
 
 from portal.models import (
@@ -96,7 +96,7 @@ def test_stand_migration_roundtrip_preserves_all_existing_tables(tmp_path, monke
     created = datetime(2026, 11, 18, 12)
     try:
         with Session(engine) as session:
-            session.execute(Project.__table__.insert().values(code="ONE", title="Existing project"))
+            session.execute(text("INSERT INTO projects(code, title) VALUES ('ONE', 'Existing project')"))
             session.add(User(login="owner", name="Existing owner", role="admin", password_hash="old-test-hash",
                              failed_logins=3, password_change_suggested=True))
             session.commit()
@@ -133,9 +133,10 @@ def test_stand_migration_roundtrip_preserves_all_existing_tables(tmp_path, monke
                 name: value for name, value in before.items() if name not in ("projects", "api_tokens")
             }
             assert [row[:2] for row in current["projects"][1]] == before["projects"][1]
-            assert all(row[2:] == (None, None) for row in current["projects"][1])
+            assert all(row[2:] == (None, None, "", None) for row in current["projects"][1])
             # Единственное ожидаемое изменение DDL старых таблиц — nullable JSON.
-            assert current["projects"][0].replace(", configuration JSON", "").replace(", stand_data_bundle JSON", "") == before["projects"][0]
+            assert current["projects"][0].replace(", configuration JSON", "").replace(", stand_data_bundle JSON", "").replace(
+                ", description TEXT DEFAULT '' NOT NULL", "").replace(", title_override VARCHAR(200)", "") == before["projects"][0]
             assert [row[:-2] for row in current["api_tokens"][1]] == before["api_tokens"][1]
             assert all(row[-2:] == (None, None) for row in current["api_tokens"][1])
             assert current["api_tokens"][0].replace(", stand_host VARCHAR(128)", "").replace(
@@ -143,7 +144,8 @@ def test_stand_migration_roundtrip_preserves_all_existing_tables(tmp_path, monke
 
         assert_old_tables_preserved(after)
         added = {"git_servers", "stand_repositories", "stand_templates", "stand_instances", "stand_builds",
-                 "stand_port_reservations", "registration_requests", "role_policies"}
+                 "stand_port_reservations", "registration_requests", "role_policies",
+                 "project_documents", "project_stages", "project_stage_documents"}
         assert set(after) - set(before) == added
         assert all(after[name][1] == [] for name in added)  # автоматического импорта YAML нет
         with Session(engine) as session:

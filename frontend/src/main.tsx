@@ -13,6 +13,7 @@ import { StandDetailPage } from "./stand-detail";
 import { applyTheme } from "./confirm";
 import { BugPage, BugsPage, RunPage, RunsPage, StatsPage } from "./pages";
 import { ProjectSummariesPage, ProjectSummaryPage } from "./project-summaries";
+import { ProjectsRoutes } from "./projects";
 import { UpdatesPage } from "./updates";
 import { RegisterPage, RegistrationsPage } from "./registration";
 import { RoleSettingsPage } from "./role-settings";
@@ -96,6 +97,7 @@ function App() {
           <Route path="/runs/:id" element={<RunPage />} />
           <Route path="/summaries" element={<ProjectSummariesPage />} />
           <Route path="/summaries/:project/:id" element={<ProjectSummaryPage />} />
+          <Route path="/projects/*" element={!me.is_guest && ["admin", "tester", "developer", "viewer"].includes(me.role) ? <ProjectsRoutes key={me.name} me={me} /> : denied} />
           <Route path="/help" element={<HelpCenter />} />
           <Route path="/help/:slug" element={<HelpPageView />} />
           <Route path="/stands" element={<StandsPage key={me.is_guest ? "guest" : me.name} me={me} storageScope={me.is_guest ? "guest" : `user:${me.name}`} />} />

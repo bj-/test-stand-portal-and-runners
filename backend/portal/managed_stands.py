@@ -69,6 +69,7 @@ class Input(BaseModel):
 class ProjectIn(Input):
     code: str = Field(min_length=1, max_length=32)
     title: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=20000)
     configuration: dict
     initial_test_data: list[InitialDatasetIn] = Field(default_factory=list, max_length=MAX_ENTRIES)
 
@@ -304,9 +305,9 @@ def _template_out(row):
 
 @router.post("/projects", status_code=201)
 def create_project(body: ProjectIn, principal: Principal = Depends(admins), session: Session = Depends(get_session)):
-    if not _valid_code(body.code) or not body.title.strip():
+    if not _valid_code(body.code) or body.code in {".", ".."} or not body.title.strip():
         raise HTTPException(422, "неверный код или название проекта")
-    row = Project(code=body.code, title=body.title, configuration=body.configuration)
+    row = Project(code=body.code, title=body.title, description=body.description, configuration=body.configuration)
     try:
         canonical(body.configuration)
         if any(isinstance(body.configuration.get(key), str) and "\x00" in body.configuration[key]

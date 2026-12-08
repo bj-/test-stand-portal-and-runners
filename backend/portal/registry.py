@@ -260,6 +260,8 @@ def _registry(file: Path, yaml_projects: dict, db_projects: dict, instances: dic
         title = item.get("title", code) if code in yaml_projects and isinstance(item, dict) else (
             row.title if row is not None else code
         )
+        if row is not None and row.title_override is not None:
+            title = row.title_override
         summaries.append({"code": code, "title": title if isinstance(title, str) else code})
         try:
             if code in yaml_projects:
@@ -270,6 +272,8 @@ def _registry(file: Path, yaml_projects: dict, db_projects: dict, instances: dic
                 project = _db_project(row)
             else:
                 project = ProjectConfig(code, row.title, None, source="index")
+            if row is not None and row.title_override is not None:
+                project = replace(project, title=row.title_override)
             projects[code] = _merge_stands(project, instances.get(code, []), builds, template_titles, failed_results,
                                            repository_sources if code == revision_project else None)
         except RegistryError as exc:

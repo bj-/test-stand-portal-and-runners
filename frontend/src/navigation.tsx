@@ -18,6 +18,7 @@ export function PortalHeader({ me, hasSettings, signOut }: { me: Me; hasSettings
     <header className="top">
       <NavLink to="/" end className="brand" title="Обзор">Test Portal</NavLink>
       <nav className="top-sections" aria-label="Основные разделы">
+        {!me.is_guest && <NavLink to="/projects">Проекты</NavLink>}
         <NavLink to="/runs">Прогоны</NavLink>
         <NavLink to="/summaries">Сводки</NavLink>
         <NavLink to="/stands">Стенды</NavLink>

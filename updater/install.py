@@ -33,6 +33,7 @@ def parser():
     result.add_argument('--backups-dir', default='/srv/data/portal/backups/updates')
     result.add_argument('--repository', default=DEFAULT_REPOSITORY)
     result.add_argument('--ref', default='refs/heads/release')
+    result.add_argument('--development-ref', help='Optional full branch ref for the development channel')
     result.add_argument('--unit', default='portal-updater.service')
     result.add_argument('--after-unit', action='append', default=[])
     result.add_argument('--agent-unit', action='append', default=None)
@@ -60,6 +61,10 @@ def desired(args):
         raise ValueError('Use a secret-free https:// or ssh:// repository URL')
     if not re.fullmatch(r'refs/(heads|tags)/[A-Za-z0-9_./-]+', args.ref):
         raise ValueError('A full branch or tag ref is required')
+    if args.development_ref is not None and (
+            not re.fullmatch(r'refs/heads/[A-Za-z0-9_./-]{1,200}', args.development_ref) or
+            args.development_ref == args.ref):
+        raise ValueError('A different full development branch ref is required')
     for unit in (args.unit, *args.after_unit):
         if not re.fullmatch(r'[A-Za-z0-9_.@:-]+\.service', unit):
             raise ValueError('Invalid service unit')
@@ -98,6 +103,8 @@ def desired(args):
                   interval_seconds=3600, auto_apply=True, git_timeout_seconds=60,
                   drain_timeout_seconds=1800, command_timeout_seconds=300,
                   prepare_timeout_seconds=1800, poll_seconds=3)
+    if args.development_ref is not None:
+        worker['development_ref'] = args.development_ref
     after = ' '.join(['docker.service', 'network-online.target', *args.after_unit])
     service = f'''[Unit]
 Description=Test Portal automatic source updater
@@ -164,7 +171,7 @@ def preflight(args, host, worker):
     compatible(Path(args.host_config), host)
     # Existing non-structural worker settings are deliberately retained.
     compatible(Path(args.config), {key: worker[key] for key in
-               ('repository', 'ref', 'state_dir', 'work_dir', 'adapter')})
+               ('repository', 'ref', 'development_ref', 'state_dir', 'work_dir', 'adapter') if key in worker})
     active = subprocess.run(['systemctl', 'is-active', '--quiet', args.unit], check=False)
     if active.returncode == 0:
         raise ValueError('Stop the updater service before replacing its executable files')

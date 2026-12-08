@@ -19,6 +19,45 @@ class Project(Base):
     title: Mapped[str] = mapped_column(String(200))
     configuration: Mapped[dict | None] = mapped_column(Json, nullable=True)
     stand_data_bundle: Mapped[dict | None] = mapped_column(Json, nullable=True)
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+    title_override: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+
+class ProjectDocument(Base):
+    __tablename__ = "project_documents"
+    __table_args__ = (UniqueConstraint("id", "project", name="uq_project_documents_id_project"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    project: Mapped[str] = mapped_column(ForeignKey("projects.code"), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    source_url: Mapped[str] = mapped_column(String(2048))
+    markdown: Mapped[str] = mapped_column(Text)
+
+
+class ProjectStage(Base):
+    __tablename__ = "project_stages"
+    __table_args__ = (UniqueConstraint("id", "project", name="uq_project_stages_id_project"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    project: Mapped[str] = mapped_column(ForeignKey("projects.code"), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+    position: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class ProjectStageDocument(Base):
+    __tablename__ = "project_stage_documents"
+    __table_args__ = (
+        ForeignKeyConstraint(["stage_id", "project"], ["project_stages.id", "project_stages.project"],
+                             name="fk_project_stage_documents_stage", ondelete="CASCADE"),
+        ForeignKeyConstraint(["document_id", "project"], ["project_documents.id", "project_documents.project"],
+                             name="fk_project_stage_documents_document", ondelete="CASCADE"),
+    )
+
+    project: Mapped[str] = mapped_column(String(32), primary_key=True)
+    stage_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    document_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    position: Mapped[int] = mapped_column(Integer)
 
 
 class Run(Base):

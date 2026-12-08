@@ -45,6 +45,7 @@ def test_updater_token_is_scoped_even_for_auth_mutations(web, session, control):
         ("POST", "/api/agent/claim", {"capabilities": ["newman"]}),
         ("POST", "/api/auth/password", {"current": "password", "new": "long-password"}),
         ("PUT", "/api/admin/updates/policy", {"paused": True}),
+        ("PUT", "/api/admin/updates/channel", {"channel": "dev"}),
     ]:
         assert client.request(method, path, json=payload).status_code == 403, path
 
@@ -117,6 +118,35 @@ def test_admin_can_pause_and_resume_installation_only_with_supported_worker(web,
     assert "policy_generation" not in response.json()
     stored = json.loads((control / "requests" / f"{response.json()['id']}.json").read_text(encoding="utf-8"))
     assert stored["policy_generation"] == saved["generation"]
+
+
+def test_admin_can_switch_only_preconfigured_channel(web, session, control):
+    admin = user(web, session, "root", "admin")
+    channel = "/api/admin/updates/channel"
+    assert admin.put(channel, json={"channel": "dev"}).status_code == 503
+    update_control.atomic_json(control / "status.json", {
+        "enabled": True, "phase": "available", "checked_channel": "stable", "available_version": "0.10.2",
+        "channels": {"stable": "refs/heads/release", "dev": "refs/heads/dev", "other": "refs/heads/ignored"},
+    })
+    initial = admin.get("/api/admin/updates").json()
+    assert initial["channels"] == {"stable": "refs/heads/release", "dev": "refs/heads/dev"}
+    assert initial["channel"] == "stable" and initial["available_version"] == "0.10.2"
+    for body in ({"channel": "main"}, {"channel": "dev", "ref": "other"}, {"channel": True}):
+        assert admin.put(channel, json=body).status_code == 422
+    assert admin.put(channel, json={"channel": "dev"}).json() == {"channel": "dev"}
+    saved = json.loads((control / "channel.json").read_text(encoding="utf-8"))
+    assert admin.put(channel, json={"channel": "dev"}).status_code == 200
+    assert json.loads((control / "channel.json").read_text(encoding="utf-8")) == saved
+    status = admin.get("/api/admin/updates").json()
+    assert status["channel"] == "dev" and status["phase"] == "idle"
+    assert "available_version" not in status and "generation" not in status
+    for action in ("check", "apply"):
+        public = admin.post(f"/api/admin/updates/{action}", json={}).json()
+        queued = json.loads((control / "requests" / f"{public['id']}.json").read_text(encoding="utf-8"))
+        assert "channel_generation" not in public
+        assert queued["channel"] == "dev" and queued["channel_generation"] == saved["generation"]
+    assert admin.put(channel, json={"channel": "stable"}).json() == {"channel": "stable"}
+    assert admin.get("/api/admin/updates").json()["channel"] == "stable"
 
 
 @pytest.mark.parametrize("action", ["check", "apply"])

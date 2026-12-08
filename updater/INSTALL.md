@@ -59,6 +59,7 @@ Docker и сети. Для установки запустите ту же ко�
 | `--unit` | `portal-updater.service` |
 | `--repository` | Публичный репозиторий пакета |
 | `--ref` | `refs/heads/release` |
+| `--development-ref` | Не задан. Например, `refs/heads/dev` для установки разработки |
 | `--health-url` | `http://127.0.0.1:8080/api/health` |
 | `--initial-image` | `test-portal-portal` для main |
 | `--runner-image` | `test-portal-runner` |

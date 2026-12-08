@@ -1,0 +1,14 @@
+.projects { padding-top: 16px; }
+.projects .project-panel { padding: 20px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); margin-block: 16px; }
+.project-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; }
+.project-grid .project-panel { margin: 0; }
+.project-panel h2:first-child, .project-panel h3:first-child { margin-top: 0; }
+.project-items { padding: 0; list-style: none; }
+.project-description { white-space: pre-wrap; overflow-wrap: anywhere; }
+.project-source { overflow-wrap: anywhere; }
+.projects fieldset { display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.projects textarea { width: 100%; box-sizing: border-box; }
+.projects .project-document-form { max-width: 1000px; }
+.project-document-form textarea { font-family: monospace; }
+.project-document-choice { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.project-script-frame { display: block; width: 100%; min-height: 75vh; border: 1px solid var(--line); background: white; margin-top: 16px; }
