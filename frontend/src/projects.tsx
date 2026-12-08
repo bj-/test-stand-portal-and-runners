@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, NavLink, Outlet, Route, Routes, useNavigate, useOutletContext, useParams } from "react-router-dom";
 import { ApiError, getJson, permits, sendJson, type Me, type Project } from "./api";
 import { Loaded, Markdown, useLoad } from "./common";
+import { documentStatus } from "./document-status";
 import "./projects.css";
 
 type ProjectDetail = Project & { description: string; documents_origin?: "repository" };
@@ -24,21 +25,41 @@ const documentRequest = <T,>(url: string) => getJson<T>(url).catch((failure: unk
 });
 
 function RepositoryNotice() {
-  return <p className="project-repository-notice">Документация подключена из Git. Состав и версии документов определяются реестром источников в репозитории. Изменения вносятся в Git.</p>;
+  return <p className="project-repository-notice">Документация подключена из Git. Правки вносятся в репозитории.</p>;
 }
 
 function DocumentMetadata({ document, detail = false }: { document: Document; detail?: boolean }) {
-  const status = document.status && ({ active: "Действующий", current: "Актуальный", draft: "Черновик", archived: "Архивный", deprecated: "Устаревший", approved: "Утвержден" }[document.status.toLowerCase()] ?? document.status);
+  const status = documentStatus(document.status);
   return <><div className="project-document-meta">
     {document.kind && <span className="tag">{kindLabel(document.kind)}</span>}
-    {document.version && <span>Версия: {document.version}</span>}{status && <span>Статус: {status}</span>}
-    {document.origin === "repository" && <span className={`tag ${document.available === false ? "warning" : "good"}`}>{document.available === false ? "Markdown недоступен" : "Markdown доступен"}</span>}
+    {document.version && <span>Версия {document.version}</span>}
+    <span className="project-doc-badge" data-doc-tone={status.tone}>{status.label}</span>
+    {status.note && <span className="sub">{status.note}</span>}
     {document.origin === "manual" && <span className="sub">Добавлен вручную</span>}
   </div>{detail && <dl className="project-document-details">
     {document.source_id && <><dt>Источник в реестре</dt><dd>{document.source_id}</dd></>}
     {document.path && <><dt>Путь в репозитории</dt><dd><code>{document.path}</code></dd></>}
     {document.commit && <><dt>Коммит</dt><dd><code>{document.commit}</code></dd></>}
   </dl>}</>;
+}
+
+function DocumentCard({ project, document }: { project: string; document: Document }) {
+  const status = documentStatus(document.status);
+  const source = safeSource(document.source_url);
+  const type = document.kind ? kindLabel(document.kind) : "Документ";
+  return <li className="project-doc-card" data-doc-tone={status.tone}>
+    <div className="project-doc-row">
+      <span className="project-doc-kind" title={document.source_id}>{type}</span>
+      <Link className="project-doc-title" to={`${page(project)}/documents/${enc(document.id)}`}>{document.title}</Link>
+      {document.version && <span className="project-doc-version">{document.version}</span>}
+      <span className="project-doc-badge">{status.label}</span>
+      {source && <a className="project-doc-source" href={source} target="_blank" rel="noreferrer">Источник</a>}
+    </div>
+    {(status.note || document.available === false) && <p className="project-doc-note">
+      {status.note}
+      {document.available === false && <span className="project-doc-missing">{status.note && " · "}Нет .md в репозитории</span>}
+    </p>}
+  </li>;
 }
 
 export function ProjectsRoutes({ me }: { me: Me }) {
@@ -133,26 +154,27 @@ function Documents({ admin }: { admin: boolean }) {
   const repository = useRepositoryDocuments();
   const [revision, setRevision] = useState(0);
   const state = useLoad(() => documentRequest<Document[]>(`${base(project)}/documents`), [project, revision]);
-  return <><header className="page-head"><h2>Документация</h2><div className="links"><button className="link" onClick={() => setRevision((value) => value + 1)}>Обновить</button>{admin && !repository && <Link to={`${page(project)}/documents/new`}>Добавить документ</Link>}</div></header>
+  return <><header className="page-head project-doc-heading"><h2>Документация</h2><div className="links"><button className="link" onClick={() => setRevision((value) => value + 1)}>Обновить</button>{admin && !repository && <Link to={`${page(project)}/documents/new`}>Добавить документ</Link>}</div></header>
     {repository && <RepositoryNotice />}
     <Loaded state={state}>{(documents) => {
       if (!documents.length) return <p className="message">{repository ? "В реестре репозитория пока нет документов. Добавьте источники и Markdown в Git, затем обновите каталог." : admin ? "Документов пока нет. Добавьте Markdown вручную или загрузите файл .md." : "Документов пока нет. Администратор может добавить документы проекта."}</p>;
-      const groups = Array.from(new Set(documents.map((document) => document.origin === "repository" ? kindLabel(document.kind) : repository ? "Добавленные ранее вручную" : "Документы")));
-      return <>{groups.map((group) => <section key={group}>{groups.length > 1 && <h3>{group}</h3>}<ul className="project-items">{documents.filter((document) => (document.origin === "repository" ? kindLabel(document.kind) : repository ? "Добавленные ранее вручную" : "Документы") === group).map((document) => <li className="project-panel" key={document.id}>
-        <h3><Link to={`${page(project)}/documents/${enc(document.id)}`}>{documentLabel(document)}</Link></h3><DocumentMetadata document={document} /><Source url={document.source_url} />
-        {document.available === false && <p className="sub">Текст .md отсутствует или недоступен в репозитории. Откройте первоисточник по ссылке выше. Этот документ нельзя добавить к этапу до появления Markdown.</p>}
-      </li>)}</ul></section>)}</>;
+      return <ul className="project-doc-catalog">
+        {documents.map((document) => <DocumentCard project={project} document={document} key={document.id} />)}
+      </ul>;
     }}</Loaded></>;
 }
 
-function Source({ url }: { url: string }) { return url ? <p className="sub project-source">Первоисточник: {safeSource(url) ? <a href={url} target="_blank" rel="noreferrer">{url}</a> : url}</p> : <p className="sub">Первоисточник не указан.</p>; }
+function Source({ url }: { url: string }) {
+  const source = safeSource(url);
+  return <p className="sub project-source">{source ? <a href={source} target="_blank" rel="noreferrer">Источник</a> : "Источник не указан."}</p>;
+}
 
 function DocumentPage({ admin }: { admin: boolean }) {
   const project = useProject(); const { id = "" } = useParams();
   const repository = useRepositoryDocuments();
   const [revision, setRevision] = useState(0);
   const state = useLoad(() => documentRequest<Document>(`${base(project)}/documents/${enc(id)}`), [project, id, revision]);
-  return <><div className="links"><Link to={`${page(project)}/documents`}>К документации</Link><button className="link" onClick={() => setRevision((value) => value + 1)}>Обновить</button></div><Loaded state={state}>{(document) => <article className="project-panel"><header className="page-head"><h2>{documentLabel(document)}</h2>{admin && !repository && document.origin !== "repository" && <Link to={`${page(project)}/documents/${enc(id)}/edit`}>Изменить документ</Link>}</header><DocumentMetadata document={document} detail /><Source url={document.source_url} />{document.available === false ? <p className="message">Markdown этого документа недоступен. Используйте ссылку на первоисточник; текст появится после добавления .md в репозиторий.</p> : document.markdown ? <Markdown>{document.markdown}</Markdown> : <p className="sub">Документ пока пуст.</p>}</article>}</Loaded></>;
+  return <><div className="links"><Link to={`${page(project)}/documents`}>К документации</Link><button className="link" onClick={() => setRevision((value) => value + 1)}>Обновить</button></div><Loaded state={state}>{(document) => <article className="project-panel project-doc-detail" data-doc-tone={documentStatus(document.status).tone}><header className="page-head"><h2>{documentLabel(document)}</h2>{admin && !repository && document.origin !== "repository" && <Link to={`${page(project)}/documents/${enc(id)}/edit`}>Изменить документ</Link>}</header><DocumentMetadata document={document} detail /><Source url={document.source_url} />{document.available === false ? <p className="message">Markdown этого документа недоступен. Используйте ссылку на первоисточник; текст появится после добавления .md в репозиторий.</p> : document.markdown ? <Markdown>{document.markdown}</Markdown> : <p className="sub">Документ пока пуст.</p>}</article>}</Loaded></>;
 }
 
 function DocumentCreate() {
