@@ -61,6 +61,7 @@ class ProjectConfig:
     runner: str = "newman"
     capability: str = ""  # возможность агента для прогонов проекта; по умолчанию - имя исполнителя
     source: str = "yaml"
+    documents_index: str = ""  # opt-in: индекс документов относительно корня Git-репозитория tests
 
     @property
     def run_capability(self) -> str:
@@ -132,17 +133,31 @@ def load_projects(path: str | Path | None = None) -> list[ProjectConfig]:
     return [_project(code, item, file) for code, item in (data.get("projects") or {}).items()]
 
 
+def documents_index(value: object, tests: Path | None) -> str:
+    """Только канонический относительный POSIX path; доступность проверяет reader."""
+    if not isinstance(value, str):
+        raise ValueError("invalid_documents_index")
+    if value:
+        if (tests is None or len(value) > 2048 or "\\" in value or ":" in value
+                or not value.isprintable() or any(part in {"", ".", ".."} for part in value.split("/"))):
+            raise ValueError("invalid_documents_index")
+        value.encode("utf-8")
+    return value
+
+
 def _project(code: str, item: dict, file: Path) -> ProjectConfig:
     """Один YAML-проект; реестр обрабатывает ошибки соседних проектов независимо."""
+    tests = (file.parent / item["tests"]).resolve() if item.get("tests") else None
     return ProjectConfig(
         code,
         item.get("title", code),
         (file.parent / item["results"]).resolve(),
-        (file.parent / item["tests"]).resolve() if item.get("tests") else None,
+        tests,
         item.get("environments") or [],
         item.get("tests_url", ""),
         item.get("results_url", ""),
         [_stand(name, value or {}) for name, value in (item.get("stands") or {}).items()],
         item.get("runner") or "newman",
         item.get("capability") or "",
+        documents_index=documents_index(item.get("documents_index", ""), tests),
     )

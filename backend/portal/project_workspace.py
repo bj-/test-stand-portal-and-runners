@@ -11,10 +11,12 @@ from sqlalchemy.orm import Session
 from .auth import ADMIN, USER_ROLES, require
 from .db import get_session
 from .models import Project, ProjectDocument, ProjectStage, ProjectStageDocument
+from .repository_documents import RepositoryDocumentsError, repository_documents
 from .stands import _project, ensure_project
 from .test_data import DataRoute
 
 MAX_BODY = 2 * 1024 * 1024
+REPOSITORY_UNAVAILABLE = "документы репозитория недоступны; проверьте Git-репозиторий и индекс документов"
 
 
 class WorkspaceRoute(DataRoute):
@@ -129,7 +131,10 @@ def _project_row(session, code):
 def _detail(session, code):
     project = _project(session, code)
     row = session.get(Project, code)
-    return {"code": code, "title": project.title, "description": row.description if row else ""}
+    result = {"code": code, "title": project.title, "description": row.description if row else ""}
+    if project.documents_index:
+        result["documents_origin"] = "repository"
+    return result
 
 
 @router.get("/{code}", dependencies=[readers])
@@ -171,17 +176,51 @@ def _document_out(row, *, detail=False):
     return result
 
 
+def _repository(project):
+    if not project.documents_index:
+        return {}
+    try:
+        return repository_documents(project)
+    except RepositoryDocumentsError:
+        raise HTTPException(503, REPOSITORY_UNAVAILABLE) from None
+
+
+def _repository_id(value):
+    # Ручные документы используют UUID без префикса; Git refs никогда не редактируются.
+    return value.startswith("git-")
+
+
+def _missing_repository_document(row):
+    return {"id": row.id, "title": row.title, "source_url": row.source_url, "origin": "repository",
+            "source_id": "", "kind": "", "version": "", "status": "", "path": "", "commit": "", "available": False}
+
+
+def _manual_document(row, *, repository_enabled=False, detail=False):
+    result = _missing_repository_document(row) if _repository_id(row.id) else _document_out(row)
+    if repository_enabled and not _repository_id(row.id):
+        result["origin"] = "manual"
+    if detail:
+        result["markdown"] = "" if _repository_id(row.id) else row.markdown
+    return result
+
+
 @router.get("/{code}/documents", dependencies=[readers])
 def list_documents(code: str, session: Session = Depends(get_session)):
-    _project(session, code)
+    project = _project(session, code)
+    documents = _repository(project)
     # Markdown не загружается даже из БД при выдаче списка.
     rows = session.execute(select(ProjectDocument.id, ProjectDocument.title, ProjectDocument.source_url)
                            .where(ProjectDocument.project == code).order_by(ProjectDocument.title, ProjectDocument.id))
-    return [dict(row._mapping) for row in rows]
+    result = [document.public() for document in documents.values()]
+    result.extend(_manual_document(row, repository_enabled=bool(project.documents_index))
+                  for row in rows if row.id not in documents)
+    return result
 
 
 @router.post("/{code}/documents", status_code=201, dependencies=[admins])
 def create_document(code: str, body: DocumentIn, session: Session = Depends(get_session)):
+    if _project(session, code).documents_index:
+        raise HTTPException(409, "документы проекта добавляются в Git-репозиторий")
     _project_row(session, code)
     row = ProjectDocument(id=str(uuid4()), project=code, **body.model_dump())
     session.add(row)
@@ -191,16 +230,29 @@ def create_document(code: str, body: DocumentIn, session: Session = Depends(get_
 
 @router.get("/{code}/documents/{document_id}", dependencies=[readers])
 def get_document(code: str, document_id: str, session: Session = Depends(get_session)):
-    return _document_out(_document(session, code, document_id), detail=True)
+    project = _project(session, code)
+    document_id = _id(document_id)
+    document = _repository(project).get(document_id)
+    if document is not None:
+        try:
+            markdown = document.markdown()
+        except RepositoryDocumentsError:
+            raise HTTPException(503, REPOSITORY_UNAVAILABLE) from None
+        return {**document.public(), "markdown": markdown}
+    return _manual_document(_document(session, code, document_id),
+                            repository_enabled=bool(project.documents_index), detail=True)
 
 
 @router.put("/{code}/documents/{document_id}", dependencies=[admins])
 def update_document(code: str, document_id: str, body: DocumentIn, session: Session = Depends(get_session)):
+    project = _project(session, code)
+    if project.documents_index or _repository_id(_id(document_id)):
+        raise HTTPException(409, "документы проекта изменяются в Git-репозитории")
     row = _document(session, code, document_id)
     for key, value in body.model_dump().items():
         setattr(row, key, value)
     _commit(session)
-    return _document_out(row, detail=True)
+    return _manual_document(row, repository_enabled=bool(project.documents_index), detail=True)
 
 
 def _stage(session, code, stage_id, *, lock=False):
@@ -223,12 +275,45 @@ def _document_ids(session, stage_id):
                                 .order_by(ProjectStageDocument.position)))
 
 
+def _stage_documents(session, row, ids):
+    """Создать только FK refs, никогда не сохранять Markdown из Git в БД."""
+    existing = set(_document_ids(session, row.id))
+    stored = set(session.scalars(select(ProjectDocument.id).where(
+        ProjectDocument.project == row.project, ProjectDocument.id.in_(ids))))
+    new_git = {document_id for document_id in ids if _repository_id(document_id) and document_id not in existing}
+    documents = _repository(_project(session, row.project)) if new_git else {}
+    for document_id in ids:
+        if _repository_id(document_id):
+            if document_id in existing and document_id in stored:
+                continue  # Можно сохранить прежнюю ссылку после удаления документа из индекса.
+            document = documents.get(document_id)
+            if document is None or not document.available:
+                raise HTTPException(422, "документ репозитория отсутствует или недоступен")
+        elif document_id not in stored:
+            raise HTTPException(422, "документы должны принадлежать проекту этапа")
+    # Upsert не прерывает PostgreSQL transaction при одновременной привязке одного Git ref.
+    for document_id in sorted(new_git - stored):
+        document = documents[document_id]
+        dialect = session.get_bind().dialect.name
+        if dialect == "postgresql":
+            from sqlalchemy.dialects.postgresql import insert
+        elif dialect == "sqlite":
+            from sqlalchemy.dialects.sqlite import insert
+        else:
+            raise HTTPException(503, "привязка документов недоступна для этой БД")
+        session.execute(insert(ProjectDocument).values(
+            id=document_id, project=row.project, title=document.title[:200],
+            source_url=document.source_url if len(document.source_url) <= 2048 else "", markdown=""
+        ).on_conflict_do_nothing(index_elements=[ProjectDocument.id]))
+        reference_project = session.scalar(select(ProjectDocument.project).where(ProjectDocument.id == document_id))
+        if reference_project != row.project:
+            session.rollback()
+            raise HTTPException(422, "документы должны принадлежать проекту этапа")
+
+
 def _write_stage(session, row, body):
     ids = body.document_ids
-    found = set(session.scalars(select(ProjectDocument.id).where(
-        ProjectDocument.project == row.project, ProjectDocument.id.in_(ids))))
-    if found != set(ids):
-        raise HTTPException(422, "документы должны принадлежать проекту этапа")
+    _stage_documents(session, row, ids)
     for key in ("title", "description", "position"):
         setattr(row, key, getattr(body, key))
     session.add(row)

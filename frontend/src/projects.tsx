@@ -4,8 +4,9 @@ import { ApiError, getJson, permits, sendJson, type Me, type Project } from "./a
 import { Loaded, Markdown, useLoad } from "./common";
 import "./projects.css";
 
-type ProjectDetail = Project & { description: string };
-type Document = { id: string; title: string; source_url: string; markdown: string };
+type ProjectDetail = Project & { description: string; documents_origin?: "repository" };
+type ProjectContext = { refreshProject: () => void; repositoryDocuments: boolean };
+type Document = { id: string; title: string; source_url: string; markdown: string; origin?: "repository" | "manual"; source_id?: string; kind?: string; version?: string; status?: string; path?: string; commit?: string; available?: boolean };
 type Stage = { id: string; title: string; description: string; position: number; document_ids: string[] };
 type Script = { id: string; title: string; description: string; can_run: boolean; can_download: boolean };
 const enc = encodeURIComponent;
@@ -14,6 +15,31 @@ const page = (project: string) => `/projects/${enc(project)}`;
 const errorText = (error: unknown) => error instanceof Error ? error.message : "Не удалось выполнить запрос";
 const safeSource = (url: string) => /^https?:\/\//i.test(url) ? url : undefined;
 function useProject() { return useParams().project ?? ""; }
+function useRepositoryDocuments() { return useOutletContext<ProjectContext>().repositoryDocuments; }
+const kindLabel = (kind?: string) => ({ chtz: "ЧТЗ", pmi: "ПМИ", specification: "Спецификация" }[kind?.toLowerCase() ?? ""] ?? kind ?? "Документы");
+const documentLabel = (document: Document) => [document.kind && kindLabel(document.kind), document.title, document.version && `версия ${document.version}`].filter(Boolean).join(" · ");
+const documentRequest = <T,>(url: string) => getJson<T>(url).catch((failure: unknown) => {
+  if (failure instanceof ApiError && failure.status === 503) throw new Error("Репозиторий документации временно недоступен. Проверьте подключение и настройку реестра источников или повторите загрузку позже.");
+  throw failure;
+});
+
+function RepositoryNotice() {
+  return <p className="project-repository-notice">Документация подключена из Git. Состав и версии документов определяются реестром источников в репозитории. Изменения вносятся в Git.</p>;
+}
+
+function DocumentMetadata({ document, detail = false }: { document: Document; detail?: boolean }) {
+  const status = document.status && ({ active: "Действующий", current: "Актуальный", draft: "Черновик", archived: "Архивный", deprecated: "Устаревший", approved: "Утвержден" }[document.status.toLowerCase()] ?? document.status);
+  return <><div className="project-document-meta">
+    {document.kind && <span className="tag">{kindLabel(document.kind)}</span>}
+    {document.version && <span>Версия: {document.version}</span>}{status && <span>Статус: {status}</span>}
+    {document.origin === "repository" && <span className={`tag ${document.available === false ? "warning" : "good"}`}>{document.available === false ? "Markdown недоступен" : "Markdown доступен"}</span>}
+    {document.origin === "manual" && <span className="sub">Добавлен вручную</span>}
+  </div>{detail && <dl className="project-document-details">
+    {document.source_id && <><dt>Источник в реестре</dt><dd>{document.source_id}</dd></>}
+    {document.path && <><dt>Путь в репозитории</dt><dd><code>{document.path}</code></dd></>}
+    {document.commit && <><dt>Коммит</dt><dd><code>{document.commit}</code></dd></>}
+  </dl>}</>;
+}
 
 export function ProjectsRoutes({ me }: { me: Me }) {
   const admin = me.role === "admin";
@@ -25,7 +51,7 @@ export function ProjectsRoutes({ me }: { me: Me }) {
       <Route index element={<ProjectOverview admin={admin} />} />
       <Route path="edit" element={admin ? <ProjectEdit /> : denied} />
       <Route path="documents" element={<Documents admin={admin} />} />
-      <Route path="documents/new" element={admin ? <DocumentEditor /> : denied} />
+      <Route path="documents/new" element={admin ? <DocumentCreate /> : denied} />
       <Route path="documents/:id" element={<DocumentPage admin={admin} />} />
       <Route path="documents/:id/edit" element={admin ? <DocumentEdit /> : denied} />
       <Route path="stages" element={<Stages admin={admin} />} />
@@ -56,7 +82,7 @@ function ProjectLayout() {
       <NavLink to={`${page(project)}/documents`}>Документация</NavLink>
       <NavLink to={`${page(project)}/stages`}>Этапы</NavLink>
       <NavLink to={`${page(project)}/scripts`}>Тестовые скрипты</NavLink>
-    </nav><Outlet context={{ refreshProject: () => setRevision((value) => value + 1) }} />
+    </nav><Outlet context={{ refreshProject: () => setRevision((value) => value + 1), repositoryDocuments: item.documents_origin === "repository" } satisfies ProjectContext} />
   </>}</Loaded></>;
 }
 
@@ -104,22 +130,42 @@ function ProjectEditor({ initial }: { initial?: ProjectDetail }) {
 
 function Documents({ admin }: { admin: boolean }) {
   const project = useProject();
-  const state = useLoad(() => getJson<Document[]>(`${base(project)}/documents`), [project]);
-  return <><header className="page-head"><h2>Документация</h2>{admin && <Link to={`${page(project)}/documents/new`}>Добавить документ</Link>}</header><Loaded state={state}>{(documents) => documents.length ? <ul className="project-items">{documents.map((document) => <li className="project-panel" key={document.id}><h3><Link to={`${page(project)}/documents/${enc(document.id)}`}>{document.title}</Link></h3><Source url={document.source_url} /></li>)}</ul> : <p className="message">Документов пока нет. {admin ? "Добавьте Markdown вручную или загрузите файл .md." : "Администратор может добавить документы проекта."}</p>}</Loaded></>;
+  const repository = useRepositoryDocuments();
+  const [revision, setRevision] = useState(0);
+  const state = useLoad(() => documentRequest<Document[]>(`${base(project)}/documents`), [project, revision]);
+  return <><header className="page-head"><h2>Документация</h2><div className="links"><button className="link" onClick={() => setRevision((value) => value + 1)}>Обновить</button>{admin && !repository && <Link to={`${page(project)}/documents/new`}>Добавить документ</Link>}</div></header>
+    {repository && <RepositoryNotice />}
+    <Loaded state={state}>{(documents) => {
+      if (!documents.length) return <p className="message">{repository ? "В реестре репозитория пока нет документов. Добавьте источники и Markdown в Git, затем обновите каталог." : admin ? "Документов пока нет. Добавьте Markdown вручную или загрузите файл .md." : "Документов пока нет. Администратор может добавить документы проекта."}</p>;
+      const groups = Array.from(new Set(documents.map((document) => document.origin === "repository" ? kindLabel(document.kind) : repository ? "Добавленные ранее вручную" : "Документы")));
+      return <>{groups.map((group) => <section key={group}>{groups.length > 1 && <h3>{group}</h3>}<ul className="project-items">{documents.filter((document) => (document.origin === "repository" ? kindLabel(document.kind) : repository ? "Добавленные ранее вручную" : "Документы") === group).map((document) => <li className="project-panel" key={document.id}>
+        <h3><Link to={`${page(project)}/documents/${enc(document.id)}`}>{documentLabel(document)}</Link></h3><DocumentMetadata document={document} /><Source url={document.source_url} />
+        {document.available === false && <p className="sub">Текст .md отсутствует или недоступен в репозитории. Откройте первоисточник по ссылке выше. Этот документ нельзя добавить к этапу до появления Markdown.</p>}
+      </li>)}</ul></section>)}</>;
+    }}</Loaded></>;
 }
 
-function Source({ url }: { url: string }) { return url ? <p className="sub project-source">Источник: {safeSource(url) ? <a href={url} target="_blank" rel="noreferrer">{url}</a> : url}</p> : <p className="sub">Источник не указан.</p>; }
+function Source({ url }: { url: string }) { return url ? <p className="sub project-source">Первоисточник: {safeSource(url) ? <a href={url} target="_blank" rel="noreferrer">{url}</a> : url}</p> : <p className="sub">Первоисточник не указан.</p>; }
 
 function DocumentPage({ admin }: { admin: boolean }) {
   const project = useProject(); const { id = "" } = useParams();
-  const state = useLoad(() => getJson<Document>(`${base(project)}/documents/${enc(id)}`), [project, id]);
-  return <><Link to={`${page(project)}/documents`}>К документации</Link><Loaded state={state}>{(document) => <article className="project-panel"><header className="page-head"><h2>{document.title}</h2>{admin && <Link to={`${page(project)}/documents/${enc(id)}/edit`}>Изменить документ</Link>}</header><Source url={document.source_url} /><Markdown>{document.markdown}</Markdown>{!document.markdown && <p className="sub">Документ пока пуст.</p>}</article>}</Loaded></>;
+  const repository = useRepositoryDocuments();
+  const [revision, setRevision] = useState(0);
+  const state = useLoad(() => documentRequest<Document>(`${base(project)}/documents/${enc(id)}`), [project, id, revision]);
+  return <><div className="links"><Link to={`${page(project)}/documents`}>К документации</Link><button className="link" onClick={() => setRevision((value) => value + 1)}>Обновить</button></div><Loaded state={state}>{(document) => <article className="project-panel"><header className="page-head"><h2>{documentLabel(document)}</h2>{admin && !repository && document.origin !== "repository" && <Link to={`${page(project)}/documents/${enc(id)}/edit`}>Изменить документ</Link>}</header><DocumentMetadata document={document} detail /><Source url={document.source_url} />{document.available === false ? <p className="message">Markdown этого документа недоступен. Используйте ссылку на первоисточник; текст появится после добавления .md в репозиторий.</p> : document.markdown ? <Markdown>{document.markdown}</Markdown> : <p className="sub">Документ пока пуст.</p>}</article>}</Loaded></>;
+}
+
+function DocumentCreate() {
+  const repository = useRepositoryDocuments();
+  return repository ? <RepositoryNotice /> : <DocumentEditor />;
 }
 
 function DocumentEdit() {
   const project = useProject(); const { id = "" } = useParams();
+  const repository = useRepositoryDocuments();
   const state = useLoad(() => getJson<Document>(`${base(project)}/documents/${enc(id)}`), [project, id]);
-  return <Loaded state={state}>{(document) => <DocumentEditor key={`${project}/${id}`} initial={document} />}</Loaded>;
+  if (repository) return <RepositoryNotice />;
+  return <Loaded state={state}>{(document) => document.origin === "repository" ? <RepositoryNotice /> : <DocumentEditor key={`${project}/${id}`} initial={document} />}</Loaded>;
 }
 
 function DocumentEditor({ initial }: { initial?: Document }) {
@@ -165,8 +211,11 @@ function Stages({ admin }: { admin: boolean }) {
 
 function StagePage({ admin }: { admin: boolean }) {
   const project = useProject(); const { id = "" } = useParams();
-  const state = useLoad(() => Promise.all([getJson<Stage>(`${base(project)}/stages/${enc(id)}`), getJson<Document[]>(`${base(project)}/documents`)]), [project, id]);
-  return <><Link to={`${page(project)}/stages`}>К этапам</Link><Loaded state={state}>{([stage, documents]) => <article className="project-panel"><header className="page-head"><h2>{stage.title}</h2>{admin && <Link to={`${page(project)}/stages/${enc(id)}/edit`}>Изменить этап</Link>}</header><p className="project-description">{stage.description || "Описание этапа пока не добавлено."}</p><h3>Документы этапа</h3>{stage.document_ids.length ? <ul>{stage.document_ids.map((documentId) => <li key={documentId}><Link to={`${page(project)}/documents/${enc(documentId)}`}>{documents.find((document) => document.id === documentId)?.title ?? documentId}</Link></li>)}</ul> : <p className="sub">Документы не привязаны.</p>}</article>}</Loaded></>;
+  const state = useLoad(() => Promise.all([getJson<Stage>(`${base(project)}/stages/${enc(id)}`), documentRequest<Document[]>(`${base(project)}/documents`)]), [project, id]);
+  return <><Link to={`${page(project)}/stages`}>К этапам</Link><Loaded state={state}>{([stage, documents]) => <article className="project-panel"><header className="page-head"><h2>{stage.title}</h2>{admin && <Link to={`${page(project)}/stages/${enc(id)}/edit`}>Изменить этап</Link>}</header><p className="project-description">{stage.description || "Описание этапа пока не добавлено."}</p><h3>Документы этапа</h3>{stage.document_ids.length ? <ul>{stage.document_ids.map((documentId) => {
+    const document = documents.find((item) => item.id === documentId);
+    return <li key={documentId}><Link to={`${page(project)}/documents/${enc(documentId)}`}>{document ? documentLabel(document) : documentId}</Link>{document?.available === false && <span className="sub"> · Markdown недоступен</span>}</li>;
+  })}</ul> : <p className="sub">Документы не привязаны.</p>}</article>}</Loaded></>;
 }
 
 function StageEdit() {
@@ -177,13 +226,14 @@ function StageEdit() {
 
 function StageEditor({ initial }: { initial?: Stage }) {
   const project = useProject(); const navigate = useNavigate();
-  const documents = useLoad(() => getJson<Document[]>(`${base(project)}/documents`), [project]);
+  const documents = useLoad(() => documentRequest<Document[]>(`${base(project)}/documents`), [project]);
   const [title, setTitle] = useState(initial?.title ?? ""); const [description, setDescription] = useState(initial?.description ?? "");
   const [position, setPosition] = useState(initial?.position ?? 0); const [ids, setIds] = useState(initial?.document_ids ?? []);
   const [saving, setSaving] = useState(false); const [error, setError] = useState("");
   async function submit(event: FormEvent) {
     event.preventDefault(); if (saving) return;
     if (!title.trim() || !Number.isInteger(position) || position < 0) { setError("Введите название и целую неотрицательную позицию этапа."); return; }
+    if (ids.some((id) => !initial?.document_ids.includes(id) && documents.data?.find((document) => document.id === id)?.available === false)) { setError("К этапу можно добавлять только документы с доступным Markdown."); return; }
     setSaving(true); setError("");
     try { const result = await sendJson<Stage>(`${base(project)}/stages${initial ? `/${enc(initial.id)}` : ""}`, initial ? "PUT" : "POST", { title, description, position, document_ids: ids }); navigate(`${page(project)}/stages/${enc(initial?.id ?? result.id)}`); }
     catch (failure) { setError(errorText(failure)); } finally { setSaving(false); }
@@ -192,7 +242,11 @@ function StageEditor({ initial }: { initial?: Stage }) {
     <label>Название<input required maxLength={200} value={title} onChange={(event) => setTitle(event.target.value)} /></label>
     <label>Описание<textarea rows={5} value={description} onChange={(event) => setDescription(event.target.value)} /></label>
     <label>Позиция в списке<input type="number" min={0} step={1} required value={position} onChange={(event) => setPosition(event.target.valueAsNumber)} /></label>
-    <h3>Документы этапа</h3><Loaded state={documents}>{(items) => items.length ? items.map((document) => <div className="project-document-choice" key={document.id}><label className="check"><input type="checkbox" checked={ids.includes(document.id)} onChange={(event) => setIds((current) => event.target.checked ? [...current, document.id] : current.filter((id) => id !== document.id))} />{document.title}</label><Link to={`${page(project)}/documents/${enc(document.id)}`} target="_blank" rel="noreferrer">Открыть документ</Link></div>) : <p className="sub">Сначала добавьте документы в разделе «Документация».</p>}</Loaded>
+    <h3>Документы этапа</h3><Loaded state={documents}>{(items) => <>
+      {!items.length && <p className="sub">В каталоге пока нет документов. Проверьте раздел «Документация».</p>}
+      {items.map((document) => <div className="project-document-choice" key={document.id}><div><label className="check"><input type="checkbox" checked={ids.includes(document.id)} disabled={document.available === false && !ids.includes(document.id)} onChange={(event) => setIds((current) => event.target.checked ? [...current, document.id] : current.filter((id) => id !== document.id))} />{documentLabel(document)}</label>{document.available === false && <p className="sub">Markdown недоступен. {ids.includes(document.id) ? "Существующую связь можно снять." : "Добавление к этапу недоступно."}</p>}</div><Link to={`${page(project)}/documents/${enc(document.id)}`} target="_blank" rel="noreferrer">Открыть документ</Link></div>)}
+      {ids.filter((id) => !items.some((document) => document.id === id)).map((id) => <div className="project-document-choice" key={id}><span>Документ отсутствует в каталоге: {id}</span><button type="button" className="link" onClick={() => setIds((current) => current.filter((item) => item !== id))}>Снять связь</button></div>)}
+    </>}</Loaded>
     </fieldset>{error && <p className="message error" role="alert">{error}</p>}<div className="links"><button className="primary" disabled={saving || !documents.data}>{saving ? "Сохранение…" : "Сохранить"}</button><Link to={`${page(project)}/stages${initial ? `/${enc(initial.id)}` : ""}`}>Отмена</Link></div></form></>;
 }
 

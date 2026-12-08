@@ -12,3 +12,12 @@
 .project-document-form textarea { font-family: monospace; }
 .project-document-choice { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .project-script-frame { display: block; width: 100%; min-height: 75vh; border: 1px solid var(--line); background: white; margin-top: 16px; }
+.project-repository-notice { padding: 12px 16px; border-left: 3px solid var(--accent); background: var(--surface); }
+.project-document-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.project-document-details { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; }
+.project-document-details dt { color: var(--ink-2); }
+.project-document-details dd { margin: 0; overflow-wrap: anywhere; }
+.project-document-choice > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .project-document-details { grid-template-columns: minmax(0, 1fr); }
+}

@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from .config import ProjectConfig, StandConfig, _project
+from .config import ProjectConfig, StandConfig, _project, documents_index
 from .models import Job, Project, StandBuild, StandInstance, StandTemplate
 from .stand_contract import LIVENESS_STAGE, binding_titles
 
@@ -54,7 +54,7 @@ class ProjectRegistry:
         return self.projects[code]
 
 
-_FIELDS = frozenset({"results", "tests", "tests_url", "results_url", "environments", "runner", "capability"})
+_FIELDS = frozenset({"results", "tests", "tests_url", "results_url", "environments", "runner", "capability", "documents_index"})
 
 
 def _valid_code(code: object) -> bool:
@@ -110,7 +110,11 @@ def _db_project(row: Project) -> ProjectConfig:
         if not isinstance(value, str) or (key == "runner" and not value.strip()):
             raise _error("invalid_configuration")
         strings[key] = value
-    return ProjectConfig(code=row.code, title=row.title, **paths, **strings,
+    try:
+        index = documents_index(settings.get("documents_index", ""), paths["tests"])
+    except (ValueError, UnicodeError):
+        raise _error("invalid_configuration") from None
+    return ProjectConfig(code=row.code, title=row.title, **paths, **strings, documents_index=index,
                          environments=_environments(settings.get("environments", [])), source="database")
 
 
