@@ -161,7 +161,10 @@ export function ProjectSummariesPage() {
   const requested = params.get("project");
   return (
     <>
-      <header className="page-head"><h1>Сводки тестирования</h1></header>
+      <header className="page-head">
+        <h1>Сводки тестирования</h1>
+        <p className="notice summary-development">Раздел находится в разработке</p>
+      </header>
       <p className="sub">Срезы по модулям и проектам: состав тестов, покрытие, результаты и выводы о готовности.</p>
       <Loaded state={projects}>{(items) => {
         const active = requested === null ? items[0] : items.find((project) => project.code === requested);

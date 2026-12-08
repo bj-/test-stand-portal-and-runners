@@ -380,6 +380,14 @@ a.stat.critical { background: color-mix(in srgb, var(--critical) 6%, var(--surfa
 .summary-list .gpanel-body { padding-block: 14px; overflow-wrap: anywhere; }
 .summary-list h2 { margin: 5px 0; font-size: 18px; }
 .summary-head { justify-content: space-between; }
+.summary-development {
+  box-sizing: border-box;
+  flex: 0 0 100%;
+  margin: 0;
+  border-inline-start: 4px solid var(--accent);
+  font-size: 1.25rem;
+  font-weight: 650;
+}
 .summary-head h1 { margin: 4px 0; overflow-wrap: anywhere; }
 .summary-downloads { gap: 10px 16px; }
 .summary-back { margin: 0 0 12px; }

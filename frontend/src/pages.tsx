@@ -357,30 +357,9 @@ export function StatsPage() {
             </div>
             <h2>Последние прогоны</h2>
             <Trend points={stats.trend} />
-            <h2>Чаще всего падают</h2>
-            <FailingTable items={stats.top_failing} />
-            <h2>Нестабильные</h2>
-            <p className="sub">Итог менялся не меньше двух раз подряд идущими прогонами</p>
-            <FailingTable items={stats.unstable} />
           </>
         )}
       </Loaded>
     </>
-  );
-}
-
-function FailingTable({ items }: { items: Stats["top_failing"] }) {
-  if (items.length === 0) return <p className="message">Нет данных</p>;
-  return (
-    <div className="table-wrap">
-      <table>
-        <thead><tr><th>Тест</th><th>Упал</th><th>Из прогонов</th></tr></thead>
-        <tbody>
-          {items.map((t) => (
-            <tr key={t.path}><td className="wide">{t.path}</td><td>{t.failed}</td><td>{t.runs}</td></tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
   );
 }
