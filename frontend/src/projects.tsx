@@ -158,9 +158,23 @@ function Documents({ admin }: { admin: boolean }) {
     {repository && <RepositoryNotice />}
     <Loaded state={state}>{(documents) => {
       if (!documents.length) return <p className="message">{repository ? "В реестре репозитория пока нет документов. Добавьте источники и Markdown в Git, затем обновите каталог." : admin ? "Документов пока нет. Добавьте Markdown вручную или загрузите файл .md." : "Документов пока нет. Администратор может добавить документы проекта."}</p>;
-      return <ul className="project-doc-catalog">
-        {documents.map((document) => <DocumentCard project={project} document={document} key={document.id} />)}
-      </ul>;
+      const groups = new Map<string, Document[]>();
+      for (const document of documents) {
+        const group = document.origin === "repository"
+          ? kindLabel(document.kind)
+          : repository ? "Добавленные ранее вручную" : "Документы";
+        const items = groups.get(group) ?? [];
+        items.push(document);
+        groups.set(group, items);
+      }
+      return <div className="project-doc-groups">
+        {[...groups].map(([group, items]) => <section className="project-doc-group" aria-label={group} key={group}>
+          {groups.size > 1 && <h3 className="project-doc-group-title">{group}</h3>}
+          <ul className="project-doc-catalog">
+            {items.map((document) => <DocumentCard project={project} document={document} key={document.id} />)}
+          </ul>
+        </section>)}
+      </div>;
     }}</Loaded></>;
 }
 

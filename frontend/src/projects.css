@@ -22,7 +22,14 @@
 .projects [data-doc-tone="draft"] { --doc-accent: var(--muted); --doc-ink: var(--ink-2); }
 .projects [data-doc-tone="approved"] { --doc-accent: var(--good); --doc-ink: var(--good-ink); }
 
-.project-doc-catalog { display: grid; gap: 7px; margin: 14px 0; padding: 0; list-style: none; }
+.project-doc-groups { display: grid; gap: 18px; margin: 14px 0; }
+.project-doc-group { min-width: 0; }
+.project-doc-group-title {
+  display: flex; align-items: center; gap: 10px;
+  margin: 0 0 8px; color: var(--ink); font-size: 13px; font-weight: 650;
+}
+.project-doc-group-title::after { content: ""; flex: 1; border-block-start: 1px solid var(--line); }
+.project-doc-catalog { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
 .project-doc-card {
   display: grid; gap: 5px; min-width: 0; padding: 8px 13px;
   border: 1px solid var(--line); border-inline-start: 3px solid var(--doc-stripe, var(--doc-accent)); border-radius: 4px;
