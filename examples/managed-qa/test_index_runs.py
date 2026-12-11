@@ -7,8 +7,9 @@ from index_runs import PROJECT, ready_result
 
 
 @pytest.fixture
-def output(tmp_path):
-    job = SimpleNamespace(id=42, run_id=f"{PROJECT}-20261209-012345-Web")
+def output(tmp_path, request):
+    suite = getattr(request, "param", "Web")
+    job = SimpleNamespace(id=42, run_id=f"{PROJECT}-20261209-012345-{suite}")
     results, artifacts = tmp_path / "results", tmp_path / "artifacts"
     run = results / "runs" / "2026" / "12" / job.run_id
     run.mkdir(parents=True)
@@ -21,6 +22,7 @@ def output(tmp_path):
     return results, artifacts, job, run, report
 
 
+@pytest.mark.parametrize("output", ["API", "Web", "Roles"], indirect=True)
 def test_result_is_ready_after_upload(output):
     results, artifacts, job, run, _ = output
     assert ready_result(results, artifacts, job) == run

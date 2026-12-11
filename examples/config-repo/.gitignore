@@ -1,0 +1,11 @@
+*.token
+*.key
+*.pem
+*.env
+!.env.example
+!*.env.example
+secrets/
+state/
+work/
+results/
+checkouts/

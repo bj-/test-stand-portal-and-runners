@@ -1,0 +1,1 @@
+{"schema_version":1,"role":"api","workspace":"../work/api","base_url":"http://stand.example.invalid:18080","stand":{"target":"demo-dev","environment":"dev","build_id":"initial","source_sha":"1111111111111111111111111111111111111111"},"options":{"expected_version":"1.0.0"}}

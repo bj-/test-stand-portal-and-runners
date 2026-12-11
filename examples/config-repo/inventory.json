@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "hosts": {
+    "control": {"address": "portal.example.invalid"},
+    "compute": {"address": "stand.example.invalid"},
+    "runners": {"address": "runners.example.invalid"},
+    "mobile": {"address": "devices.example.invalid"}
+  },
+  "roles": {
+    "portal": {"type": "portal", "host": "control", "config": "portal-hosts.json"},
+    "docker-dev": {"type": "docker-stand", "host": "compute", "config": "stand-dev.json"},
+    "docker-test": {"type": "docker-stand", "host": "compute", "config": "stand-test.json"},
+    "docker-stage": {"type": "docker-stand", "host": "compute", "config": "stand-stage.json"},
+    "worker": {"type": "stand-worker", "host": "compute", "config": "worker-catalogs.json"},
+    "api": {"type": "runner-api", "host": "runners", "config": "runners-api.json"},
+    "web": {"type": "runner-web", "host": "runners", "config": "runners-web.json"},
+    "mobile": {"type": "runner-mobile", "host": "mobile", "config": "runners-mobile.json"},
+    "perf-k6": {"type": "runner-load", "host": "runners", "config": "runners-k6.json"},
+    "perf-jmeter": {"type": "runner-load", "host": "runners", "config": "runners-jmeter.json"},
+    "events": {"type": "event-agent", "host": "compute", "config": "events.json"},
+    "metrics": {"type": "observability", "host": "control", "config": "observability.env.example"}
+  },
+  "environments": {
+    "dev": {"stand": "docker-dev", "runners": ["api", "web", "mobile"]},
+    "test": {"stand": "docker-test", "runners": ["api", "web", "mobile", "perf-k6", "perf-jmeter"]},
+    "stage": {"stand": "docker-stage", "runners": ["api", "web"]}
+  },
+  "secret_refs": {"events-token": "file:/run/secrets/event-agent", "worker-token": "file:/run/secrets/stand-worker"}
+}

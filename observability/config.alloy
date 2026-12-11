@@ -1,0 +1,108 @@
+otelcol.receiver.otlp "k6" {
+  http {
+    endpoint = "0.0.0.0:4318"
+  }
+  output {
+    metrics = [otelcol.processor.attributes.k6.input]
+  }
+}
+
+otelcol.processor.attributes "k6" {
+  action {
+    key = "engine"
+    value = "k6"
+    action = "upsert"
+  }
+  output {
+    metrics = [otelcol.exporter.otlphttp.prometheus.input]
+  }
+}
+
+otelcol.receiver.influxdb "jmeter" {
+  endpoint = "0.0.0.0:8086"
+  output {
+    metrics = [otelcol.processor.attributes.jmeter.input]
+  }
+}
+
+otelcol.processor.attributes "jmeter" {
+  action {
+    key = "engine"
+    value = "jmeter"
+    action = "upsert"
+  }
+  output {
+    metrics = [otelcol.exporter.otlphttp.prometheus.input]
+  }
+}
+
+otelcol.exporter.otlphttp "prometheus" {
+  client {
+    endpoint = "http://prometheus:9090/api/v1/otlp"
+  }
+}
+
+prometheus.scrape "stand" {
+  targets = discovery.relabel.stand.output
+  job_name = "stand"
+  scrape_interval = "5s"
+  scrape_timeout = "3s"
+  forward_to = [prometheus.remote_write.local.receiver]
+}
+
+discovery.relabel "stand" {
+  targets = [{"__address__" = sys.env("STAND_METRICS_TARGET"), "environment" = sys.env("OBS_ENVIRONMENT"), "service" = "stand"}]
+  rule {
+    source_labels = ["__address__"]
+    regex = ".+"
+    action = "keep"
+  }
+}
+
+prometheus.remote_write "local" {
+  endpoint {
+    url = "http://prometheus:9090/api/v1/write"
+  }
+}
+
+loki.source.api "roles" {
+  http {
+    listen_address = "0.0.0.0"
+    listen_port = 3500
+  }
+  forward_to = [loki.relabel.bounded.receiver]
+}
+
+loki.relabel "bounded" {
+  forward_to = [loki.write.local.receiver]
+  rule {
+    target_label = "environment"
+    replacement = sys.env("OBS_ENVIRONMENT")
+  }
+  rule {
+    source_labels = ["service"]
+    regex = "(portal|stand|stand-worker|api|web|mobile|load|events|observability)"
+    target_label = "service"
+    replacement = "$1"
+  }
+  rule {
+    source_labels = ["service"]
+    regex = "(portal|stand|stand-worker|api|web|mobile|load|events|observability)"
+    action = "keep"
+  }
+  rule {
+    source_labels = ["level"]
+    regex = "(debug|info|warn|error)"
+    action = "keep"
+  }
+  rule {
+    regex = "environment|service|level"
+    action = "labelkeep"
+  }
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

@@ -18,3 +18,10 @@ frontend/node_modules
 frontend/dist
 backend/artifacts
 docs/runs
+.agents
+**/.venv
+**/node_modules
+**/data
+**/results
+**/artifacts
+**/*.token

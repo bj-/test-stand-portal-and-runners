@@ -49,7 +49,8 @@ def private_path(value, label, *, directory=False):
 
 def validate_config(value):
     stand.obj(value, ('schema_version', 'portal_url', 'token_file', 'host_id', 'work_root', 'catalogs'),
-              ('fetch', 'poll_seconds', 'timeout', 'ref_source', 'publish_ip', 'managed_run_overlays', 'backups'), label='worker config')
+              ('fetch', 'poll_seconds', 'timeout', 'ref_source', 'publish_ip', 'managed_run_overlays', 'backups', 'temporary'),
+              label='worker config')
     stand.version(value['schema_version'], 'worker config')
     config = dict(value)
     url = urllib.parse.urlsplit(stand.string(config['portal_url'], 'portal_url'))
@@ -104,6 +105,8 @@ def validate_config(value):
     config['publish_ip'] = runtime.publish_address(config.get('publish_ip', '127.0.0.1'))
     config['backups'] = backup_inputs.catalogue(config.get('backups', {}), config['catalogs'],
                                                [*roots, config['work_root']], config['publish_ip'])
+    if 'temporary' in config and type(config['temporary']) is not bool:
+        stand.fail('temporary: boolean required')
     for key, default in (('poll_seconds', 2), ('timeout', 900)):
         config.setdefault(key, default)
         number = config[key]
@@ -444,6 +447,7 @@ class Worker:
             def progress(record):
                 self.logs(workspace)
                 self.progress(record)
+            optional = {'temporary': True} if self.config.get('temporary') else {}
             state = runtime.run(workspace, retry=retry, timeout=self.config['timeout'], ports=spec['ports'],
                                 progress=progress, cancel=self.checkpoint,
                                 publish_ip=self.config.get('publish_ip', '127.0.0.1'),
@@ -451,7 +455,7 @@ class Worker:
                                 data_context={'project': spec['project'], 'stand': spec['stand'], 'target_host': self.config['host_id']},
                                 managed_run_overlays=self.config.get('managed_run_overlays'),
                                 backup=backup_inputs.resolve(self.config, spec['project'], snapshot['parameters'],
-                                                             spec.get('backup_sha256')))
+                                                             spec.get('backup_sha256')), **optional)
             self.check()
             self.logs(workspace)
             self.upload_artifacts(workspace, state, required=state.get('status') != 'limited')

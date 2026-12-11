@@ -1,0 +1,81 @@
+name: ${OBS_PROJECT_NAME:-stand-observability}
+services:
+  grafana:
+    image: grafana/grafana:12.1.1
+    restart: unless-stopped
+    ports:
+      - name: grafana
+        target: 3000
+        published: "${OBS_GRAFANA_PORT:-3000}"
+        host_ip: "${OBS_BIND_ADDRESS:-127.0.0.1}"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${OBS_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${OBS_ADMIN_PASSWORD:?Set OBS_ADMIN_PASSWORD in installation env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+      - loki
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yaml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${OBS_METRICS_RETENTION:-7d}
+      - --storage.tsdb.retention.size=${OBS_METRICS_SIZE:-2GB}
+      - --web.enable-otlp-receiver
+      - --web.enable-remote-write-receiver
+    volumes:
+      - prometheus-data:/prometheus
+      - ./prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
+  loki:
+    image: grafana/loki:3.5.3
+    restart: unless-stopped
+    command: [-config.file=/etc/loki/loki.yaml, -config.expand-env=true]
+    environment:
+      OBS_LOG_RETENTION: ${OBS_LOG_RETENTION:-168h}
+      OBS_LOG_RATE_MB: ${OBS_LOG_RATE_MB:-4}
+    volumes:
+      - loki-data:/loki
+      - ./loki.yaml:/etc/loki/loki.yaml:ro
+  alloy:
+    image: grafana/alloy:v1.10.2
+    restart: unless-stopped
+    command: [run, --server.http.listen-addr=0.0.0.0:12345, --storage.path=/var/lib/alloy/data, /etc/alloy/config.alloy]
+    environment:
+      STAND_METRICS_TARGET: ${STAND_METRICS_TARGET:-}
+      OBS_ENVIRONMENT: ${OBS_ENVIRONMENT:-dev}
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    ports:
+      - name: otlp-http
+        target: 4318
+        published: "${OBS_OTLP_PORT:-4318}"
+        host_ip: "${OBS_BIND_ADDRESS:-127.0.0.1}"
+      - name: influx-http
+        target: 8086
+        published: "${OBS_INFLUX_PORT:-8086}"
+        host_ip: "${OBS_BIND_ADDRESS:-127.0.0.1}"
+      - name: loki-push
+        target: 3500
+        published: "${OBS_LOGS_PORT:-3500}"
+        host_ip: "${OBS_BIND_ADDRESS:-127.0.0.1}"
+      - name: alloy-health
+        target: 12345
+        published: "${OBS_ALLOY_PORT:-12345}"
+        host_ip: "${OBS_BIND_ADDRESS:-127.0.0.1}"
+    volumes:
+      - alloy-data:/var/lib/alloy/data
+      - ./config.alloy:/etc/alloy/config.alloy:ro
+    depends_on:
+      - prometheus
+      - loki
+volumes:
+  grafana-data:
+  prometheus-data:
+  loki-data:
+  alloy-data:

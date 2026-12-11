@@ -1,0 +1,7 @@
+{
+  "schema_version": 1, "target": "demo-dev", "environment": "dev", "profile_version": 1,
+  "runtime": "server", "workspace": "../work/demo-dev",
+  "template": "./template.json", "catalog": "catalog.json", "request": "request-dev.json",
+  "exposure": {"bind_ip": "192.0.2.10", "advertise_host": "stand.example.invalid"},
+  "ports": {"baseUrl": 18080}
+}

@@ -1,0 +1,5 @@
+{
+  "schema_version": 1, "target": "demo-test", "environment": "test", "profile_version": 1,
+  "runtime": "local", "workspace": "../work/demo-test",
+  "template": "./template.json", "catalog": "catalog.json", "request": "request-test.json"
+}

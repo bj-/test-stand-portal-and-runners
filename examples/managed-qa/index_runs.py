@@ -15,7 +15,7 @@ from portal.models import Job, Run
 from portal.registry import load_registry
 
 PROJECT = "TEST-PORTAL-QA"
-RUN_ID = re.compile(rf"{PROJECT}-(\d{{4}})(\d{{2}})\d{{2}}-\d{{6}}-(?:API|Web)")
+RUN_ID = re.compile(rf"{PROJECT}-(\d{{4}})(\d{{2}})\d{{2}}-\d{{6}}-(?:API|Web|Roles)")
 
 
 def ready_result(results: Path, artifacts: Path, job: Job) -> Path | None:

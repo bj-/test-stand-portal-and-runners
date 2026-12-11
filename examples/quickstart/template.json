@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "quickstart",
+  "version": "1.0.0",
+  "components": [{"id":"app", "repository":"demo", "default_ref":"dev", "dependencies":[]}],
+  "compose": {"component":"app", "path":"compose.yaml", "required_services":["app"]},
+  "profiles": {"laptop":{"services":["app"],"resources":{"cpus":1,"memory_mb":256}}},
+  "lifecycle": {
+    "build": [{"component":"app","argv":["docker","compose","build","app"]}],
+    "deploy": [{"component":"app","argv":["docker","compose","up","-d","app"]}],
+    "migrate": [{"component":"app","argv":["docker","compose","run","--rm","--no-deps","app","python","app.py","migrate"]}],
+    "seed": [{"component":"app","argv":["docker","compose","run","--rm","--no-deps","app","python","app.py","seed"]}],
+    "healthcheck": [{"component":"app","argv":["docker","compose","up","-d","--wait","app"]}],
+    "smoke": [{"component":"app","argv":["docker","compose","run","--rm","--no-deps","app","python","-c","import urllib.request; assert urllib.request.urlopen('http://app:8080/version',timeout=3).status == 200"]}]
+  },
+  "parameters": {},
+  "secret_refs": [],
+  "smoke": {"runner":"app", "env":"local", "suite":"app.py"},
+  "output_bindings": {"baseUrl":{"service":"app","port":8080,"scheme":"http","path":"/"}}
+}

@@ -164,6 +164,22 @@ raise SystemExit(0)
                              if line.startswith("POSTGRES_PASSWORD="))
         self.assertNotIn(password_line.split("=", 1)[1].strip("'"), result.stdout + result.stderr)
 
+    def test_bash_portal_only_does_not_provision_or_launch_worker(self):
+        self.bash_fixture()
+        for _ in range(2):
+            result = self.run_bash("--portal-only", source=False)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        entries = [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
+        self.assertFalse(any("agent-init" in entry or "agent-start" in entry for entry in entries))
+        self.assertFalse((self.workspace / "agent").exists())
+        self.assertEqual(sum("admin-init" in entry for entry in entries), 2)
+        result = self.run_bash(source=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("режиме", result.stderr)
+        entries = [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
+        self.assertIn("init", entries[-1])
+        self.assertFalse((self.workspace / "agent").exists())
+
     def test_bash_legacy_marker_cannot_bypass_admin_check_or_hide_failure(self):
         self.bash_fixture()
         self.assertEqual(self.run_bash().returncode, 0)
@@ -244,7 +260,7 @@ $invokeArgs[$env:PORTAL_TEST_MODE] = $true
                     self.assertFalse(self.workspace.exists())
                     self.assertFalse(self.mutations.exists())
 
-    def run_powershell_install(self, executable, *, create_admin=False, source=True):
+    def run_powershell_install(self, executable, *, create_admin=False, source=True, portal_only=False):
         wrapper = r'''$ErrorActionPreference='Stop'
 function Get-Command {
     param([string]$Name, $ErrorAction)
@@ -275,10 +291,12 @@ function Set-Content { Mark-Mutation }
 $invokeArgs = @{ Workspace=$env:PORTAL_TEST_WORKSPACE }
 if ($env:PORTAL_TEST_EXPLICIT_SOURCE -eq '1') { $invokeArgs['PortalSource'] = $env:PORTAL_TEST_SOURCE }
 if ($env:PORTAL_TEST_CREATE_ADMIN -eq '1') { $invokeArgs['CreateAdmin'] = $true }
+if ($env:PORTAL_TEST_PORTAL_ONLY -eq '1') { $invokeArgs['PortalOnly'] = $true }
 & $env:PORTAL_TEST_INSTALL_PS @invokeArgs
 '''
         env = dict(self.env, PORTAL_TEST_CREATE_ADMIN="1" if create_admin else "0",
-                   PORTAL_TEST_EXPLICIT_SOURCE="1" if source else "0")
+                   PORTAL_TEST_EXPLICIT_SOURCE="1" if source else "0",
+                   PORTAL_TEST_PORTAL_ONLY="1" if portal_only else "0")
         env.setdefault("PORTAL_TEST_ADMIN_EXIT", "0")
         env.setdefault("PORTAL_TEST_AGENT_INIT_EXIT", "0")
         env.setdefault("PORTAL_TEST_AGENT_START_EXIT", "0")
@@ -300,6 +318,20 @@ if ($env:PORTAL_TEST_CREATE_ADMIN -eq '1') { $invokeArgs['CreateAdmin'] = $true 
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(Path(json.loads((self.workspace / ".portal-local.json").read_text())["portal_source"]), self.source)
             self.assertFalse(self.mutations.exists())
+
+    def test_powershell_portal_only_does_not_provision_or_launch_worker(self):
+        shells = self.powershells()
+        for executable in shells:
+            with self.subTest(executable=executable):
+                result = self.run_powershell_install(executable, source=False, portal_only=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                result = self.run_powershell_install(executable, source=False)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertFalse((self.workspace / "agent").exists())
+        entries = [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
+        self.assertFalse(any("agent-init" in entry or "agent-start" in entry for entry in entries))
+        self.assertEqual(sum("admin-init" in entry for entry in entries), len(shells))
+        self.assertIn("init", entries[-1])
 
     def test_powershell_admin_init_is_automatic_repeated_and_failure_is_fatal(self):
         for executable in self.powershells():

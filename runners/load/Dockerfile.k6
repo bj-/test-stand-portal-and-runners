@@ -1,0 +1,7 @@
+FROM grafana/k6:1.0.0 AS engine
+FROM python:3.12.10-slim-bookworm
+COPY --from=engine /usr/bin/k6 /usr/local/bin/k6
+WORKDIR /opt/load
+COPY runners/load/settings.py runners/load/execute.py runners/load/health.js runners/load/health.jmx ./
+ENV LOAD_ENGINE=k6 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ENTRYPOINT ["python", "/opt/load/execute.py"]

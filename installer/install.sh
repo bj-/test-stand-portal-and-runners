@@ -2,9 +2,9 @@
 # Bootstrap for Ubuntu 24.04+ and macOS. No privileged actions in --check/--dry-run.
 set -euo pipefail
 
-workspace='' portal_source='' install_name='' install_port='' create_admin=0 mode=install
+workspace='' portal_source='' install_name='' install_port='' create_admin=0 portal_only=0 mode=install
 usage() {
-  printf '%s\n' 'Usage: bash installer/install.sh --workspace PATH [--portal-source PATH] [--name NAME] [--port PORT] [--create-admin] [--check | --plan | --dry-run]'
+  printf '%s\n' 'Usage: bash installer/install.sh --workspace PATH [--portal-source PATH] [--name NAME] [--port PORT] [--create-admin] [--portal-only] [--check | --plan | --dry-run]'
 }
 fail() { printf 'Ошибка: %s\n' "$*" >&2; exit 1; }
 while (($#)); do
@@ -17,6 +17,7 @@ while (($#)); do
       esac
       shift 2;;
     --create-admin) create_admin=1; shift;;
+    --portal-only) portal_only=1; shift;;
     --check) [[ $mode == install ]] || fail 'Выберите только один режим'; mode=check; shift;;
     --plan|--dry-run) [[ $mode == install ]] || fail 'Выберите только один режим'; mode=plan; shift;;
     -h|--help) usage; exit 0;;
@@ -44,6 +45,7 @@ rerun() {
   [[ -z $install_name ]] || printf ' --name %q' "$install_name"
   [[ -z $install_port ]] || printf ' --port %q' "$install_port"
   ((create_admin == 0)) || printf ' --create-admin'
+  ((portal_only == 0)) || printf ' --portal-only'
   printf '\n'
 }
 resume() { printf '%s\n' "$*" >&2; rerun >&2; exit 20; }
@@ -65,7 +67,12 @@ if [[ $mode == plan ]]; then
   else
     printf '%s\n' 'При необходимости: sudo apt-get install python3 git ca-certificates curl; официальный Docker apt repo/key; docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin; systemctl enable --now docker.' 'При необходимости: добавить текущего пользователя в группу docker; завершить с кодом 20 для перелогина.'
   fi
-  printf '%s\n' 'Затем launcher init, doctor, up; ожидание /api/health; автоматическая admin-init: admin со случайным паролем только при пустой базе пользователей (пароль выводится один раз при создании), существующие учётные записи сохраняются. Затем agent-init и agent-start: токен host-агента сохраняется, фоновый worker запускается автоматически.'
+  printf '%s\n' 'Затем launcher init, doctor, up, ожидание /api/health и admin-init. При пустой базе создается admin со случайным паролем, который выводится один раз. Существующие учетные записи сохраняются.'
+  if ((portal_only)); then
+    printf '%s\n' '--portal-only пропускает agent-init и agent-start. Устанавливается только портал.'
+  else
+    printf '%s\n' 'Затем agent-init и agent-start. Токен host-агента сохраняется, фоновый worker запускается автоматически.'
+  fi
   rerun
   exit 0
 fi
@@ -177,15 +184,18 @@ until working_docker; do
   if ((SECONDS >= deadline)); then resume 'Docker пока недоступен. Запустите Docker Desktop/Engine с Linux containers, завершите первый запуск и повторите installer.'; fi
   sleep 3
 done
-init_args=(init)
+init_args=(--workspace "$workspace")
+[[ -z $portal_source ]] || init_args+=(--portal-source "$portal_source")
+init_args+=(init)
+if ((portal_only)); then init_args+=(--portal-only); else init_args+=(--with-agent); fi
 [[ -z $install_name ]] || init_args+=(--name "$install_name")
 [[ -z $install_port ]] || init_args+=(--port "$install_port")
-source_args=()
-[[ -z $portal_source ]] || source_args+=(--portal-source "$portal_source")
-"$python_bin" "$launcher" --workspace "$workspace" "${source_args[@]}" "${init_args[@]}"
+"$python_bin" "$launcher" "${init_args[@]}"
 "$python_bin" "$launcher" --workspace "$workspace" doctor
 "$python_bin" "$launcher" --workspace "$workspace" up
 "$python_bin" "$script_dir/wait_health.py" --workspace "$workspace" --timeout 180
 "$python_bin" "$launcher" --workspace "$workspace" admin-init
-"$python_bin" "$launcher" --workspace "$workspace" agent-init
-"$python_bin" "$launcher" --workspace "$workspace" agent-start
+if ((portal_only == 0)); then
+  "$python_bin" "$launcher" --workspace "$workspace" agent-init
+  "$python_bin" "$launcher" --workspace "$workspace" agent-start
+fi

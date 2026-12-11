@@ -1,0 +1,7 @@
+name: Roles Test Portal
+description: Независимые роли и их контракты по точному SHA кандидата на локальных fixtures.
+paths: [tests/test_roles.py]
+require_allure: true
+portal:
+  title: Roles · приемка независимых ролей
+  order: 30

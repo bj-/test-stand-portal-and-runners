@@ -1,0 +1,26 @@
+{
+  "uid": "stand-observability",
+  "title": "Stand and runners",
+  "schemaVersion": 41,
+  "version": 1,
+  "refresh": "5s",
+  "time": {"from": "now-15m", "to": "now"},
+  "templating": {"list": [
+    {"name": "run_id", "type": "textbox", "label": "Run ID (empty = all logs)", "query": "", "current": {"text": "", "value": ""}}
+  ]},
+  "panels": [
+    {"id": 1, "title": "Stand ready / scrape up", "type": "stat", "gridPos": {"x": 0, "y": 0, "w": 8, "h": 5}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"refId": "A", "expr": "stand_ready{job=\"stand\"}", "legendFormat": "ready"}, {"refId": "B", "expr": "up{job=\"stand\"}", "legendFormat": "scrape"}]},
+    {"id": 2, "title": "Stand HTTP requests / second", "type": "timeseries", "gridPos": {"x": 8, "y": 0, "w": 8, "h": 5}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"refId": "A", "expr": "sum(rate(stand_http_requests_total[1m]))"}]},
+    {"id": 3, "title": "Stand resident memory (bytes)", "type": "timeseries", "gridPos": {"x": 16, "y": 0, "w": 8, "h": 5}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"refId": "A", "expr": "process_resident_memory_bytes{job=\"stand\"}"}]},
+    {"id": 4, "title": "Stand CPU seconds / second", "type": "timeseries", "gridPos": {"x": 0, "y": 5, "w": 8, "h": 6}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"refId": "A", "expr": "rate(process_cpu_seconds_total{job=\"stand\"}[1m])"}]},
+    {"id": 5, "title": "k6 metric series (OTLP attributes, raw values)", "description": "k6 only. Inspect metric names for throughput, http_req_duration and http_req_failed; run_id is retained. Do not combine percentiles with JMeter.", "type": "table", "gridPos": {"x": 8, "y": 5, "w": 8, "h": 6}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"refId": "A", "expr": "{engine=\"k6\"}", "instant": true, "format": "table"}]},
+    {"id": 6, "title": "JMeter metric series (interval aggregates)", "description": "JMeter only. application=stand-<run_id>, measurement=jmeter. Fields include count, error count, avg and pct95. These are interval aggregates, not k6 histograms.", "type": "table", "gridPos": {"x": 16, "y": 5, "w": 8, "h": 6}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"refId": "A", "expr": "{engine=\"jmeter\"}", "instant": true, "format": "table"}]},
+    {"id": 8, "title": "k6 requests / second", "type": "timeseries", "gridPos": {"x": 0, "y": 11, "w": 8, "h": 6}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"refId": "A", "expr": "sum by (run_id) (rate({engine=\"k6\",__name__=~\"k6_.*http_reqs.*_total\"}[1m]))"}]},
+    {"id": 9, "title": "k6 duration histogram sum / count", "description": "Mean in exported duration units. Never combines JMeter percentiles.", "type": "timeseries", "gridPos": {"x": 8, "y": 11, "w": 8, "h": 6}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"refId": "A", "expr": "sum by (run_id) (rate({engine=\"k6\",__name__=~\"k6_.*http_req_duration.*_sum\"}[1m])) / sum by (run_id) (rate({engine=\"k6\",__name__=~\"k6_.*http_req_duration.*_count\"}[1m]))"}]},
+    {"id": 10, "title": "k6 failure metric series", "description": "Raw counter series; condition or occurred/total depends on pinned k6 version. Inspect the k6 table before calculating a ratio.", "type": "timeseries", "gridPos": {"x": 16, "y": 11, "w": 8, "h": 6}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"refId": "A", "expr": "{engine=\"k6\",__name__=~\"k6_.*http_req_failed.*\"}"}]},
+    {"id": 11, "title": "JMeter interval request counts", "description": "Counts per reporting interval. The listener's count field is sent as requests to avoid the receiver's reserved histogram encoding.", "type": "timeseries", "gridPos": {"x": 0, "y": 17, "w": 8, "h": 6}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"refId": "A", "expr": "jmeter_requests{engine=\"jmeter\",transaction=\"all\"}"}]},
+    {"id": 12, "title": "JMeter interval latency (ms)", "description": "avg and pct95 are JMeter interval aggregates, not k6 histograms.", "type": "timeseries", "gridPos": {"x": 8, "y": 17, "w": 8, "h": 6}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"refId": "A", "expr": "{engine=\"jmeter\",__name__=~\"jmeter.*(avg|pct95).*\"}"}]},
+    {"id": 13, "title": "JMeter interval errors", "type": "timeseries", "gridPos": {"x": 16, "y": 17, "w": 8, "h": 6}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"refId": "A", "expr": "{engine=\"jmeter\",__name__=~\"jmeter.*(error|countError).*\"}"}]},
+    {"id": 7, "title": "Role logs / run correlation", "type": "logs", "gridPos": {"x": 0, "y": 23, "w": 24, "h": 9}, "datasource": {"type": "loki", "uid": "loki"}, "targets": [{"refId": "A", "expr": "{service=~\".+\",environment=~\".+\"} | json | run_id =~ \"${run_id:regex}.*\""}]}
+  ]
+}

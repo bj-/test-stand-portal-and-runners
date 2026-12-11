@@ -6,6 +6,7 @@ param(
     [string]$Name = '',
     [string]$Port = '',
     [switch]$CreateAdmin,
+    [switch]$PortalOnly,
     [switch]$CheckOnly,
     [switch]$Plan
 )
@@ -21,6 +22,7 @@ function Show-Rerun {
     if ($Name) { $command += " -Name $(Quote-PowerShell $Name)" }
     if ($Port) { $command += " -Port $(Quote-PowerShell $Port)" }
     if ($CreateAdmin) { $command += ' -CreateAdmin' }
+    if ($PortalOnly) { $command += ' -PortalOnly' }
     Write-Host "Повторить: $command"
 }
 function Stop-ForContinuation([string]$Message) {
@@ -112,7 +114,12 @@ try {
     if ($Plan) {
         Write-Host 'План: Python >=3.12 и Git (winget Python.Python.3.12, Git.Git при отсутствии); WSL; Docker Desktop (Docker.DockerDesktop при отсутствии).'
         Write-Host 'Первый запуск Docker и лицензионное соглашение завершаете самостоятельно. При необходимости перезагрузки выход 20, без автоматического reboot.'
-        Write-Host 'Затем init, doctor, up через launcher; ожидание /api/health; автоматическая admin-init: admin со случайным паролем только при пустой базе пользователей (пароль выводится один раз при создании), существующие учётные записи сохраняются. Затем agent-init и agent-start: токен host-агента сохраняется, фоновый worker запускается автоматически.'
+        Write-Host 'Затем init, doctor, up через launcher, ожидание /api/health и admin-init. При пустой базе создается admin со случайным паролем, который выводится один раз. Существующие учетные записи сохраняются.'
+        if ($PortalOnly) {
+            Write-Host '-PortalOnly пропускает agent-init и agent-start. Устанавливается только портал.'
+        } else {
+            Write-Host 'Затем agent-init и agent-start. Токен host-агента сохраняется, фоновый worker запускается автоматически.'
+        }
         Show-Rerun
         exit 0
     }
@@ -151,6 +158,7 @@ try {
     $initArguments = @($Launcher, '--workspace', $Workspace)
     if ($PortalSource) { $initArguments += @('--portal-source', $PortalSource) }
     $initArguments += 'init'
+    if ($PortalOnly) { $initArguments += '--portal-only' } else { $initArguments += '--with-agent' }
     if ($Name) { $initArguments += @('--name', $Name) }
     if ($Port) { $initArguments += @('--port', $Port) }
     Invoke-Python $initArguments
@@ -158,8 +166,10 @@ try {
     Invoke-Python @($Launcher, '--workspace', $Workspace, 'up')
     Invoke-Python @((Join-Path $PSScriptRoot 'wait_health.py'), '--workspace', $Workspace, '--timeout', '180')
     Invoke-Python @($Launcher, '--workspace', $Workspace, 'admin-init')
-    Invoke-Python @($Launcher, '--workspace', $Workspace, 'agent-init')
-    Invoke-Python @($Launcher, '--workspace', $Workspace, 'agent-start')
+    if (-not $PortalOnly) {
+        Invoke-Python @($Launcher, '--workspace', $Workspace, 'agent-init')
+        Invoke-Python @($Launcher, '--workspace', $Workspace, 'agent-start')
+    }
     exit 0
 } catch {
     Write-Host "Ошибка: $($_.Exception.Message)"

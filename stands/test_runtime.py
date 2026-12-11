@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 from stands import backup_inputs, runtime, stand
+from stands.docker import role as docker_role
 
 
 class RuntimeTests(unittest.TestCase):
@@ -59,6 +60,7 @@ class RuntimeTests(unittest.TestCase):
         self.failure = None
         self.config_mutation = None
         self.real_run = subprocess.run
+        self.port_address = "127.0.0.1:49123"
         patch = mock.patch.object(runtime.subprocess, "run", side_effect=self.docker)
         patch.start()
         self.addCleanup(patch.stop)
@@ -106,7 +108,7 @@ class RuntimeTests(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 0, json.dumps(config))
         if operation == "port":
             self.events.append("port")
-            return subprocess.CompletedProcess(argv, 0, "127.0.0.1:49123\n")
+            return subprocess.CompletedProcess(argv, 0, self.port_address + "\n")
         if operation == "run":
             event = "migrate" if "migrate" in argv else "seed" if "seed" in argv else "liveness" if "probe" in argv else "smoke"
         elif operation == "up":
@@ -166,6 +168,8 @@ class RuntimeTests(unittest.TestCase):
             runtime.run(self.root)
         with self.assertRaisesRegex(stand.StandError, "loopback"):
             runtime.run(self.root, backup=backup, publish_ip="192.168.1.2", ports={"baseUrl": 49123})
+        with self.assertRaisesRegex(stand.StandError, "loopback"):
+            runtime.run(self.root, backup=backup, exposure={"bind_ip": "192.168.1.2", "advertise_host": "stand.example.invalid"})
         backup.archive.write_bytes(b"changed")
         with self.assertRaisesRegex(stand.StandError, "no longer matches"):
             runtime.run(self.root, backup=backup)
@@ -354,6 +358,55 @@ class RuntimeTests(unittest.TestCase):
                 self.assertNotIn("stop", self.events)
                 self.assertNotIn("down", self.events)
                 self.assertTrue((self.root / state["attempts"][-1]["output_dir"]).is_dir())
+
+    def test_server_exposure_is_operator_selected_and_frozen_across_retry(self):
+        self.port_address = "192.0.2.21:49123"
+        exposure = {"bind_ip": "192.0.2.21", "advertise_host": "stand.example.invalid"}
+        state = runtime.run(self.root, exposure=exposure, temporary=True)
+        self.assertTrue(state["project_name"].startswith("temp-"))
+        self.assertEqual(state["output_bindings"], {"baseUrl": "http://stand.example.invalid:49123/"})
+        effective = stand.read_json(self.root / "runtime.effective.json")
+        self.assertEqual(effective["services"]["api"]["ports"][0]["host_ip"], exposure["bind_ip"])
+        with self.assertRaisesRegex(stand.StandError, "policy differs"):
+            runtime.run(self.root, retry=True)
+        runtime.stop(self.root)
+        again = runtime.run(self.root, retry=True, exposure=exposure, temporary=True)
+        self.assertEqual(again["project_name"], state["project_name"])
+        self.assertEqual(again["sources"], state["sources"])
+
+    def test_server_exposure_does_not_override_managed_publication(self):
+        exposure = {"bind_ip": "0.0.0.0", "advertise_host": "stand.example.invalid"}
+        with self.assertRaisesRegex(stand.StandError, "cannot override managed publication"):
+            runtime.run(self.root, exposure=exposure, ports={"baseUrl": 49123}, publish_ip="192.168.1.2")
+        with self.assertRaisesRegex(stand.StandError, "cannot override managed publication"):
+            runtime.run(self.root, exposure=exposure, data_context={"project": "demo", "stand": "one", "target_host": "local"})
+        self.assertFalse(self.commands)
+
+    def test_image_only_uses_exact_digests_and_never_invokes_build(self):
+        def immutable(config):
+            for service in config["services"].values():
+                del service["build"]
+                service["image"] = "registry.example.invalid/demo@sha256:" + "1" * 64
+        self.config_mutation = immutable
+        state = runtime.run(self.root, image_only=True)
+        self.assertNotIn("build", self.events)
+        self.assertEqual(state["attempts"][0]["stages"][0]["skipped"], "image-only")
+        self.assertTrue(all("--no-build" in argv for argv in self.commands if "up" in argv))
+
+    def test_image_only_rejects_a_build_context_and_does_not_start_a_container(self):
+        with self.assertRaisesRegex(stand.StandError, "immutable image digest"):
+            runtime.run(self.root, image_only=True)
+        self.assertFalse(self.events)
+
+    def test_image_only_rejects_compose_build_flags_but_leaves_container_arguments(self):
+        for stage, command in (("deploy", ["up", "--build", "-d", "api"]),
+                               ("migrate", ["run", "--build", "api"]),
+                               ("healthcheck", ["up", "--build", "--wait", "api"])):
+            with self.subTest(stage=stage), self.assertRaisesRegex(stand.StandError, "forbids --build"):
+                runtime.normalize({"argv": ["docker", "compose", *command]}, stage, ["api"], image_only=True)
+        result = runtime.normalize({"argv": ["docker", "compose", "run", "api", "fixture", "--build"]},
+                                   "smoke", ["api"], image_only=True)
+        self.assertEqual(result, ["run", "--rm", "api", "fixture", "--build"])
 
     def test_timeout_is_failure_logs_it_and_does_not_continue(self):
         self.failure = "timeout-migrate"
@@ -582,6 +635,22 @@ class RuntimeTests(unittest.TestCase):
             runtime.stop(self.root)
         self.assertNotIn('stop', [argv[-1] for argv in self.commands[calls:]])
 
+    def test_managed_private_publication_keeps_v1_identity_across_stop_and_retry(self):
+        address = "192.168.1.2"
+        self.port_address = address + ":49123"
+        options = {"ports": {"baseUrl": 49123}, "publish_ip": address}
+        first = runtime.run(self.root, **options)
+        self.assertEqual(first["publish_ip"], address)
+        self.assertNotIn("exposure", first)
+        self.assertNotIn("image_only", first)
+        self.assertEqual(first["output_bindings"], {"baseUrl": f"http://{address}:49123/"})
+        self.assertEqual(runtime.stop(self.root)["status"], "stopped")
+        with self.assertRaisesRegex(stand.StandError, "publication address differs"):
+            runtime.run(self.root, retry=True, ports=options["ports"])
+        again = runtime.run(self.root, retry=True, **options)
+        self.assertEqual(first["project_name"], again["project_name"])
+        self.assertEqual(first["output_bindings"], again["output_bindings"])
+
     def test_cancel_running_owned_command_is_bounded_and_preserves_logs(self):
         started = time.monotonic()
         executor = runtime.Executor(self.root, runtime.environment(self.root, self.snapshot), 10,
@@ -610,6 +679,30 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(self.state()['status'], 'failed')
         self.assertEqual(self.events, ['build', 'deploy', 'port'])
         self.assertTrue((self.root / 'contexts/api').is_dir())
+
+
+class DockerRoleTests(unittest.TestCase):
+    def test_limited_build_is_not_ready_or_promoted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            cfg = {"workspace": root, "target": "fixture", "environment": "test"}
+            with docker_role.mutation(cfg):
+                path = docker_role.build_dir(cfg, "candidate")
+                path.mkdir()
+                runtime.atomic_json(path / "deployment.json", {"schema_version": 1, "build_id": "candidate",
+                                    "target": "fixture", "environment": "test", "deployment": {"ports": None}})
+                runtime.atomic_json(root / "active.json", {"schema_version": 1, "build_id": "previous"})
+                state = {"status": "limited", "attempts": [{"id": "a" * 32}], "images": [],
+                         "output_bindings": {"baseUrl": "http://127.0.0.1:49123/"}}
+                runtime.atomic_json(path / "execution.json", state)
+            with mock.patch.object(docker_role, "config", return_value=cfg), \
+                 mock.patch.object(runtime, "run", return_value=state), mock.patch("builtins.print"):
+                result = docker_role.main(["--config", "unused", "--build-id", "candidate", "start"])
+            self.assertEqual(result, 2)
+            self.assertEqual(docker_role.current(cfg), "previous")
+            self.assertEqual(docker_role.receipt(cfg, "candidate")[1]["status"], "limited")
+            with self.assertRaisesRegex(ValueError, "no ready build"):
+                docker_role.ready(cfg, "candidate")
 
 
 if __name__ == "__main__":

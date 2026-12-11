@@ -400,15 +400,47 @@ def reserved_ports(template, ports):
     return groups
 
 
-def effective_config(config, root, selected, project, template, ports, resources, *, publish_ip="127.0.0.1"):
+def exposure_policy(value):
+    if value is None:
+        return None
+    stand.obj(value, ("bind_ip", "advertise_host"), label="Docker server exposure")
+    try:
+        ip = IPv4Address(stand.string(value["bind_ip"], "bind_ip"))
+    except ValueError:
+        stand.fail("runtime: server bind_ip must be a canonical IPv4 address")
+    if ip.is_loopback or ip.is_link_local or ip.is_multicast:
+        stand.fail("runtime: server bind_ip must be a non-loopback IPv4 interface or 0.0.0.0")
+    host = stand.string(value["advertise_host"], "advertise_host").lower()
+    label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    if (len(host) > 253 or not re.fullmatch(rf"{label}(?:\.{label})*", host)
+            or host == "localhost" or host.endswith(".localhost")):
+        stand.fail("runtime: advertise_host requires a non-loopback DNS name or IPv4 address without port")
+    if re.fullmatch(r"[\d.]+", host):
+        try:
+            resolved = IPv4Address(host)
+        except ValueError:
+            stand.fail("runtime: advertise_host IPv4 address must be canonical")
+        if resolved.is_loopback or resolved.is_unspecified or resolved.is_multicast or resolved.is_link_local:
+            stand.fail("runtime: advertise_host must be a reachable unicast address")
+    return {"bind_ip": str(ip), "advertise_host": host}
+
+
+def publication_groups(template, ports):
+    if ports is not None:
+        return reserved_ports(template, ports)
+    return {(binding["service"], binding["port"]): 0 for binding in template["output_bindings"].values()}
+
+
+def effective_config(config, root, selected, project, template, ports, resources, *, publish_ip="127.0.0.1", exposure=None):
     # Validate the untrusted, dynamic-only source BEFORE introducing fixed ports.
     validate_config(config, root, selected, project)
-    groups = reserved_ports(template, ports)
+    groups = publication_groups(template, ports)
+    host_ip = exposure["bind_ip"] if exposure else publish_ip
     value = copy.deepcopy(config)
     expected = {(service, target, "tcp", str(port)) for (service, target), port in groups.items()}
     for name in selected:
         service = value["services"][name]
-        service["ports"] = [{"target": target, "published": str(port), "host_ip": publish_ip, "protocol": "tcp", "mode": "ingress"}
+        service["ports"] = [{"target": target, "published": str(port), "host_ip": host_ip, "protocol": "tcp", "mode": "ingress"}
                             for (owner, target), port in groups.items() if owner == name]
         service.update(cpus=resources["cpus"], mem_limit=f"{resources['memory_mb']}m")
         service.setdefault("deploy", {}).setdefault("resources", {})["limits"] = {
@@ -417,7 +449,7 @@ def effective_config(config, root, selected, project, template, ports, resources
     for name, service in value["services"].items():
         if name not in selected:
             service.pop("ports", None)
-    validate_config(value, root, selected, project, fixed=expected, publish_ip=publish_ip)
+    validate_config(value, root, selected, project, fixed=expected, publish_ip=host_ip)
     return value
 
 
@@ -471,8 +503,13 @@ def compose_command(command, stage, selected):
     return operation, options, targets or selected, []
 
 
-def normalize(command, stage, selected):
+def normalize(command, stage, selected, *, image_only=False):
     operation, options, targets, tail = compose_command(command, stage, selected)
+    if image_only and operation != "build":
+        if "--build" in options:
+            stand.fail("runtime: image-only forbids --build")
+        if operation == "up" and "--no-build" not in options:
+            options.insert(0, "--no-build")
     return [operation, *options, *targets, *tail]
 
 
@@ -482,7 +519,7 @@ def existing_state(root, snapshot):
         return None
     state = stand.read_json(path)
     if (not isinstance(state, dict) or state.get("schema_version") != 1
-            or not re.fullmatch(r"stand-[a-f0-9]{32}", str(state.get("project_name", "")))
+            or not re.fullmatch(r"(?:temp-)?stand-[a-f0-9]{32}", str(state.get("project_name", "")))
             or state.get("workspace") != str(root)
             or state.get("snapshot_sha256") != hashlib.sha256(stand.canonical(snapshot)).hexdigest()
             or not isinstance(state.get("attempts"), list)):
@@ -490,16 +527,18 @@ def existing_state(root, snapshot):
     return state
 
 
-def binding_urls(executor, compose, template, log, ports=None, *, publish_ip="127.0.0.1"):
+def binding_urls(executor, compose, template, log, ports=None, *, publish_ip="127.0.0.1", exposure=None):
     urls = {}
+    bind_ip = exposure["bind_ip"] if exposure else publish_ip
+    host = exposure["advertise_host"] if exposure else bind_ip
     for name, binding in template["output_bindings"].items():
         value = executor.call([*compose, "port", binding["service"], str(binding["port"])], log, capture=True).strip()
-        match = re.fullmatch(re.escape(publish_ip) + r":([0-9]+)", value)
+        match = re.fullmatch(re.escape(bind_ip) + r":([0-9]+)", value)
         if not match or not 1 <= int(match[1]) <= 65535:
             stand.fail("runtime: output binding did not resolve to one port on the configured address")
         if ports is not None and int(match[1]) != ports[name]:
             stand.fail("runtime: Docker published port differs from reserved port")
-        urls[name] = f"{binding['scheme']}://{value}{binding['path']}"
+        urls[name] = f"{binding['scheme']}://{host}:{match[1]}{binding['path']}"
     return urls
 
 
@@ -521,15 +560,33 @@ def validate_restore_service(template, commands, services, selected):
                 stand.fail("runtime: restore service may run only during backup restoration")
 
 
+def ensure_image_only(services, selected):
+    for name in selected:
+        service = services[name]
+        image = service.get("image")
+        if ("build" in service or not isinstance(image, str)
+                or not re.fullmatch(r"(?!-)[^@\s]+@sha256:[0-9a-f]{64}", image)):
+            stand.fail("runtime: image-only requires an immutable image digest and no build for every selected service")
+        if service.get("pull_policy") == "build":
+            stand.fail("runtime: image-only forbids pull_policy: build")
+
+
 def run(workspace, retry=False, timeout=900, *, ports=None, progress=None, cancel=None, publish_ip="127.0.0.1",
-        test_data=None, data_context=None, managed_run_overlays=None, backup=None):
+        test_data=None, data_context=None, managed_run_overlays=None, backup=None,
+        exposure=None, image_only=False, temporary=False):
     publish_ip = publish_address(publish_ip)
+    exposure = exposure_policy(exposure)
+    if type(image_only) is not bool or type(temporary) is not bool:
+        stand.fail("runtime: image_only and temporary must be boolean")
     if ports is None and publish_ip != "127.0.0.1":
         stand.fail("runtime: publishing beyond the default loopback requires reserved ports")
+    if exposure is not None and (publish_ip != "127.0.0.1" or data_context is not None):
+        stand.fail("runtime: Docker server exposure cannot override managed publication")
     root, snapshot, compose_path = load(workspace)
     backup_source = snapshot["parameters"].get("backup_source")
     if backup_source:
-        if not isinstance(backup, backup_inputs.Backup) or backup.source != backup_source or not IPv4Address(publish_ip).is_loopback:
+        if (not isinstance(backup, backup_inputs.Backup) or backup.source != backup_source
+                or exposure is not None or not IPv4Address(publish_ip).is_loopback):
             stand.fail("runtime: restore requires the approved backup on a loopback-only host")
     elif backup is not None:
         stand.fail("runtime: backup was not requested")
@@ -552,11 +609,19 @@ def run(workspace, retry=False, timeout=900, *, ports=None, progress=None, cance
             stand.fail("runtime: reserved ports differ from persisted execution identity")
         if state is not None and state.get("publish_ip", "127.0.0.1") != publish_ip:
             stand.fail("runtime: publication address differs from persisted execution identity")
+        if state is not None and (state.get("exposure") != exposure
+                                  or state.get("image_only", False) != image_only
+                                  or state["project_name"].startswith("temp-") != temporary):
+            stand.fail("runtime: deployment policy differs from persisted execution identity")
         if state is None:
-            state = {"schema_version": 1, "project_name": "stand-" + uuid.uuid4().hex, "workspace": str(root),
+            state = {"schema_version": 1, "project_name": ("temp-" if temporary else "") + "stand-" + uuid.uuid4().hex, "workspace": str(root),
                      "snapshot_sha256": hashlib.sha256(stand.canonical(snapshot)).hexdigest(),
                      "template_sha256": snapshot["template_sha256"], "sources": snapshot["components"],
                      "profile": snapshot["profile"], "attempts": []}
+            if exposure:
+                state["exposure"] = exposure
+            if image_only:
+                state["image_only"] = True
             if ports is not None:
                 reserved_ports(snapshot["template"], ports)
                 state["reserved_ports"] = dict(ports)
@@ -580,8 +645,9 @@ def run(workspace, retry=False, timeout=900, *, ports=None, progress=None, cance
             print(f"stand: preflight; logs {logs}", file=sys.stderr, flush=True)
             template = snapshot["template"]
             selected = template["profiles"][snapshot["profile"]]["services"]
-            commands = {stage: [normalize(c, stage, selected) for c in template["lifecycle"][stage]] for stage in stand.STAGES}
-            probes = {name: normalize(command, "liveness", selected)
+            commands = {stage: [normalize(c, stage, selected, image_only=image_only)
+                                for c in template["lifecycle"][stage]] for stage in stand.STAGES}
+            probes = {name: normalize(command, "liveness", selected, image_only=image_only)
                       for name, command in template.get("liveness", {}).items() if name in selected}
             executor = Executor(root, environment(root, snapshot, output_dir), timeout, cancel=cancel)
             restore_mounts = backup.mounts(executor.checkpoint) if backup is not None else []
@@ -595,15 +661,17 @@ def run(workspace, retry=False, timeout=900, *, ports=None, progress=None, cance
             services = validate_config(config, root, selected, state["project_name"])
             if "backup_restore" in template:
                 validate_restore_service(template, {**commands, "liveness": probes.values()}, services, selected)
+            if image_only:
+                ensure_image_only(services, selected)
             resources = template["profiles"][snapshot["profile"]]["resources"]
             override = safe_path(root, root / "runtime.override.json", exists=False)
             atomic_json(override, {"services": {name: {"cpus": resources["cpus"], "mem_limit": f"{resources['memory_mb']}m",
                          "deploy": {"resources": {"limits": {"cpus": str(resources["cpus"]), "memory": f"{resources['memory_mb']}m"}}}}
                          for name in selected}})
             compose = prefix(root, compose_path, state["project_name"], override)
-            if ports is not None:
+            if ports is not None or exposure is not None:
                 effective = effective_config(config, root, selected, state["project_name"], template, ports, resources,
-                                             publish_ip=publish_ip)
+                                             publish_ip=publish_ip, exposure=exposure)
                 effective_path = safe_path(root, root / "runtime.effective.json", exists=False)
                 atomic_json(effective_path, effective)
                 state["effective_sha256"] = hashlib.sha256(stand.canonical(effective)).hexdigest()
@@ -614,6 +682,14 @@ def run(workspace, retry=False, timeout=900, *, ports=None, progress=None, cance
                 if stage == "liveness" and not limited:
                     continue
                 executor.checkpoint()
+                if stage == "build" and image_only:
+                    # Keep the v1 stage status vocabulary and record the skip reason locally.
+                    record = {"name": stage, "status": "success", "skipped": "image-only", "started_at": now(), "finished_at": now()}
+                    attempt["stages"].append(record)
+                    save()
+                    if progress:
+                        progress({key: value for key, value in record.items() if key != "skipped"})
+                    continue
                 print(f"stand: {stage} started", file=sys.stderr, flush=True)
                 record = {"name": stage, "status": "running", "started_at": now(), "log": str((logs / (stage + ".log")).relative_to(root))}
                 attempt["stages"].append(record)
@@ -659,7 +735,8 @@ def run(workspace, retry=False, timeout=900, *, ports=None, progress=None, cance
                         for entry in entries:
                             stream.write("data module: " + entry["module"] + " success\n")
                 if stage == "deploy":
-                    bindings = binding_urls(executor, compose, template, logs / "deploy.log", ports, publish_ip=publish_ip)
+                    bindings = binding_urls(executor, compose, template, logs / "deploy.log", ports,
+                                            publish_ip=publish_ip, exposure=exposure)
                     attempt["output_bindings"] = state["output_bindings"] = bindings
                     atomic_json(safe_path(root, output_dir / "output-bindings.json", exists=False), bindings)
                     executor.env.update(bindings)
@@ -725,21 +802,25 @@ def stop(workspace, timeout=900):
             executor.docker_check(log)
             fixed = None
             publish_ip = publish_address(state.get("publish_ip", "127.0.0.1"))
-            if "reserved_ports" in state:
-                groups = reserved_ports(snapshot["template"], state["reserved_ports"])
+            exposure = exposure_policy(state.get("exposure"))
+            if exposure is not None and publish_ip != "127.0.0.1":
+                stand.fail("runtime: conflicting persisted publication policies")
+            bind_ip = exposure["bind_ip"] if exposure else publish_ip
+            selected = snapshot["template"]["profiles"][snapshot["profile"]]["services"]
+            if "reserved_ports" in state or exposure is not None:
+                groups = publication_groups(snapshot["template"], state.get("reserved_ports"))
                 fixed = {(service, target, "tcp", str(port)) for (service, target), port in groups.items()}
+                fixed.update((service, target, "tcp", "") for (service, target), port in groups.items() if not port)
                 effective_path = safe_path(root, root / "runtime.effective.json")
                 effective = stand.read_json(effective_path)
                 if hashlib.sha256(stand.canonical(effective)).hexdigest() != state.get("effective_sha256"):
                     stand.fail("runtime: changed effective config identity")
-                validate_config(effective, root, snapshot["template"]["profiles"][snapshot["profile"]]["services"],
-                                state["project_name"], fixed=fixed, publish_ip=publish_ip)
+                validate_config(effective, root, selected, state["project_name"], fixed=fixed, publish_ip=bind_ip)
                 compose = prefix(root, effective_path, state["project_name"])
             else:
                 compose = prefix(root, compose_path, state["project_name"], override)
             config = json_output(executor.call([*compose, "config", "--format", "json", "--no-env-resolution"], log, capture=True), "Compose config")
-            selected = snapshot["template"]["profiles"][snapshot["profile"]]["services"]
-            validate_config(config, root, selected, state["project_name"], fixed=fixed, publish_ip=publish_ip)
+            validate_config(config, root, selected, state["project_name"], fixed=fixed, publish_ip=bind_ip)
             executor.call([*compose, "stop", *selected], log)
             record.update(status="success", finished_at=now())
             state["status"] = "stopped"

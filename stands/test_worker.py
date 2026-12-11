@@ -117,6 +117,15 @@ class WorkerTests(unittest.TestCase):
         self.assertTrue(self.api.calls[-2][1].endswith('/log') or self.api.calls[-2][1].endswith('/allure-report.html'))
         self.assertEqual(self.api.calls[-1][1], 'jobs/1/stand/finish')
 
+    def test_temporary_is_worker_config_not_a_job_option(self):
+        self.worker.config['temporary'] = True
+        with mock.patch.object(worker.runtime, 'run', side_effect=self.fake_runtime) as run:
+            self.assertEqual(self.worker.job(self.job), 0)
+        self.assertIs(run.call_args.kwargs['temporary'], True)
+        for key, value in (('temporary', True), ('image_only', True), ('exposure', {})):
+            with self.subTest(key=key), self.assertRaisesRegex(stand.StandError, 'unknown fields'):
+                self.worker.prepare({**self.spec, key: value}, self.workspace)
+
     def test_prepare_failure_reported_without_snapshot_and_private_messages_redacted(self):
         self.spec['template_sha256'] = 'a' * 64
         self.assertEqual(self.worker.job(self.job), 2)
@@ -318,12 +327,13 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(worker_class.call_args.kwargs['run_id'], 'a1' * 16)
 
     def test_config_rejects_unknown_nonfinite_unsafe_paths_urls(self):
-        for changes in ({'extra': 1}, {'fetch': 1}, {'poll_seconds': float('inf')}, {'timeout': True},
+        for changes in ({'extra': 1}, {'fetch': 1}, {'temporary': 1}, {'poll_seconds': float('inf')}, {'timeout': True},
                         {'work_root': str(self.repo / 'work')}, {'token_file': str(self.repo / 'token')},
                         {'portal_url': 'http://remote.invalid'}, {'portal_url': 'https://user:password@host'}):
             with self.subTest(changes=changes), self.assertRaises(stand.StandError):
                 worker.validate_config(dict(self.raw_config, **changes))
         self.assertEqual(worker.validate_config(dict(self.raw_config, catalogs={}))['catalogs'], {})
+        self.assertIs(worker.validate_config(dict(self.raw_config, temporary=True))['temporary'], True)
         self.assertIn('Проект: тест', worker.validate_config(dict(self.raw_config, catalogs={'Проект: тест': self.catalog}))['catalogs'])
 
     def test_fetch_resolves_remote_new_commit_without_checkout_changes_and_no_stale_fallback(self):

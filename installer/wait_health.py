@@ -26,7 +26,9 @@ def main(argv=None):
     except (LocalError, OSError, UnicodeError):
         print("Не удалось прочитать marker установки для проверки health.", file=sys.stderr)
         return 1
-    base_url = f"http://127.0.0.1:{data['port']}"
+    bind = data.get("bind", "127.0.0.1")
+    host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(bind, bind)
+    base_url = f"http://[{host}]:{data['port']}" if ":" in host else f"http://{host}:{data['port']}"
     url = base_url + "/api/health"
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     deadline = time.monotonic() + args.timeout

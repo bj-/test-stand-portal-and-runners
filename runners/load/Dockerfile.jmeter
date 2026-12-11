@@ -1,0 +1,22 @@
+FROM python:3.12.10-slim-bookworm AS jmeter
+RUN apt-get update && apt-get install -y --no-install-recommends openjdk-17-jre-headless ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/*
+# Official Apache archive checksum, checked before extraction. No plugins.
+RUN (curl -fsSL --retry 1 --max-time 120 -o /tmp/jmeter.tgz https://dlcdn.apache.org/jmeter/binaries/apache-jmeter-5.6.3.tgz \
+    || curl -fsSL --retry 1 --max-time 120 -o /tmp/jmeter.tgz https://archive.apache.org/dist/jmeter/binaries/apache-jmeter-5.6.3.tgz) \
+    && echo '5978a1a35edb5a7d428e270564ff49d2b1b257a65e17a759d259a9283fc17093e522fe46f474a043864aea6910683486340706d745fcdf3db1505fd71e689083  /tmp/jmeter.tgz' | sha512sum -c - \
+    && tar -xzf /tmp/jmeter.tgz -C /opt \
+    && mv /opt/apache-jmeter-5.6.3 /opt/jmeter && rm /tmp/jmeter.tgz
+FROM jmeter AS sender
+RUN apt-get update && apt-get install -y --no-install-recommends openjdk-17-jdk-headless \
+    && rm -rf /var/lib/apt/lists/*
+COPY runners/load/AlloyJMeterSender.java /tmp/AlloyJMeterSender.java
+RUN mkdir /tmp/classes \
+    && javac --release 11 -cp '/opt/jmeter/lib/ext/*:/opt/jmeter/lib/*' -d /tmp/classes /tmp/AlloyJMeterSender.java \
+    && jar --create --file /tmp/standkit-alloy-sender.jar -C /tmp/classes .
+FROM jmeter
+COPY --from=sender /tmp/standkit-alloy-sender.jar /opt/jmeter/lib/ext/
+WORKDIR /opt/load
+COPY runners/load/settings.py runners/load/execute.py runners/load/health.js runners/load/health.jmx ./
+ENV LOAD_ENGINE=jmeter PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ENTRYPOINT ["python", "/opt/load/execute.py"]
