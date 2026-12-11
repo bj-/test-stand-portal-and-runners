@@ -20,7 +20,7 @@ PIN = Path(__file__).resolve().parents[1] / "candidate-sha.txt"
 SHA = re.compile(r"[0-9a-fA-F]{40}")
 SOURCE_PATHS = (
     "agents/events", "agents/stand-worker", "contracts", "examples/config-repo",
-    "examples/quickstart", "local", "observability", "portal", "runners", "stands", "versions.json",
+    "examples/http-smoke", "examples/quickstart", "local", "observability", "portal", "runners", "stands", "versions.json",
 )
 UNITTEST = """\
 import sys, unittest
