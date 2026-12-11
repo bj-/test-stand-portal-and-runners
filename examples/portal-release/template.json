@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "id": "portal-release",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "components": [
     {"id":"portal","repository":"stand-platform","default_ref":"main","dependencies":[]},
     {"id":"recipe","repository":"portal-release-recipe","default_ref":"main","dependencies":["portal"]}
@@ -19,8 +19,8 @@
       {"component":"recipe","argv":["docker","compose","run","--rm","--no-deps","-T","reporter"]}
     ]
   },
-  "parameters":{},
+  "parameters":{"network_subnet":{"type":"string","default":""}},
   "secret_refs":[],
   "smoke":{"runner":"recipe","env":"portal-release","suite":"smoke.py"},
-  "output_bindings":{"baseUrl":{"service":"portal","port":8080,"scheme":"http","path":"/"}}
+  "output_bindings":{"baseUrl":{"title":"Test Portal · кандидат релиза","service":"portal","port":8080,"scheme":"http","path":"/"}}
 }

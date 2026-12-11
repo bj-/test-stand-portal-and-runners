@@ -188,22 +188,27 @@ def test_reference_fallbacks_fit_postgresql_string_limits(client, session, catal
     assert client.get("/api/projects/ONE/documents").json()[0]["title"] == doc.title
 
 
-@pytest.mark.parametrize("role", ["guest", "viewer", "tester", "developer", "llm", "agent", "updater"])
+@pytest.mark.parametrize("role", ["guest", "guest-disabled", "viewer", "tester", "developer", "llm", "agent", "updater"])
 def test_git_api_preserves_roles_and_does_not_read_catalog_before_authorization(client, session, catalog, monkeypatch, role):
+    from portal.models import RolePolicy
+
     client.cookies.clear()
     headers = {}
     if role in auth.USER_ROLES:
         client.cookies.set(auth.COOKIE, role)
+    elif role == "guest-disabled":
+        session.add(RolePolicy(role="guest", permissions=[]))
+        session.commit()
     elif role != "guest":
         headers = {"Authorization": f"Bearer {auth.create_token(session, role, role)}"}
-    expected_read = 200 if role in auth.USER_ROLES else 401 if role == "guest" else 403
+    expected_read = 200 if role in (*auth.USER_ROLES, "guest") else 403
     calls = []
     documents = catalog["ONE"]
     monkeypatch.setattr(project_workspace, "repository_documents", lambda project: calls.append(project.code) or documents)
     assert client.get("/api/projects/ONE/documents", headers=headers).status_code == expected_read
-    assert bool(calls) == (role in auth.USER_ROLES)
+    assert bool(calls) == (expected_read == 200)
     assert client.post("/api/projects/ONE/stages", headers=headers,
-                       json=stage_body(list(documents))).status_code == (401 if role == "guest" else 403)
+                       json=stage_body(list(documents))).status_code == (401 if role.startswith("guest") else 403)
 
 
 def test_yaml_and_db_documents_index_configuration_is_explicit_without_checking_disk(session, tmp_path, monkeypatch):

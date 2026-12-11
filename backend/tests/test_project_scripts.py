@@ -76,7 +76,7 @@ def test_catalog_projects_files_permissions(catalog):
     assert client.get(BASE.replace("ACME", "OTHER") + "/launch").status_code == 404
     item = client.get("/api/projects/ACME/scripts").json()[0]
     assert item == {"id": "checks", "title": "Проверки", "description": "Функциональные проверки",
-                    "can_run": True, "can_download": True}
+                    "can_run": True, "can_download": True, "has_launch": True, "has_archive": True}
     html = client.get(BASE + "/launch")
     assert html.content == (folder / "index.html").read_bytes()
     assert "sandbox allow-scripts allow-downloads allow-modals" in html.headers["content-security-policy"]
@@ -92,10 +92,19 @@ def test_catalog_projects_files_permissions(catalog):
     assert client.get(BASE + "/download").status_code == 200
     assert client.get(BASE + "/launch").status_code == 403
     assert client.post(BASE + "/sessions", json={}).status_code == 403
-    for role, guest, status in [("viewer", True, 401), ("llm", False, 403), ("agent", False, 403)]:
-        app.dependency_overrides[visitor] = lambda: Principal("other", role, is_guest=guest)
-        assert client.get("/api/projects/ACME/scripts").status_code == status
-        assert client.get(BASE + "/download").status_code == status
+    app.dependency_overrides[visitor] = lambda: Principal("guest", "viewer", is_guest=True)
+    item = client.get("/api/projects/ACME/scripts").json()[0]
+    assert item["has_launch"] and item["has_archive"] and not item["can_run"] and item["can_download"]
+    assert client.get(BASE + "/download").content == b"ZIP artifact"
+    assert client.get(BASE + "/launch").status_code == 401
+    assert client.post(BASE + "/sessions", json={}).status_code == 401
+    app.dependency_overrides[visitor] = lambda: Principal("guest", "viewer", is_guest=True, permissions=frozenset())
+    assert client.get("/api/projects/ACME/scripts").status_code == 403
+    assert client.get(BASE + "/download").status_code == 403
+    for role in ("llm", "agent"):
+        app.dependency_overrides[visitor] = lambda: Principal("other", role)
+        assert client.get("/api/projects/ACME/scripts").status_code == 403
+        assert client.get(BASE + "/download").status_code == 403
 
 
 def test_default_artifacts_root_and_manifest_boundaries(catalog, monkeypatch):
@@ -104,6 +113,38 @@ def test_default_artifacts_root_and_manifest_boundaries(catalog, monkeypatch):
     package(root.parent / "artifacts" / "project-scripts")
     assert client.get("/api/projects/ACME/scripts").json()[0]["id"] == "checks"
     assert client.get(BASE.replace("checks", "bad.name") + "/download").status_code == 404
+
+
+def test_package_can_opt_in_to_its_own_profile_controls(catalog):
+    client, root, _ = catalog
+    package(root, "embedded", frame_profiles=True)
+    package(root, "legacy", frame_profiles=False)
+    package(root, "invalid-mode", frame_profiles="true")
+    items = client.get("/api/projects/ACME/scripts").json()
+    assert [item["id"] for item in items] == ["embedded", "legacy"]
+    assert items[0]["frame_profiles"] is True and "frame_profiles" not in items[1]
+
+
+def test_preview_is_separate_and_respects_read_policy(catalog):
+    client, root, app = catalog
+    folder = package(root)
+    (folder / "index.html").write_text("<script>const privateLaunchMarkup = true</script>", encoding="utf-8")
+    assert client.get(BASE + "/preview").status_code == 404
+    (folder / "preview.html").write_text("<button disabled>Run</button>", encoding="utf-8")
+
+    for principal in (Principal("guest", "viewer", is_guest=True), Principal("viewer", "viewer")):
+        app.dependency_overrides[visitor] = lambda: principal
+        item = client.get("/api/projects/ACME/scripts").json()[0]
+        assert item["has_preview"] and not item["can_run"]
+        response = client.get(BASE + "/preview")
+        assert response.status_code == 200 and response.text == "<button disabled>Run</button>"
+        csp = response.headers["content-security-policy"]
+        assert csp.startswith("sandbox;") and "script-src 'none'" in csp
+        assert client.get(BASE + "/launch").status_code in (401, 403)
+        assert client.post(BASE + "/sessions", json={}).status_code in (401, 403)
+
+    app.dependency_overrides[visitor] = lambda: Principal("guest", "viewer", is_guest=True, permissions=frozenset())
+    assert client.get(BASE + "/preview").status_code == 403
 
 
 def test_optional_files_and_invalid_installations(catalog):

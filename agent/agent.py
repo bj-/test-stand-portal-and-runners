@@ -479,17 +479,36 @@ def stream(log: Log, command: list[str], kill, **popen) -> int:
     return process.returncode
 
 
-def publish_results(log: Log, job_id: int, results: Path, requested_by: str) -> str | None:
+def publish_results(log: Log, job_id: int, results: Path, requested_by: str,
+                    expected_run: str | None = None) -> str | None:
     if GIT_MODE == "local-results":
         guard_local_results(log, results)
-    changed = git(log, "status", "--porcelain", "--untracked-files=all", cwd=results)
-    found = re.search(r"runs/\d{4}/\d{2}/([^/\s\"]+)/", changed)
-    if not found:
-        return None
-    run_id = found.group(1)
-    git(log, "add", "-A", cwd=results)
+    directory = None
+    pathspec = []
+    if expected_run is not None:
+        # pytest writes the run itself and knows its identity. An unrelated
+        # new file in the results repo must not become this job's report.
+        if Path(expected_run).name != expected_run or expected_run in ("", ".", ".."):
+            raise ValueError("неверный идентификатор прогона")
+        candidates = [month / expected_run for month in results.glob("runs/[0-9][0-9][0-9][0-9]/[0-9][0-9]")
+                      if (month / expected_run / "run.yaml").is_file()]
+        if len(candidates) != 1 or not candidates[0].resolve().is_relative_to(results.resolve()):
+            raise RuntimeError("не найден каталог результата этой задачи")
+        directory = candidates[0]
+        manifest = json.loads((directory / "run.yaml").read_text(encoding="utf-8"))
+        if manifest.get("id") != expected_run or manifest.get("trigger", {}).get("job") != job_id:
+            raise RuntimeError("результат не соответствует задаче")
+        run_id = expected_run
+        pathspec = ["--", ":(literal)" + directory.relative_to(results).as_posix()]
+    else:
+        changed = git(log, "status", "--porcelain", "--untracked-files=all", cwd=results)
+        found = re.search(r"runs/\d{4}/\d{2}/([^/\s\"]+)/", changed)
+        if not found:
+            return None
+        run_id = found.group(1)
+    git(log, "add", "-A", *pathspec, cwd=results)
     git(log, "-c", "user.name=Test Portal", "-c", "user.email=portal@localhost", "commit", "-q", "-m",
-        f"Прогон {run_id} (портал, {requested_by})", cwd=results)
+        f"Прогон {run_id} (портал, {requested_by})", *(["--only", *pathspec] if pathspec else []), cwd=results)
     # В репозиторий пишут и люди: при гонке повторяем поверх свежего состояния.
     for attempt in range(0 if GIT_MODE == "local-results" else 5):
         try:
@@ -504,8 +523,8 @@ def publish_results(log: Log, job_id: int, results: Path, requested_by: str) -> 
     if GIT_MODE == "local-results":
         log.write("== результаты только локально; отправка в remote отключена\n")
 
-    allure = next(results.glob(f"runs/*/*/{run_id}/allure-report.html"), None)
-    if allure:
+    allure = directory / "allure-report.html" if directory else next(results.glob(f"runs/*/*/{run_id}/allure-report.html"), None)
+    if allure and allure.is_file():
         # Allure - не в git (как у движка): только артефакт портала.
         api("PUT", f"/api/agent/jobs/{job_id}/artifact/{run_id}/{allure.name}", raw=allure.read_bytes())
     return run_id
@@ -656,7 +675,7 @@ def write_pytest_run(spec: dict, job_id: int, results: Path, tests: Path, execut
 
 
 def allure_single_file(log: Log, allure: Path, out: Path, name: str) -> Path | None:
-    """Allure-отчёт одним файлом (как у движка), если на машине есть allure 3.x; не обязателен."""
+    """Allure-отчёт одним файлом, если на машине есть allure 3.x и получены результаты."""
     cli = shutil.which("allure")
     if not cli or not any(allure.glob("*-result.json")):
         return None
@@ -726,6 +745,8 @@ def run_pytest(log: Log, job_id: int, spec: dict, tests: Path, results: Path) ->
         if code not in (0, 1, 5) and not executions:
             return code, None
         report = allure_single_file(log, allure, out, f"{spec['project']} - {Path(spec['suite']).stem} - {started:%Y-%m-%d %H:%M}")
+        if report is None and suite.get("require_allure") is True:
+            raise RuntimeError("Обязательный Allure-отчет не собран")
         run_id = write_pytest_run(spec, job_id, results, tests, executions, started, finished, project_env, report)
     return code, run_id
 
@@ -906,14 +927,17 @@ def execute(job: dict) -> None:
         pump.start()
     try:
         tests, results = prepare(log, spec)
-        if spec.get("runner", "newman") == "pytest":
-            code, _ = run_pytest(log, job_id, spec, tests, results)
+        pytest_runner = spec.get("runner", "newman") == "pytest"
+        generated_run = None
+        if pytest_runner:
+            code, generated_run = run_pytest(log, job_id, spec, tests, results)
         else:
             code = run_tests(log, job_id, spec, tests, results)
         if log.cancel:
             status, message = "cancelled", "отменено"
         else:
-            run_id = publish_results(log, job_id, results, spec["requested_by"])
+            run_id = (publish_results(log, job_id, results, spec["requested_by"], generated_run)
+                      if not pytest_runner or generated_run is not None else None)
             # Упавшие тесты - штатный итог прогона; сбой - когда прогона нет вообще.
             status = "done" if run_id else "failed"
             message = None if run_id else f"прогон не создан, код {code}"

@@ -22,6 +22,7 @@ PROJECTS = {
     "TEST-LIBRARY": ("Test-Library", {"test-library": ["portal"]}),
     "TEST-PORTAL-QA": ("Test Portal — проверка релиза", {"stand-platform": ["portal"], "portal-release-recipe": ["recipe"]}),
 }
+TEST_REPOSITORIES = {"TEST-LIBRARY": "qa-tests", "TEST-PORTAL-QA": "portal-self-tests"}
 
 
 def git(path, *args):
@@ -94,7 +95,9 @@ def configure(args):
     refspec = ["+refs/heads/*:refs/remotes/origin/*", "+refs/tags/*:refs/remotes/origin-tags/*"]
     for name in [*source_names, recipe.name]:
         git(mirrors / name, "fetch", "--quiet", "--prune", "origin", *refspec)
-    seed_git(HERE.parent / "stand-qa-tests", mirrors / "qa-tests")
+    seed_git(HERE.parent / "portal-self-tests", mirrors / TEST_REPOSITORIES["TEST-PORTAL-QA"])
+    if args.library_template:
+        seed_git(HERE.parent / "stand-qa-tests", mirrors / TEST_REPOSITORIES["TEST-LIBRARY"])
     seed_git(None, mirrors / "results-seed")
     config["fetch"] = True
     config["ref_source"] = local["ref_source"] = "origin"
@@ -153,11 +156,15 @@ def configure(args):
     specs = {"TEST-LIBRARY": ("Из Git · чистая база или локальный бэкап", library),
              "TEST-PORTAL-QA": ("Test Portal · проверка ветки или тега", release)}
     for code, (title, repos) in projects.items():
-        api("POST", "/projects", {"code": code, "title": title, "configuration": {
-            "runner": "pytest", "tests": "/stand-mirrors/qa-tests", "tests_url": "/stand-mirrors/qa-tests",
+        tests = f"/stand-mirrors/{TEST_REPOSITORIES[code]}"
+        configuration = {
+            "runner": "pytest", "tests": tests, "tests_url": tests,
             "results": f"/stand-mirrors/runs/{code}/results", "results_url": "/stand-mirrors/results-seed",
             "environments": [],
-        }}, accept=(409,))
+        }
+        if code == "TEST-PORTAL-QA":
+            configuration["capability"] = "portal-qa"
+        api("POST", "/projects", {"code": code, "title": title, "configuration": configuration}, accept=(409,))
         for name, components in repos.items():
             api("PUT", f"/projects/{code}/stand-repositories/{name}", {"title": name, "components": components, "enabled": True})
         template_title, spec = specs[code]

@@ -1,0 +1,29 @@
+documents:
+  - id: ftt
+    kind: ФТТ
+    title: Синтетические ФТТ
+    version: v1.0
+    status: согласован
+    source_url: https://example.invalid/portal-release/ftt
+    output: ftt.md
+  - id: ftt-old
+    kind: ФТТ
+    title: Устаревшие ФТТ
+    version: v0.9
+    status: неактуален
+    source_url: https://example.invalid/portal-release/ftt-old
+    output: ftt-old.md
+  - id: chtz
+    kind: chtz
+    title: Синтетическое ЧТЗ
+    version: v1.1
+    status: 'не согласован; Синтетическое примечание к ЧТЗ'
+    source_url: https://example.invalid/portal-release/chtz
+    output: chtz.md
+  - id: pmi
+    kind: pmi
+    title: Синтетическая ПМИ
+    version: v1.2
+    status: черновик
+    source_url: https://example.invalid/portal-release/pmi
+    output: pmi.md

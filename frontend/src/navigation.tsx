@@ -1,5 +1,5 @@
 import { Navigate, NavLink, Outlet, useLocation, useParams } from "react-router-dom";
-import type { Me } from "./api";
+import { canReadProjects, type Me } from "./api";
 
 const SETTINGS_SECTIONS = [
   { id: "users", label: "Пользователи", roles: ["admin"] },
@@ -18,10 +18,11 @@ export function PortalHeader({ me, hasSettings, signOut }: { me: Me; hasSettings
     <header className="top">
       <NavLink to="/" end className="brand" title="Обзор">Test Portal</NavLink>
       <nav className="top-sections" aria-label="Основные разделы">
-        {!me.is_guest && <NavLink to="/projects">Проекты</NavLink>}
+        {canReadProjects(me) && <NavLink to="/projects">Проекты</NavLink>}
         <NavLink to="/runs">Прогоны</NavLink>
         <NavLink to="/summaries">Сводки</NavLink>
         <NavLink to="/stands">Стенды</NavLink>
+        <NavLink to="/test-system">Test System</NavLink>
         <NavLink to="/jobs">Задачи</NavLink>
         <NavLink to="/bugs">Баги</NavLink>
         <NavLink to="/stats">Статистика</NavLink>

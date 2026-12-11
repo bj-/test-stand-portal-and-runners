@@ -23,12 +23,15 @@ services:
       PORTAL_DATABASE_URL: postgresql+psycopg://portal_release:portal-release-test-only@postgres:5432/portal_release
       PORTAL_PROJECTS: /recipe/projects.example.yaml
       PORTAL_ARTIFACTS: /tmp/portal-artifacts
+      PORTAL_PROJECT_SCRIPTS: /fixtures/project-scripts
       PORTAL_COOKIE_SECURE: "false"
     volumes:
       - type: bind
         source: ${CONTEXT_RECIPE:?Executor must set CONTEXT_RECIPE}
         target: /recipe
         read_only: true
+      - documents:/fixtures/documents
+      - script-fixtures:/fixtures/project-scripts
     ports:
       - target: 8080
         host_ip: 127.0.0.1
@@ -63,3 +66,10 @@ services:
         target: /results
 volumes:
   database: {}
+  documents: {}
+  script-fixtures: {}
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${STAND_PARAM_NETWORK_SUBNET:-}

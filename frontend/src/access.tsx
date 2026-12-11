@@ -10,7 +10,7 @@ export const ROLES = [
   ["developer", "Разработчик"],
   ["viewer", "Наблюдатель"],
 ] as const;
-export const roleTitle = (role: string) => ROLES.find(([value]) => value === role)?.[1] ?? role;
+export const roleTitle = (role: string) => role === "guest" ? "Гость" : ROLES.find(([value]) => value === role)?.[1] ?? role;
 
 export function LoginPage({ onDone }: { onDone: (me: Me) => void }) {
   const [login, setLogin] = useState("");

@@ -82,6 +82,9 @@ export type Project = { code: string; title: string };
 
 export type Me = { name: string; role: string; permissions: string[]; is_guest: boolean; must_change_password: boolean; password_change_suggested: boolean; theme?: string };
 export const permits = (me: Me, permission: string) => !me.is_guest && (me.permissions?.includes(permission) ?? false);
+export const canReadProjects = (me: Me) => me.is_guest
+  ? (me.permissions?.includes("project.read") ?? false)
+  : ["admin", "tester", "developer", "viewer"].includes(me.role);
 export type PortalUser = {
   login: string;
   name: string;

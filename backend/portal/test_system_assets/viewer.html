@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Test System</title>
+  <style>
+    :root { color-scheme:light; }
+    body { margin:0; padding:10px; background:#fff; color:#162e43; font:14px system-ui,sans-serif; }
+    .mxgraph { max-width:100%; }
+  </style>
+</head>
+<body>
+  <div id="diagram" class="mxgraph" aria-label="Схема Test System"></div>
+  <script>
+    const root = new URL("./drawio-viewer/", location.href).href;
+    window.DRAWIO_BASE_URL = new URL("./editor/", location.href).href.slice(0, -1);
+    window.DRAWIO_LIGHTBOX_URL = window.DRAWIO_BASE_URL;
+    window.PROXY_URL = root + "proxy?url=";
+    window.STYLE_PATH = root + "styles";
+    window.SHAPES_PATH = root + "shapes";
+    window.STENCIL_PATH = root + "stencils";
+    window.GRAPH_IMAGE_PATH = root + "img";
+    window.DRAW_MATH_URL = root + "math4/es5";
+    window.mxBasePath = root + "mxgraph";
+    window.mxImageBasePath = window.mxBasePath + "/images";
+    document.getElementById("diagram").setAttribute("data-mxgraph", JSON.stringify({
+      url: "./diagram",
+      toolbar: "pages zoom layers",
+      "toolbar-nohide": true,
+      nav: true,
+      resize: true,
+      center: true,
+      border: 5,
+      zoom: Math.max(.25, Math.min(1, (window.innerWidth - 34) / 1320)),
+      lightbox: false,
+      editable: false
+    }));
+  </script>
+  <script src="./drawio-viewer/js/viewer-static.min.js"></script>
+</body>
+</html>

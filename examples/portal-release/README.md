@@ -10,7 +10,9 @@
 
 - `template.json` - обычный portable v1, без полей UI в словаре шаблона.
 - `compose.yaml` - постоянные `postgres` и `portal`, одноразовые `smoke` и `reporter`.
-- `seed.py`, `fixture.py`, `projects.example.yaml` - свежая синтетическая БД и пустая внешняя конфигурация.
+- `seed.py`, `fixture.py`, `workspace_fixture.py`, `script_fixture.py`, `documents/` -
+  свежая синтетическая БД, Git-документы, этап и нейтральный пакет скрипта.
+  Для версии рецепта 1.1.0 используется Test Portal 0.11.0 или новее.
 - `smoke.py` - 11 GET-проверок; `Dockerfile.smoke` - их независимый runner.
 - `Dockerfile.report`, `report.mjs`, `allurerc.json` - обязательный Allure 3 single-file.
 
@@ -52,7 +54,7 @@ Portal для выбранного проекта `<code>`. Используйт
 ```
 
 Технический компонент задается **отдельно** через
-`PATCH /api/projects/<code>/stand-templates/portal-release/1.0.1/wizard-settings`:
+`PATCH /api/projects/<code>/stand-templates/portal-release/1.1.0/wizard-settings`:
 
 ```json
 {"technical_components":["recipe"],"name_ref_exclusions":["recipe"]}
@@ -65,7 +67,7 @@ Portal для выбранного проекта `<code>`. Используйт
 {
   "name":"Portal release candidate",
   "template_key":"portal-release",
-  "template_version":"1.0.1",
+  "template_version":"1.1.0",
   "target_host":"<зарегистрированный host агента>",
   "profile":"laptop",
   "mode":"permanent",
@@ -88,6 +90,9 @@ Portal для выбранного проекта `<code>`. Используйт
 удаление экземпляра Portal: оно удалит только ресурсы этого Compose-проекта.
 `install_test_data:false` отключает внешние пакеты проекта; собственный seed
 рецепта выполняется всегда. API создания сам ставит штатную сборку в очередь.
+Если на машине исчерпан автоматический пул Docker, оператор может указать
+свободную локальную подсеть в параметре `network_subnet`. При пустом значении
+подсеть по-прежнему выбирает Docker.
 
 ## Данные и отчет
 
@@ -105,6 +110,8 @@ Smoke проверяет health, HTML UI, список проектов, про�
 баги, агрегаты статистики, identity viewer, список пользователей администратора
 и запрет этого списка для viewer/гостя. Это приемочный smoke, без браузерной
 регрессии, обновления существующей БД и запуска вложенных стендов.
+Для приемки в браузере и более подробной проверки API запустите
+[два самостоятельных набора](../portal-self-tests/README.md) в управляющем Portal.
 
 В `${OUTPUT_DIR}` сохраняются `results.json`, `junit.xml`, `report.md`,
 `allure-results/` и стандартный `allure-report.html`. Проверки с падениями

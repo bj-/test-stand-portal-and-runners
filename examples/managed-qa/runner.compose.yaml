@@ -4,12 +4,13 @@ services:
     restart: unless-stopped
     environment:
       PORTAL_URL: http://portal:8080
-      AGENT_CAPABILITIES: pytest
+      AGENT_CAPABILITIES: ${QA_RUNNER_CAPABILITIES:-pytest}
       AGENT_MANAGED_STAND_HOST: ${QA_HOST_ID:-local}
       AGENT_MANAGED_STAND_LOOPBACK_HOST: ${QA_LOOPBACK_HOST:-host.docker.internal}
       AGENT_WORK: /stand-mirrors/runs
       AGENT_PYTEST_VENV_ROOT: /qa-venvs
       AGENT_GIT_MODE: local-results
+      PYTHONDONTWRITEBYTECODE: "1"
       PYTHONUNBUFFERED: "1"
       PYTHONUTF8: "1"
     volumes:

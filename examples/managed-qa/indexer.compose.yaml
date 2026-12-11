@@ -1,0 +1,21 @@
+services:
+  qa-index:
+    image: ${QA_PORTAL_IMAGE:?Укажите образ управляющего Portal}
+    restart: unless-stopped
+    env_file:
+      - ${QA_DB_ENV:?Укажите закрытый env-файл с PORTAL_DATABASE_URL}
+    environment:
+      PORTAL_PROJECTS: /config/projects.yaml
+      PORTAL_ARTIFACTS: /data/artifacts
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - ${QA_PROJECTS:?Укажите projects.yaml установки}:/config/projects.yaml:ro
+      - ${QA_MIRRORS:?Укажите каталог agent/mirrors}:/stand-mirrors:ro
+      - ${QA_ARTIFACTS:?Укажите каталог артефактов Portal}:/data/artifacts:ro
+      - ./index_runs.py:/opt/qa/index_runs.py:ro
+    entrypoint: [python, /opt/qa/index_runs.py]
+    command: []
+networks:
+  default:
+    external: true
+    name: ${QA_PORTAL_NETWORK:?Укажите сеть локального Portal}

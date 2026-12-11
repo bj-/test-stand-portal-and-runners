@@ -5,7 +5,7 @@ import { roleTitle } from "./access";
 import { Loaded, useLoad } from "./common";
 
 type Permission = { key: string; title: string; group: string; requires: string[] };
-type RolePolicy = { role: string; permissions: string[]; defaults: string[]; editable: boolean };
+type RolePolicy = { role: string; permissions: string[]; defaults: string[]; editable: boolean; available: string[] };
 type Matrix = { roles: RolePolicy[]; permissions: Permission[] };
 
 export function RoleSettingsPage() {
@@ -26,8 +26,10 @@ function RoleMatrix({ matrix }: { matrix: Matrix }) {
   useEffect(() => { setRoles(matrix.roles); setDrafts({}); }, [matrix]);
 
   function toggle(role: RolePolicy, key: string, checked: boolean) {
+    if (!role.available.includes(key)) return;
     const keys = new Set(drafts[role.role] ?? role.permissions);
     const add = (item: string) => {
+      if (!role.available.includes(item) || keys.has(item)) return;
       keys.add(item);
       matrix.permissions.find((p) => p.key === item)?.requires.forEach(add);
     };
@@ -62,9 +64,9 @@ function RoleMatrix({ matrix }: { matrix: Matrix }) {
           <tr><th scope="rowgroup" colSpan={roles.length + 1}>{group}</th></tr>
           {matrix.permissions.filter((p) => p.group === group).map((p) => <tr key={p.key}>
             <th scope="row">{p.title}</th>
-            {roles.map((role) => <td key={role.role}><input type="checkbox" checked={(drafts[role.role] ?? role.permissions).includes(p.key)}
+            {roles.map((role) => <td key={role.role}>{role.available.includes(p.key) ? <input type="checkbox" checked={(drafts[role.role] ?? role.permissions).includes(p.key)}
               disabled={!role.editable || saving === role.role} aria-label={`${roleTitle(role.role)}: ${p.title}`}
-              onChange={(e) => toggle(role, p.key, e.target.checked)} /></td>)}
+              onChange={(e) => toggle(role, p.key, e.target.checked)} /> : <span className="sub" aria-label="Не применяется">-</span>}</td>)}
           </tr>)}
         </tbody>)}
         <tfoot><tr><th scope="row">Изменения</th>{roles.map((role) => {

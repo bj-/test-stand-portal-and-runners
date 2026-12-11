@@ -40,6 +40,9 @@ def test_personal_and_mutating_routes_require_login(client):
     # ТЗ гостевого доступа: только явно перечисленные предметные GET публичны.
     public_reads = {
         "/api/health", "/api/version", "/api/auth/me", "/api/projects", "/api/runs", "/api/runs/{run_id}",
+        "/api/projects/{code}", "/api/projects/{code}/documents", "/api/projects/{code}/documents/{document_id}",
+        "/api/projects/{code}/stages", "/api/projects/{code}/stages/{stage_id}", "/api/projects/{code}/scripts",
+        "/api/projects/{code}/scripts/{identifier}/preview", "/api/projects/{code}/scripts/{identifier}/download",
         "/api/runs/{run_id}/report", "/api/runs/{run_id}/allure", "/api/runs/{base}/compare/{target}",
         "/api/projects/{code}/summaries", "/api/projects/{code}/summaries/{summary_id}",
         "/api/projects/{code}/summaries/{summary_id}/report", "/api/projects/{code}/summaries/{summary_id}/presentation",
@@ -47,6 +50,7 @@ def test_personal_and_mutating_routes_require_login(client):
         "/api/projects/{code}/stands", "/api/projects/{code}/catalog", "/api/projects/{code}/catalog/tests",
         "/api/projects/{code}/catalog/branches", "/api/projects/{code}/catalog/test-ids",
         "/api/jobs", "/api/jobs/filters", "/api/jobs/{job_id}", "/api/job-batches/{batch_id}",
+        "/api/test-system/diagram", "/api/test-system/view", "/api/test-system/drawio-viewer/{asset}",
     }
     checked = 0
     for path, methods in get_openapi(title="t", version="1", routes=app.routes)["paths"].items():
@@ -240,7 +244,7 @@ def test_theme_in_profile_dark_by_default(client, session):
 
 def test_guest_contract_creates_no_identity_records(client, session):
     assert client.get("/api/auth/me").json() == {
-        "name": "Гость", "role": "viewer", "is_guest": True, "permissions": [],
+        "name": "Гость", "role": "viewer", "is_guest": True, "permissions": [auth.PROJECT_READ],
         "must_change_password": False, "password_change_suggested": False, "theme": "dark",
     }
     assert not list(session.scalars(select(User)))

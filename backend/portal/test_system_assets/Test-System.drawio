@@ -1,0 +1,852 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mxfile host="app.diagrams.net" compressed="false" pages="5">
+  <diagram id="overview" name="Обзор" alt="Test System — Обзор. От подготовки проверок и задач стенда до выполнения прогонов и результатов.">
+    <mxGraphModel dx="1380" dy="805" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1360" pageHeight="750" math="0" shadow="0" background="#ffffff">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="frame" value="Рамки и заголовки" parent="0" style="locked=1;" />
+        <mxCell id="1" value="Компоненты и связи" parent="0" />
+        <mxCell id="plan" value="Нагрузочное тестирование · план" parent="0" />
+        <mxCell id="shape-1" vertex="1" parent="frame" style="rounded=1;arcSize=12;strokeColor=none;fillColor=#162e43;" value="">
+          <mxGeometry x="22" y="22" width="1316" height="102" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-2" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=12;fontColor=#a9c5d4;fontStyle=1;strokeColor=none;fillColor=none;" value="01  /  КОНТУР УПРАВЛЕНИЯ ТЕСТИРОВАНИЕМ">
+          <mxGeometry x="44" y="34" width="1280" height="17" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-3" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=29;fontColor=#ffffff;fontStyle=1;strokeColor=none;fillColor=none;" value="Test System">
+          <mxGeometry x="44" y="50" width="1280" height="33" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-4" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=15;fontColor=#e1ebf2;fontStyle=0;strokeColor=none;fillColor=none;" value="От подготовки проверок и задач стенда до выполнения прогонов и результатов.">
+          <mxGeometry x="44" y="88" width="1280" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-5" vertex="1" parent="frame" style="rounded=1;arcSize=5;strokeWidth=1;strokeColor=#c2d0da;fillColor=#f4faf8;dashed=0;" value="">
+          <mxGeometry x="22" y="144" width="348" height="542" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-6" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=16;fontColor=#18324b;fontStyle=1;strokeColor=none;fillColor=none;" value="Подготовка и ресурсы">
+          <mxGeometry x="38" y="157" width="316" height="23" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-7" vertex="1" parent="frame" style="rounded=1;arcSize=5;strokeWidth=1;strokeColor=#c2d0da;fillColor=#f6f9fb;dashed=0;" value="">
+          <mxGeometry x="399" y="144" width="537" height="542" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-8" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=16;fontColor=#18324b;fontStyle=1;strokeColor=none;fillColor=none;" value="Управление и прогоны">
+          <mxGeometry x="415" y="157" width="505" height="23" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-9" vertex="1" parent="frame" style="rounded=1;arcSize=5;strokeWidth=1;strokeColor=#c2d0da;fillColor=#f5f8fc;dashed=0;" value="">
+          <mxGeometry x="966" y="144" width="372" height="542" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-10" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=16;fontColor=#18324b;fontStyle=1;strokeColor=none;fillColor=none;" value="Стенд и устройства">
+          <mxGeometry x="982" y="157" width="340" height="23" as="geometry" />
+        </mxCell>
+        <UserObject id="qa" label="Инженер QA" tooltip="Готовит и запускает проверки.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#233e56;strokeColor=#233e56;strokeWidth=1.6;fontColor=#ffffff;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="54" y="199" width="274" height="62" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="gen" label="Генератор тестов" tooltip="Готовит наборы автотестов.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#e3f3ed;strokeColor=#6b9f8c;strokeWidth=1.6;fontColor=#164337;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="54" y="309" width="274" height="66" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="lib" label="Библиотека проверок" tooltip="Корпус проверок и ресурсы для прогонов.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#e3f3ed;strokeColor=#6b9f8c;strokeWidth=1.6;fontColor=#164337;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="54" y="435" width="274" height="66" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="repo" label="Репозитории&#10;организации" tooltip="Код, наборы автотестов и артефакты. Выбор хранилищ зависит от проекта.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#f1f5f8;strokeColor=#8498a8;strokeWidth=1.6;fontColor=#2d4359;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;dashed=1;dashPattern=4 3;">
+            <mxGeometry x="54" y="575" width="274" height="66" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="portal" label="Портал управления" tooltip="Стенды, задания и результаты прогонов.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#ece6fa;strokeColor=#8b70b6;strokeWidth=1.6;fontColor=#39265e;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="421" y="199" width="213" height="62" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="agent" label="Агент стендов" tooltip="Разворачивает окружения по рецептам и запускает раннеры.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#ece6fa;strokeColor=#8b70b6;strokeWidth=1.6;fontColor=#39265e;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="697" y="199" width="213" height="62" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="api" label="API-раннер&#10;Newman / pytest" tooltip="Функциональные автотесты.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#e1f0f4;strokeColor=#5f9aac;strokeWidth=1.6;fontColor=#173e4b;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="697" y="318" width="213" height="66" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="mobile" label="Мобильный раннер&#10;Appium" tooltip="UI-сценарии на физических устройствах.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#e1f0f4;strokeColor=#5f9aac;strokeWidth=1.6;fontColor=#173e4b;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="697" y="444" width="213" height="66" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="load" label="Генератор нагрузки&#10;План" tooltip="Профили нагрузки и метрики. Подключение пока в плане.">
+          <mxCell vertex="1" parent="plan" style="rounded=1;arcSize=14;html=0;fillColor=#fff2d7;strokeColor=#bd842d;strokeWidth=1.6;fontColor=#604217;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;dashed=1;dashPattern=4 3;">
+            <mxGeometry x="697" y="582" width="213" height="66" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="app" label="Приложение&#10;под тестом" tooltip="Интерфейсы и API продукта.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#e3edfc;strokeColor=#7191bd;strokeWidth=1.6;fontColor=#203d60;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="1110" y="331" width="198" height="87" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="phone" label="Ферма телефонов" tooltip="Подключаемый парк физических устройств.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#f1f5f8;strokeColor=#8498a8;strokeWidth=1.6;fontColor=#2d4359;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;dashed=1;dashPattern=4 3;">
+            <mxGeometry x="985" y="446" width="183" height="62" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="qa-portal" parent="1" edge="1" source="qa" target="portal" value="Запуск" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="qa-gen" parent="1" edge="1" source="qa" target="gen" value="Готовит" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.5;entryY=0;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="26" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="gen-lib" parent="1" edge="1" source="gen" target="lib" value="Подбирает" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.5;entryY=0;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="38" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="gen-repo" parent="1" edge="1" source="gen" target="repo" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="38" y="342" />
+              <mxPoint x="38" y="608" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="portal-agent" parent="1" edge="1" source="portal" target="agent" value="Очередь" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="agent-api" parent="1" edge="1" source="agent" target="api" value="API" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.5;entryY=0;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="19" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="agent-mobile" parent="1" edge="1" source="agent" target="mobile" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0.26;exitY=1;entryX=0;entryY=0.48;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="752" y="283" />
+              <mxPoint x="663" y="283" />
+              <mxPoint x="663" y="476" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="agent-load" parent="plan" edge="1" source="agent" target="load" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0.15;exitY=1;entryX=0;entryY=0.5;dashed=1;dashPattern=4 3;strokeColor=#ad7826;fontColor=#825719;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="729" y="273" />
+              <mxPoint x="643" y="273" />
+              <mxPoint x="643" y="615" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="agent-app" parent="1" edge="1" source="agent" target="app" value="Управляет стендом" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0.87;entryY=0;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1282" y="230" />
+            </Array>
+            <mxPoint x="0" y="-10" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="api-lib" parent="1" edge="1" source="api" target="lib" value="Ресурсы" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0;exitY=0.29;entryX=1;entryY=0.5;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="558" y="337" />
+              <mxPoint x="558" y="468" />
+            </Array>
+            <mxPoint x="0" y="-9" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="api-repo" parent="1" edge="1" source="api" target="repo" value="Наборы и артефакты" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0;exitY=0.71;entryX=1;entryY=0.5;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="487" y="365" />
+              <mxPoint x="487" y="608" />
+            </Array>
+            <mxPoint x="-10" y="-9" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="api-app" parent="1" edge="1" source="api" target="app" value="Проверяет API" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.51;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1028" y="351" />
+              <mxPoint x="1028" y="375" />
+            </Array>
+            <mxPoint x="0" y="-8" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="mobile-phone" parent="1" edge="1" source="mobile" target="phone" value="Appium" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="phone-app" parent="1" edge="1" source="phone" target="app" value="UI" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0.89;exitY=0;entryX=0.2;entryY=1;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="-15" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="load-app" parent="plan" edge="1" source="load" target="app" value="Нагрузка" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=1;exitY=0.66;entryX=1;entryY=0.78;dashed=1;dashPattern=4 3;strokeColor=#ad7826;fontColor=#825719;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1327" y="626" />
+              <mxPoint x="1327" y="399" />
+            </Array>
+            <mxPoint x="0" y="-8" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="shape-22" vertex="1" parent="frame" style="rounded=1;arcSize=20;fillColor=#ece6fa;strokeColor=#8b70b6;dashed=0;" value="">
+          <mxGeometry x="46" y="709" width="16" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-23" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=13;fontColor=#4a6479;fontStyle=0;strokeColor=none;fillColor=none;" value="Управление">
+          <mxGeometry x="69" y="705" width="153" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-24" vertex="1" parent="frame" style="rounded=1;arcSize=20;fillColor=#e3f3ed;strokeColor=#6b9f8c;dashed=0;" value="">
+          <mxGeometry x="221" y="709" width="16" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-25" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=13;fontColor=#4a6479;fontStyle=0;strokeColor=none;fillColor=none;" value="Подготовка">
+          <mxGeometry x="244" y="705" width="148" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-26" vertex="1" parent="frame" style="rounded=1;arcSize=20;fillColor=#e1f0f4;strokeColor=#5f9aac;dashed=0;" value="">
+          <mxGeometry x="391" y="709" width="16" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-27" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=13;fontColor=#4a6479;fontStyle=0;strokeColor=none;fillColor=none;" value="Исполнение">
+          <mxGeometry x="414" y="705" width="148" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-28" vertex="1" parent="frame" style="rounded=1;arcSize=20;fillColor=#f1f5f8;strokeColor=#8498a8;dashed=1;" value="">
+          <mxGeometry x="561" y="709" width="16" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-29" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=13;fontColor=#4a6479;fontStyle=0;strokeColor=none;fillColor=none;" value="Подключаемый ресурс">
+          <mxGeometry x="584" y="705" width="208" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-30" vertex="1" parent="frame" style="rounded=1;arcSize=20;fillColor=#e3edfc;strokeColor=#7191bd;dashed=0;" value="">
+          <mxGeometry x="791" y="709" width="16" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-31" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=13;fontColor=#4a6479;fontStyle=0;strokeColor=none;fillColor=none;" value="Приложение и данные">
+          <mxGeometry x="814" y="705" width="204" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-32" vertex="1" parent="frame" style="rounded=1;arcSize=20;fillColor=#fff2d7;strokeColor=#bd842d;dashed=1;" value="">
+          <mxGeometry x="1017" y="709" width="16" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-33" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=13;fontColor=#4a6479;fontStyle=0;strokeColor=none;fillColor=none;" value="В плане">
+          <mxGeometry x="1040" y="705" width="118" height="24" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="demo" name="Демо" alt="Test System — Демо. managed-qa · Локальная приемка сборки платформы на синтетических данных.">
+    <mxGraphModel dx="1380" dy="805" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1360" pageHeight="484" math="0" shadow="0" background="#ffffff">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="frame" value="Рамки и заголовки" parent="0" style="locked=1;" />
+        <mxCell id="1" value="Компоненты и связи" parent="0" />
+        <mxCell id="shape-1" vertex="1" parent="frame" style="rounded=1;arcSize=12;strokeColor=none;fillColor=#162e43;" value="">
+          <mxGeometry x="22" y="22" width="1316" height="102" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-2" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=12;fontColor=#a9c5d4;fontStyle=1;strokeColor=none;fillColor=none;" value="02  /  ВОСПРОИЗВОДИМЫЙ ПРИМЕР">
+          <mxGeometry x="44" y="34" width="1280" height="17" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-3" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=29;fontColor=#ffffff;fontStyle=1;strokeColor=none;fillColor=none;" value="Test System">
+          <mxGeometry x="44" y="50" width="1280" height="33" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-4" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=15;fontColor=#e1ebf2;fontStyle=0;strokeColor=none;fillColor=none;" value="managed-qa · Локальная приемка сборки платформы на синтетических данных.">
+          <mxGeometry x="44" y="88" width="1280" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-5" vertex="1" parent="frame" style="rounded=1;arcSize=5;strokeWidth=1;strokeColor=#c2d0da;fillColor=#f6f9fb;dashed=0;" value="">
+          <mxGeometry x="22" y="150" width="660" height="241" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-6" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=16;fontColor=#18324b;fontStyle=1;strokeColor=none;fillColor=none;" value="Локальная установка">
+          <mxGeometry x="38" y="163" width="628" height="23" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-7" vertex="1" parent="frame" style="rounded=1;arcSize=5;strokeWidth=1;strokeColor=#c2d0da;fillColor=#f4f8fc;dashed=0;" value="">
+          <mxGeometry x="722" y="150" width="616" height="241" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-8" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=16;fontColor=#18324b;fontStyle=1;strokeColor=none;fillColor=none;" value="Отдельный экземпляр для приемки">
+          <mxGeometry x="738" y="163" width="584" height="23" as="geometry" />
+        </mxCell>
+        <UserObject id="portal" label="Портал управления" tooltip="Стенды, задания и результаты прогонов.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#ece6fa;strokeColor=#8b70b6;strokeWidth=1.6;fontColor=#39265e;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="56" y="230" width="205" height="70" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="agent" label="Агент стендов" tooltip="Разворачивает окружения по рецептам и запускает раннеры.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#ece6fa;strokeColor=#8b70b6;strokeWidth=1.6;fontColor=#39265e;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="375" y="230" width="232" height="70" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="api" label="QA-раннер · pytest" tooltip="Функциональные автотесты.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#e1f0f4;strokeColor=#5f9aac;strokeWidth=1.6;fontColor=#173e4b;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="375" y="315" width="232" height="52" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="demoapp" label="Портал-кандидат" tooltip="Отдельная сборка открытой платформы из выбранной ревизии.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#e3edfc;strokeColor=#7191bd;strokeWidth=1.6;fontColor=#203d60;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="760" y="237" width="204" height="76" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="demodb" label="База демо&#10;PostgreSQL" tooltip="Новая база с синтетическими данными.">
+          <mxCell vertex="1" parent="1" style="shape=cylinder3;boundedLbl=1;backgroundOutline=1;size=11;html=0;fillColor=#e3edfc;strokeColor=#7191bd;strokeWidth=1.6;fontColor=#203d60;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="1084" y="237" width="213" height="76" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="portal-agent" parent="1" edge="1" source="portal" target="agent" value="Задания и статусы" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="agent-api" parent="1" edge="1" source="agent" target="api" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.5;entryY=0;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="agent-demoapp" parent="1" edge="1" source="agent" target="demoapp" value="Разворачивает" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.34;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="0" y="-10" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="api-demoapp" parent="1" edge="1" source="api" target="demoapp" value="Проверяет" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.81;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="704" y="341" />
+              <mxPoint x="704" y="299" />
+            </Array>
+            <mxPoint x="0" y="11" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="demoapp-demodb" parent="1" edge="1" source="demoapp" target="demodb" value="Данные" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-14" vertex="1" parent="frame" style="rounded=1;arcSize=20;fillColor=#ece6fa;strokeColor=#8b70b6;dashed=0;" value="">
+          <mxGeometry x="46" y="420" width="16" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-15" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=13;fontColor=#4a6479;fontStyle=0;strokeColor=none;fillColor=none;" value="Управление">
+          <mxGeometry x="69" y="416" width="153" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-16" vertex="1" parent="frame" style="rounded=1;arcSize=20;fillColor=#e1f0f4;strokeColor=#5f9aac;dashed=0;" value="">
+          <mxGeometry x="221" y="420" width="16" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-17" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=13;fontColor=#4a6479;fontStyle=0;strokeColor=none;fillColor=none;" value="Исполнение">
+          <mxGeometry x="244" y="416" width="148" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-18" vertex="1" parent="frame" style="rounded=1;arcSize=20;fillColor=#e3edfc;strokeColor=#7191bd;dashed=0;" value="">
+          <mxGeometry x="391" y="420" width="16" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-19" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=13;fontColor=#4a6479;fontStyle=0;strokeColor=none;fillColor=none;" value="Приложение и данные">
+          <mxGeometry x="414" y="416" width="204" height="24" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="dev" name="Dev" alt="Test System — Dev. Приложение в локальном кластере. Ориентир для Stage, не часть открытого демо.">
+    <mxGraphModel dx="1380" dy="805" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1360" pageHeight="453" math="0" shadow="0" background="#ffffff">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="frame" value="Рамки и заголовки" parent="0" style="locked=1;" />
+        <mxCell id="1" value="Компоненты и связи" parent="0" />
+        <mxCell id="shape-1" vertex="1" parent="frame" style="rounded=1;arcSize=12;strokeColor=none;fillColor=#162e43;" value="">
+          <mxGeometry x="22" y="22" width="1316" height="102" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-2" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=12;fontColor=#a9c5d4;fontStyle=1;strokeColor=none;fillColor=none;" value="03  /  РЕФЕРЕНС DEV">
+          <mxGeometry x="44" y="34" width="1280" height="17" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-3" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=29;fontColor=#ffffff;fontStyle=1;strokeColor=none;fillColor=none;" value="Test System">
+          <mxGeometry x="44" y="50" width="1280" height="33" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-4" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=15;fontColor=#e1ebf2;fontStyle=0;strokeColor=none;fillColor=none;" value="Приложение в локальном кластере. Ориентир для Stage, не часть открытого демо.">
+          <mxGeometry x="44" y="88" width="1280" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-5" vertex="1" parent="frame" style="rounded=1;arcSize=5;strokeWidth=1;strokeColor=#c2d0da;fillColor=#f3f7fc;dashed=1;" value="">
+          <mxGeometry x="22" y="150" width="1316" height="208" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-6" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=16;fontColor=#18324b;fontStyle=1;strokeColor=none;fillColor=none;" value="Локальный Kubernetes · k3s">
+          <mxGeometry x="38" y="163" width="1284" height="23" as="geometry" />
+        </mxCell>
+        <UserObject id="app" label="Приложение&#10;под тестом" tooltip="Интерфейсы и API продукта.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#e3edfc;strokeColor=#7191bd;strokeWidth=1.6;fontColor=#203d60;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="243" y="222" width="277" height="87" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="data" label="Данные приложения" tooltip="Тестовые данные окружения.">
+          <mxCell vertex="1" parent="1" style="shape=cylinder3;boundedLbl=1;backgroundOutline=1;size=11;html=0;fillColor=#e3edfc;strokeColor=#7191bd;strokeWidth=1.6;fontColor=#203d60;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="827" y="228" width="285" height="75" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="app-data" parent="1" edge="1" source="app" target="data" value="Читает и пишет тестовые данные" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="0" y="-10" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="shape-9" vertex="1" parent="frame" style="rounded=1;arcSize=20;fillColor=#e3edfc;strokeColor=#7191bd;dashed=0;" value="">
+          <mxGeometry x="46" y="391" width="16" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-10" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=13;fontColor=#4a6479;fontStyle=0;strokeColor=none;fillColor=none;" value="Приложение и данные">
+          <mxGeometry x="69" y="387" width="204" height="24" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="test" name="Test" alt="Test System — Test. Референс Test · Подключаемые ресурсы выбирает проект. Нагрузочный контур пока в плане.">
+    <mxGraphModel dx="1380" dy="805" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1360" pageHeight="750" math="0" shadow="0" background="#ffffff">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="frame" value="Рамки и заголовки" parent="0" style="locked=1;" />
+        <mxCell id="1" value="Компоненты и связи" parent="0" />
+        <mxCell id="plan" value="Нагрузочное тестирование · план" parent="0" />
+        <mxCell id="shape-1" vertex="1" parent="frame" style="rounded=1;arcSize=12;strokeColor=none;fillColor=#162e43;" value="">
+          <mxGeometry x="22" y="22" width="1316" height="102" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-2" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=12;fontColor=#a9c5d4;fontStyle=1;strokeColor=none;fillColor=none;" value="04  /  УПРАВЛЯЕМЫЙ СТЕНД TEST">
+          <mxGeometry x="44" y="34" width="1280" height="17" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-3" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=29;fontColor=#ffffff;fontStyle=1;strokeColor=none;fillColor=none;" value="Test System">
+          <mxGeometry x="44" y="50" width="1280" height="33" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-4" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=15;fontColor=#e1ebf2;fontStyle=0;strokeColor=none;fillColor=none;" value="Референс Test · Подключаемые ресурсы выбирает проект. Нагрузочный контур пока в плане.">
+          <mxGeometry x="44" y="88" width="1280" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-5" vertex="1" parent="frame" style="rounded=1;arcSize=5;strokeWidth=1;strokeColor=#c2d0da;fillColor=#f4faf8;dashed=0;" value="">
+          <mxGeometry x="22" y="144" width="348" height="542" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-6" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=16;fontColor=#18324b;fontStyle=1;strokeColor=none;fillColor=none;" value="Подготовка и ресурсы">
+          <mxGeometry x="38" y="157" width="316" height="23" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-7" vertex="1" parent="frame" style="rounded=1;arcSize=5;strokeWidth=1;strokeColor=#c2d0da;fillColor=#f6f9fb;dashed=0;" value="">
+          <mxGeometry x="399" y="144" width="537" height="542" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-8" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=16;fontColor=#18324b;fontStyle=1;strokeColor=none;fillColor=none;" value="Управление и прогоны">
+          <mxGeometry x="415" y="157" width="505" height="23" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-9" vertex="1" parent="frame" style="rounded=1;arcSize=5;strokeWidth=1;strokeColor=#c2d0da;fillColor=#f5f8fc;dashed=0;" value="">
+          <mxGeometry x="966" y="144" width="372" height="542" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-10" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=16;fontColor=#18324b;fontStyle=1;strokeColor=none;fillColor=none;" value="Стенд и устройства">
+          <mxGeometry x="982" y="157" width="340" height="23" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-11" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=14;fontColor=#4a6479;fontStyle=0;strokeColor=none;fillColor=none;" value="Источники зависят от проекта">
+          <mxGeometry x="53" y="215" width="292" height="38" as="geometry" />
+        </mxCell>
+        <UserObject id="gen" label="Генератор тестов" tooltip="Готовит наборы автотестов.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#e3f3ed;strokeColor=#6b9f8c;strokeWidth=1.6;fontColor=#164337;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="54" y="309" width="274" height="66" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="lib" label="Библиотека проверок" tooltip="Корпус проверок и ресурсы для прогонов.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#e3f3ed;strokeColor=#6b9f8c;strokeWidth=1.6;fontColor=#164337;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="54" y="435" width="274" height="66" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="repo" label="Репозитории&#10;организации" tooltip="Код, наборы автотестов и артефакты. Выбор хранилищ зависит от проекта.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#f1f5f8;strokeColor=#8498a8;strokeWidth=1.6;fontColor=#2d4359;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;dashed=1;dashPattern=4 3;">
+            <mxGeometry x="54" y="575" width="274" height="66" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="portal" label="Портал управления" tooltip="Стенды, задания и результаты прогонов.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#ece6fa;strokeColor=#8b70b6;strokeWidth=1.6;fontColor=#39265e;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="421" y="199" width="213" height="62" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="agent" label="Агент стендов" tooltip="Разворачивает окружения по рецептам и запускает раннеры.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#ece6fa;strokeColor=#8b70b6;strokeWidth=1.6;fontColor=#39265e;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="697" y="199" width="213" height="62" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="api" label="API-раннер&#10;Newman / pytest" tooltip="Функциональные автотесты.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#e1f0f4;strokeColor=#5f9aac;strokeWidth=1.6;fontColor=#173e4b;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="697" y="318" width="213" height="66" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="mobile" label="Мобильный раннер&#10;Appium" tooltip="UI-сценарии на физических устройствах.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#e1f0f4;strokeColor=#5f9aac;strokeWidth=1.6;fontColor=#173e4b;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="697" y="444" width="213" height="66" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="load" label="Генератор нагрузки&#10;План" tooltip="Профили нагрузки и метрики. Подключение пока в плане.">
+          <mxCell vertex="1" parent="plan" style="rounded=1;arcSize=14;html=0;fillColor=#fff2d7;strokeColor=#bd842d;strokeWidth=1.6;fontColor=#604217;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;dashed=1;dashPattern=4 3;">
+            <mxGeometry x="697" y="582" width="213" height="66" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="app" label="Приложение&#10;под тестом" tooltip="Интерфейсы и API продукта.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#e3edfc;strokeColor=#7191bd;strokeWidth=1.6;fontColor=#203d60;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="1110" y="331" width="198" height="87" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="phone" label="Ферма телефонов" tooltip="Подключаемый парк физических устройств.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#f1f5f8;strokeColor=#8498a8;strokeWidth=1.6;fontColor=#2d4359;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;dashed=1;dashPattern=4 3;">
+            <mxGeometry x="985" y="446" width="183" height="62" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="data" label="Данные приложения" tooltip="Тестовые данные окружения.">
+          <mxCell vertex="1" parent="1" style="shape=cylinder3;boundedLbl=1;backgroundOutline=1;size=11;html=0;fillColor=#e3edfc;strokeColor=#7191bd;strokeWidth=1.6;fontColor=#203d60;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="1110" y="550" width="198" height="49" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="app-data" parent="1" edge="1" source="app" target="data" value="Данные" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0.62;exitY=1;entryX=0.62;entryY=0;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="26" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="gen-lib" parent="1" edge="1" source="gen" target="lib" value="Подбирает" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.5;entryY=0;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="38" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="gen-repo" parent="1" edge="1" source="gen" target="repo" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="38" y="342" />
+              <mxPoint x="38" y="608" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="portal-agent" parent="1" edge="1" source="portal" target="agent" value="Очередь" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="agent-api" parent="1" edge="1" source="agent" target="api" value="API" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.5;entryY=0;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="19" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="agent-mobile" parent="1" edge="1" source="agent" target="mobile" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0.26;exitY=1;entryX=0;entryY=0.48;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="752" y="283" />
+              <mxPoint x="663" y="283" />
+              <mxPoint x="663" y="476" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="agent-load" parent="plan" edge="1" source="agent" target="load" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0.15;exitY=1;entryX=0;entryY=0.5;dashed=1;dashPattern=4 3;strokeColor=#ad7826;fontColor=#825719;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="729" y="273" />
+              <mxPoint x="643" y="273" />
+              <mxPoint x="643" y="615" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="agent-app" parent="1" edge="1" source="agent" target="app" value="Управляет стендом" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0.87;entryY=0;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1282" y="230" />
+            </Array>
+            <mxPoint x="0" y="-10" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="api-lib" parent="1" edge="1" source="api" target="lib" value="Ресурсы" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0;exitY=0.29;entryX=1;entryY=0.5;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="558" y="337" />
+              <mxPoint x="558" y="468" />
+            </Array>
+            <mxPoint x="0" y="-9" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="api-repo" parent="1" edge="1" source="api" target="repo" value="Наборы и артефакты" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0;exitY=0.71;entryX=1;entryY=0.5;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="487" y="365" />
+              <mxPoint x="487" y="608" />
+            </Array>
+            <mxPoint x="-10" y="-9" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="api-app" parent="1" edge="1" source="api" target="app" value="Проверяет API" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.51;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1028" y="351" />
+              <mxPoint x="1028" y="375" />
+            </Array>
+            <mxPoint x="0" y="-8" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="mobile-phone" parent="1" edge="1" source="mobile" target="phone" value="Appium" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="phone-app" parent="1" edge="1" source="phone" target="app" value="UI" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0.89;exitY=0;entryX=0.2;entryY=1;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="-15" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="load-app" parent="plan" edge="1" source="load" target="app" value="Нагрузка" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=1;exitY=0.66;entryX=1;entryY=0.78;dashed=1;dashPattern=4 3;strokeColor=#ad7826;fontColor=#825719;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1327" y="626" />
+              <mxPoint x="1327" y="399" />
+            </Array>
+            <mxPoint x="0" y="-8" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="shape-23" vertex="1" parent="frame" style="rounded=1;arcSize=20;fillColor=#ece6fa;strokeColor=#8b70b6;dashed=0;" value="">
+          <mxGeometry x="46" y="709" width="16" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-24" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=13;fontColor=#4a6479;fontStyle=0;strokeColor=none;fillColor=none;" value="Управление">
+          <mxGeometry x="69" y="705" width="153" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-25" vertex="1" parent="frame" style="rounded=1;arcSize=20;fillColor=#e3f3ed;strokeColor=#6b9f8c;dashed=0;" value="">
+          <mxGeometry x="221" y="709" width="16" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-26" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=13;fontColor=#4a6479;fontStyle=0;strokeColor=none;fillColor=none;" value="Подготовка">
+          <mxGeometry x="244" y="705" width="148" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-27" vertex="1" parent="frame" style="rounded=1;arcSize=20;fillColor=#e1f0f4;strokeColor=#5f9aac;dashed=0;" value="">
+          <mxGeometry x="391" y="709" width="16" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-28" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=13;fontColor=#4a6479;fontStyle=0;strokeColor=none;fillColor=none;" value="Исполнение">
+          <mxGeometry x="414" y="705" width="148" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-29" vertex="1" parent="frame" style="rounded=1;arcSize=20;fillColor=#f1f5f8;strokeColor=#8498a8;dashed=1;" value="">
+          <mxGeometry x="561" y="709" width="16" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-30" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=13;fontColor=#4a6479;fontStyle=0;strokeColor=none;fillColor=none;" value="Подключаемый ресурс">
+          <mxGeometry x="584" y="705" width="208" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-31" vertex="1" parent="frame" style="rounded=1;arcSize=20;fillColor=#e3edfc;strokeColor=#7191bd;dashed=0;" value="">
+          <mxGeometry x="791" y="709" width="16" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-32" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=13;fontColor=#4a6479;fontStyle=0;strokeColor=none;fillColor=none;" value="Приложение и данные">
+          <mxGeometry x="814" y="705" width="204" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-33" vertex="1" parent="frame" style="rounded=1;arcSize=20;fillColor=#fff2d7;strokeColor=#bd842d;dashed=1;" value="">
+          <mxGeometry x="1017" y="709" width="16" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-34" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=13;fontColor=#4a6479;fontStyle=0;strokeColor=none;fillColor=none;" value="В плане">
+          <mxGeometry x="1040" y="705" width="118" height="24" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="stage" name="Stage" alt="Test System — Stage. Приложение в Kubernetes по образцу Dev, управление и возможности тестирования из Test.">
+    <mxGraphModel dx="1380" dy="805" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1360" pageHeight="750" math="0" shadow="0" background="#ffffff">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="frame" value="Рамки и заголовки" parent="0" style="locked=1;" />
+        <mxCell id="1" value="Компоненты и связи" parent="0" />
+        <mxCell id="plan" value="Нагрузочное тестирование · план" parent="0" />
+        <mxCell id="shape-1" vertex="1" parent="frame" style="rounded=1;arcSize=12;strokeColor=none;fillColor=#162e43;" value="">
+          <mxGeometry x="22" y="22" width="1316" height="102" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-2" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=12;fontColor=#a9c5d4;fontStyle=1;strokeColor=none;fillColor=none;" value="05  /  ЦЕЛЕВОЕ ОКРУЖЕНИЕ STAGE">
+          <mxGeometry x="44" y="34" width="1280" height="17" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-3" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=29;fontColor=#ffffff;fontStyle=1;strokeColor=none;fillColor=none;" value="Test System">
+          <mxGeometry x="44" y="50" width="1280" height="33" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-4" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=15;fontColor=#e1ebf2;fontStyle=0;strokeColor=none;fillColor=none;" value="Приложение в Kubernetes по образцу Dev, управление и возможности тестирования из Test.">
+          <mxGeometry x="44" y="88" width="1280" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-5" vertex="1" parent="frame" style="rounded=1;arcSize=5;strokeWidth=1;strokeColor=#c2d0da;fillColor=#f4faf8;dashed=0;" value="">
+          <mxGeometry x="22" y="144" width="348" height="542" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-6" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=16;fontColor=#18324b;fontStyle=1;strokeColor=none;fillColor=none;" value="Подготовка и ресурсы">
+          <mxGeometry x="38" y="157" width="316" height="23" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-7" vertex="1" parent="frame" style="rounded=1;arcSize=5;strokeWidth=1;strokeColor=#c2d0da;fillColor=#f6f9fb;dashed=0;" value="">
+          <mxGeometry x="399" y="144" width="537" height="542" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-8" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=16;fontColor=#18324b;fontStyle=1;strokeColor=none;fillColor=none;" value="Управление и прогоны из Test">
+          <mxGeometry x="415" y="157" width="505" height="23" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-9" vertex="1" parent="frame" style="rounded=1;arcSize=5;strokeWidth=1;strokeColor=#c2d0da;fillColor=#f5f8fc;dashed=0;" value="">
+          <mxGeometry x="966" y="144" width="372" height="542" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-10" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=16;fontColor=#18324b;fontStyle=1;strokeColor=none;fillColor=none;" value="Stage и устройства">
+          <mxGeometry x="982" y="157" width="340" height="23" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-11" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=14;fontColor=#4a6479;fontStyle=0;strokeColor=none;fillColor=none;" value="Источники зависят от проекта">
+          <mxGeometry x="53" y="215" width="292" height="38" as="geometry" />
+        </mxCell>
+        <UserObject id="gen" label="Генератор тестов" tooltip="Готовит наборы автотестов.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#e3f3ed;strokeColor=#6b9f8c;strokeWidth=1.6;fontColor=#164337;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="54" y="309" width="274" height="66" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="lib" label="Библиотека проверок" tooltip="Корпус проверок и ресурсы для прогонов.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#e3f3ed;strokeColor=#6b9f8c;strokeWidth=1.6;fontColor=#164337;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="54" y="435" width="274" height="66" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="repo" label="Репозитории&#10;организации" tooltip="Код, наборы автотестов и артефакты. Выбор хранилищ зависит от проекта.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#f1f5f8;strokeColor=#8498a8;strokeWidth=1.6;fontColor=#2d4359;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;dashed=1;dashPattern=4 3;">
+            <mxGeometry x="54" y="575" width="274" height="66" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="portal" label="Портал управления" tooltip="Стенды, задания и результаты прогонов.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#ece6fa;strokeColor=#8b70b6;strokeWidth=1.6;fontColor=#39265e;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="421" y="199" width="213" height="62" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="agent" label="Агент стендов" tooltip="Разворачивает окружения по рецептам и запускает раннеры.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#ece6fa;strokeColor=#8b70b6;strokeWidth=1.6;fontColor=#39265e;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="697" y="199" width="213" height="62" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="api" label="API-раннер&#10;Newman / pytest" tooltip="Функциональные автотесты.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#e1f0f4;strokeColor=#5f9aac;strokeWidth=1.6;fontColor=#173e4b;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="697" y="318" width="213" height="66" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="mobile" label="Мобильный раннер&#10;Appium" tooltip="UI-сценарии на физических устройствах.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#e1f0f4;strokeColor=#5f9aac;strokeWidth=1.6;fontColor=#173e4b;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="697" y="444" width="213" height="66" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="load" label="Генератор нагрузки&#10;План" tooltip="Профили нагрузки и метрики. Подключение пока в плане.">
+          <mxCell vertex="1" parent="plan" style="rounded=1;arcSize=14;html=0;fillColor=#fff2d7;strokeColor=#bd842d;strokeWidth=1.6;fontColor=#604217;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;dashed=1;dashPattern=4 3;">
+            <mxGeometry x="697" y="582" width="213" height="66" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="shape-20" vertex="1" parent="frame" style="rounded=1;arcSize=5;strokeWidth=1;strokeColor=#c2d0da;fillColor=#eaf1fb;dashed=1;" value="">
+          <mxGeometry x="1094" y="292" width="228" height="147" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-21" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=16;fontColor=#18324b;fontStyle=1;strokeColor=none;fillColor=none;" value="Kubernetes · Stage">
+          <mxGeometry x="1110" y="305" width="196" height="23" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-22" vertex="1" parent="frame" style="rounded=1;arcSize=5;strokeWidth=1;strokeColor=#c2d0da;fillColor=#ffffff;dashed=1;" value="">
+          <mxGeometry x="1094" y="515" width="228" height="93" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-23" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=16;fontColor=#18324b;fontStyle=1;strokeColor=none;fillColor=none;" value="Данные Stage">
+          <mxGeometry x="1110" y="528" width="196" height="23" as="geometry" />
+        </mxCell>
+        <UserObject id="app" label="Приложение&#10;под тестом" tooltip="Интерфейсы и API продукта.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#e3edfc;strokeColor=#7191bd;strokeWidth=1.6;fontColor=#203d60;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="1110" y="331" width="198" height="87" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="phone" label="Ферма телефонов" tooltip="Подключаемый парк физических устройств.">
+          <mxCell vertex="1" parent="1" style="rounded=1;arcSize=14;html=0;fillColor=#f1f5f8;strokeColor=#8498a8;strokeWidth=1.6;fontColor=#2d4359;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;dashed=1;dashPattern=4 3;">
+            <mxGeometry x="985" y="446" width="183" height="62" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject id="data" label="Данные приложения" tooltip="Тестовые данные окружения.">
+          <mxCell vertex="1" parent="1" style="shape=cylinder3;boundedLbl=1;backgroundOutline=1;size=11;html=0;fillColor=#e3edfc;strokeColor=#7191bd;strokeWidth=1.6;fontColor=#203d60;fontFamily=Arial;fontSize=16;fontStyle=1;spacing=7;">
+            <mxGeometry x="1110" y="550" width="198" height="49" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="app-data" parent="1" edge="1" source="app" target="data" value="Данные" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0.62;exitY=1;entryX=0.62;entryY=0;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="26" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="gen-lib" parent="1" edge="1" source="gen" target="lib" value="Подбирает" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.5;entryY=0;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="38" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="gen-repo" parent="1" edge="1" source="gen" target="repo" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="38" y="342" />
+              <mxPoint x="38" y="608" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="portal-agent" parent="1" edge="1" source="portal" target="agent" value="Очередь" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="agent-api" parent="1" edge="1" source="agent" target="api" value="API" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.5;entryY=0;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="19" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="agent-mobile" parent="1" edge="1" source="agent" target="mobile" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0.26;exitY=1;entryX=0;entryY=0.48;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="752" y="283" />
+              <mxPoint x="663" y="283" />
+              <mxPoint x="663" y="476" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="agent-load" parent="plan" edge="1" source="agent" target="load" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0.15;exitY=1;entryX=0;entryY=0.5;dashed=1;dashPattern=4 3;strokeColor=#ad7826;fontColor=#825719;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="729" y="273" />
+              <mxPoint x="643" y="273" />
+              <mxPoint x="643" y="615" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="agent-app" parent="1" edge="1" source="agent" target="app" value="Управляет стендом" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0.87;entryY=0;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1282" y="230" />
+            </Array>
+            <mxPoint x="0" y="-10" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="api-lib" parent="1" edge="1" source="api" target="lib" value="Ресурсы" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0;exitY=0.29;entryX=1;entryY=0.5;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="558" y="337" />
+              <mxPoint x="558" y="468" />
+            </Array>
+            <mxPoint x="0" y="-9" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="api-repo" parent="1" edge="1" source="api" target="repo" value="Наборы и артефакты" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0;exitY=0.71;entryX=1;entryY=0.5;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="487" y="365" />
+              <mxPoint x="487" y="608" />
+            </Array>
+            <mxPoint x="-10" y="-9" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="api-app" parent="1" edge="1" source="api" target="app" value="Проверяет API" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.51;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1028" y="351" />
+              <mxPoint x="1028" y="375" />
+            </Array>
+            <mxPoint x="0" y="-8" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="mobile-phone" parent="1" edge="1" source="mobile" target="phone" value="Appium" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="phone-app" parent="1" edge="1" source="phone" target="app" value="UI" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=0.89;exitY=0;entryX=0.2;entryY=1;strokeColor=#5c7789;fontColor=#344b60;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="-15" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="load-app" parent="plan" edge="1" source="load" target="app" value="Нагрузка" style="edgeStyle=orthogonalEdgeStyle;rounded=1;jettySize=11;html=0;endArrow=block;endFill=1;strokeWidth=1.7;jumpStyle=arc;jumpSize=7;fontSize=12;fontFamily=Arial;labelBackgroundColor=#ffffff;exitX=1;exitY=0.66;entryX=1;entryY=0.78;dashed=1;dashPattern=4 3;strokeColor=#ad7826;fontColor=#825719;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1327" y="626" />
+              <mxPoint x="1327" y="399" />
+            </Array>
+            <mxPoint x="0" y="-8" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="shape-27" vertex="1" parent="frame" style="rounded=1;arcSize=20;fillColor=#ece6fa;strokeColor=#8b70b6;dashed=0;" value="">
+          <mxGeometry x="46" y="709" width="16" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-28" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=13;fontColor=#4a6479;fontStyle=0;strokeColor=none;fillColor=none;" value="Управление">
+          <mxGeometry x="69" y="705" width="153" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-29" vertex="1" parent="frame" style="rounded=1;arcSize=20;fillColor=#e3f3ed;strokeColor=#6b9f8c;dashed=0;" value="">
+          <mxGeometry x="221" y="709" width="16" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-30" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=13;fontColor=#4a6479;fontStyle=0;strokeColor=none;fillColor=none;" value="Подготовка">
+          <mxGeometry x="244" y="705" width="148" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-31" vertex="1" parent="frame" style="rounded=1;arcSize=20;fillColor=#e1f0f4;strokeColor=#5f9aac;dashed=0;" value="">
+          <mxGeometry x="391" y="709" width="16" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-32" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=13;fontColor=#4a6479;fontStyle=0;strokeColor=none;fillColor=none;" value="Исполнение">
+          <mxGeometry x="414" y="705" width="148" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-33" vertex="1" parent="frame" style="rounded=1;arcSize=20;fillColor=#f1f5f8;strokeColor=#8498a8;dashed=1;" value="">
+          <mxGeometry x="561" y="709" width="16" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-34" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=13;fontColor=#4a6479;fontStyle=0;strokeColor=none;fillColor=none;" value="Подключаемый ресурс">
+          <mxGeometry x="584" y="705" width="208" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-35" vertex="1" parent="frame" style="rounded=1;arcSize=20;fillColor=#e3edfc;strokeColor=#7191bd;dashed=0;" value="">
+          <mxGeometry x="791" y="709" width="16" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-36" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=13;fontColor=#4a6479;fontStyle=0;strokeColor=none;fillColor=none;" value="Приложение и данные">
+          <mxGeometry x="814" y="705" width="204" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-37" vertex="1" parent="frame" style="rounded=1;arcSize=20;fillColor=#fff2d7;strokeColor=#bd842d;dashed=1;" value="">
+          <mxGeometry x="1017" y="709" width="16" height="16" as="geometry" />
+        </mxCell>
+        <mxCell id="shape-38" vertex="1" parent="frame" style="text;html=0;align=left;verticalAlign=middle;spacing=0;fontFamily=Arial;fontSize=13;fontColor=#4a6479;fontStyle=0;strokeColor=none;fillColor=none;" value="В плане">
+          <mxGeometry x="1040" y="705" width="118" height="24" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

@@ -188,7 +188,7 @@ def test_role_boundaries_all_routes(client, session, role):
     elif role != "guest":
         token = auth.create_token(session, f"Token {role}", role)
         headers = {"Authorization": f"Bearer {token}"}
-    expected_read = 200 if role in auth.USER_ROLES else 401 if role == "guest" else 403
+    expected_read = 200 if role in (*auth.USER_ROLES, "guest") else 403
     expected_write = 200 if role == "admin" else 401 if role == "guest" else 403
     for suffix in ("", "/documents", "/stages", f"/documents/{doc['id']}", f"/stages/{stage['id']}"):
         assert client.get("/api/projects/ONE" + suffix, headers=headers).status_code == expected_read

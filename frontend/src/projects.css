@@ -12,6 +12,21 @@
 .project-document-form textarea { font-family: monospace; }
 .project-document-choice { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .project-script-frame { display: block; width: 100%; min-height: 75vh; border: 1px solid var(--line); background: white; margin-top: 16px; }
+.project-script-controls { margin-block: 12px; }
+.script-profile-dialog { width: min(420px, calc(100% - 32px)); box-sizing: border-box; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 18px; }
+.script-profile-dialog::backdrop { background: #0008; }
+.script-profile-dialog h3, .script-profile-dialog p { margin: 0; }
+.script-profile-dialog .links { justify-content: flex-end; }
+.project-script-catalog { display: grid; gap: 10px; padding: 0; list-style: none; }
+.project-script-card { display: flex; gap: 16px; padding: 16px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.project-script-info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.project-script-info h3 { margin: 0 0 8px; }
+.project-script-info p { margin: 6px 0; }
+.project-script-actions { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; flex-shrink: 0; }
+.project-script-play { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 1px solid var(--line); border-radius: 50%; color: var(--accent); background: var(--surface); cursor: pointer; }
+.project-script-play:enabled:hover { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+.project-target { overflow-wrap: anywhere; }
+.project-environment-form textarea { font-family: monospace; }
 .project-repository-notice { padding: 12px 16px; border-left: 3px solid var(--accent); background: var(--surface); }
 .project-doc-heading { align-items: center; }
 .project-doc-heading h2 { margin: 0; }
@@ -60,6 +75,8 @@
 .project-document-details dd { margin: 0; overflow-wrap: anywhere; }
 .project-document-choice > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 600px) {
+  .project-script-card { padding: 12px; gap: 10px; }
+  .project-script-actions button.secondary { max-width: 7rem; text-align: center; }
   .project-doc-title { flex-basis: 12rem; }
   .project-doc-note { padding-inline-start: 0; }
   .project-document-details { grid-template-columns: minmax(0, 1fr); }

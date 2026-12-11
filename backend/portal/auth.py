@@ -13,8 +13,8 @@ from sqlalchemy.orm import Session
 
 from .db import get_session
 from .models import ApiToken, LoginSession, User
-from .permissions import (ADMIN, AGENT, DEVELOPER, LLM, TESTER, UPDATER, USER_ROLES, VIEWER,
-                          defaults, permission_set)
+from .permissions import (ADMIN, AGENT, DEVELOPER, GUEST, LLM, PROJECT_READ, TESTER, UPDATER, USER_ROLES, VIEWER,
+                          available_permissions, defaults, permission_set)
 
 COOKIE = "portal_session"
 SESSION_TTL = timedelta(days=7)
@@ -40,7 +40,7 @@ class Principal:
     @property
     def effective_permissions(self) -> frozenset[str]:
         if self.is_guest:
-            return frozenset()
+            return defaults(GUEST) if self.permissions is None else self.permissions & available_permissions(GUEST)
         return defaults(self.role) if self.permissions is None else self.permissions
 
 
@@ -118,11 +118,11 @@ def visitor(request: Request, session: Session = Depends(get_session)) -> Princi
     if record is None or record.expires <= now():
         if cookie:
             request.state.clear_portal_session = True
-        return Principal("Гость", VIEWER, is_guest=True)
+        return Principal("Гость", VIEWER, is_guest=True, permissions=permission_set(session, GUEST))
     user = session.get(User, record.login)
     if user is None or not user.active:
         request.state.clear_portal_session = True
-        return Principal("Гость", VIEWER, is_guest=True)
+        return Principal("Гость", VIEWER, is_guest=True, permissions=permission_set(session, GUEST))
     if user.must_change_password and not request.url.path.startswith("/api/auth/"):
         raise HTTPException(403, "password_change_required")
     return Principal(user.login, user.role, permissions=permission_set(session, user.role), is_browser=True)
@@ -198,6 +198,16 @@ def require(*roles: str):
         return principal
 
     return check
+
+
+def require_projects(principal: Principal = Depends(visitor)) -> Principal:
+    """Only the workspace's read API is public when the guest grant is enabled."""
+    if principal.is_guest:
+        if not principal.permits(PROJECT_READ):
+            raise HTTPException(403, "гостевой доступ к проектам отключен")
+    elif principal.role not in USER_ROLES:
+        raise HTTPException(403, "недостаточно прав")
+    return principal
 
 
 def require_permission(permission: str):

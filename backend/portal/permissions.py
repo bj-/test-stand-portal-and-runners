@@ -7,10 +7,13 @@ from .models import RolePolicy
 
 
 ADMIN, TESTER, DEVELOPER, VIEWER, AGENT, LLM = "admin", "tester", "developer", "viewer", "agent", "llm"
+GUEST = "guest"  # Политика анонимного просмотра, не роль учетной записи или токена.
 UPDATER = "updater"
-EDITABLE_ROLES = (TESTER, DEVELOPER, VIEWER)
-USER_ROLES = (ADMIN, *EDITABLE_ROLES)
+USER_ROLES = (ADMIN, TESTER, DEVELOPER, VIEWER)
+EDITABLE_ROLES = (TESTER, DEVELOPER, VIEWER, GUEST)
+POLICY_ROLES = (*USER_ROLES, GUEST)
 
+PROJECT_READ = "project.read"
 RUN_CREATE = "run.create"
 RUN_DESTRUCTIVE = "run.destructive"
 JOB_CANCEL_OWN = "job.cancel_own"
@@ -40,6 +43,7 @@ class Permission:
 _TEAM = (TESTER, DEVELOPER)
 _TEST = (TESTER,)
 PERMISSIONS = {
+    PROJECT_READ: Permission("Просматривать раздел «Проекты»", "Проекты", (GUEST,)),
     RUN_CREATE: Permission("Запускать тесты", "Прогоны и задачи", _TEAM),
     RUN_DESTRUCTIVE: Permission("Запускать разрушающие тесты", "Прогоны и задачи", _TEST, (RUN_CREATE,)),
     JOB_CANCEL_OWN: Permission("Отменять свои задачи", "Прогоны и задачи", _TEAM),
@@ -59,8 +63,14 @@ PERMISSIONS = {
 }
 
 
+def available_permissions(role: str) -> frozenset[str]:
+    if role == GUEST:
+        return frozenset({PROJECT_READ})
+    return frozenset(PERMISSIONS.keys() - {PROJECT_READ}) if role in USER_ROLES else frozenset()
+
+
 def defaults(role: str) -> frozenset[str]:
-    return frozenset(key for key, spec in PERMISSIONS.items() if role == ADMIN or role in spec.default)
+    return frozenset(key for key in available_permissions(role) if role == ADMIN or role in PERMISSIONS[key].default)
 
 
 def permission_set(session: Session, role: str) -> frozenset[str]:
@@ -69,7 +79,7 @@ def permission_set(session: Session, role: str) -> frozenset[str]:
     policy = session.get(RolePolicy, role)
     if policy is None:
         return defaults(role)
-    keys = frozenset(policy.permissions) & PERMISSIONS.keys()
+    keys = frozenset(policy.permissions) & available_permissions(role)
     # Older saved policies stay valid if a later release adds a prerequisite.
     return closure(keys)
 

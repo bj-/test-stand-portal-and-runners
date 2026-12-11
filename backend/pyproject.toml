@@ -1,6 +1,6 @@
 [project]
 name = "test-portal"
-version = "0.10.0"
+version = "0.11.0"
 description = "Портал тестовой инфраструктуры"
 requires-python = ">=3.12"
 dependencies = [
@@ -21,6 +21,9 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["portal*"]
+
+[tool.setuptools.package-data]
+portal = ["test_system_assets/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

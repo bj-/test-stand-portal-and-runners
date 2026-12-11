@@ -1,0 +1,7 @@
+name: API Test Portal
+description: Контракты API, роли, документы из Git, прогоны и статистика.
+paths: [tests/test_api.py]
+require_allure: true
+portal:
+  title: API · приемка Test Portal
+  order: 10

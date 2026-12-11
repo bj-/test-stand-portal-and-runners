@@ -1,0 +1,9 @@
+# Overlay for the local QA agent only. The normal runner does not need a browser.
+ARG QA_RUNNER_IMAGE
+FROM ${QA_RUNNER_IMAGE}
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends chromium fonts-liberation \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV PORTAL_QA_CHROMIUM=/usr/bin/chromium

@@ -1,8 +1,7 @@
 """Установленные HTML-коллекции: файлы и разрешенные HTTP-проверки вне репозитория.
 
-manifest.json: {project, title, description?, targets: [{base_url, routes:
-[{method, path}]}]}. path абсолютный от origin; {id} заменяет ровно один сегмент.
-Query допускается только в запросе. targets=[] подходит для локальных страниц.
+Формат manifest и моста описан в docs/project-workspace.md.
+Адреса разрешает только установленный manifest, не JSON пользователя.
 Состояние сессий намеренно локально процессу: несколько workers требуют affinity.
 """
 import base64
@@ -20,21 +19,24 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
-from .auth import COOKIE, USER_ROLES, Principal, require, require_permission
+from .auth import COOKIE, DEVELOPER, TESTER, ADMIN, Principal, current_user, require_projects
 from .config import artifacts_dir
 from .db import get_session
+from .models import ProjectScriptEnvironment, StandInstance
 from .permissions import RUN_CREATE
-from .stands import _project
+from .script_environments import (ENVIRONMENT_BYTES, MAX_PROFILES, can_destroy, own_profile, profile_query,
+                                  public_profile, ready_stands, validate_data)
+from .stand_contract import identifier as stand_identifier
+from .stands import _project, ensure_project
 
 router = APIRouter(prefix="/api/projects")
-readers = require(*USER_ROLES)
-runners = require_permission(RUN_CREATE)
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,63}\Z")
 JAR = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
@@ -53,6 +55,17 @@ MAX_COOKIES = 128
 TIMEOUT = 20
 _state_lock = threading.Lock()
 _network_slots = threading.BoundedSemaphore(8)
+
+
+def _can_run(principal: Principal) -> bool:
+    return (not principal.is_guest and principal.role in (ADMIN, TESTER, DEVELOPER)
+            and principal.permits(RUN_CREATE))
+
+
+def runners(principal: Principal = Depends(current_user)) -> Principal:
+    if not _can_run(principal):
+        raise HTTPException(403, "нет права запуска тестовых скриптов")
+    return principal
 
 
 def invalid(message="неверный запрос"):
@@ -133,13 +146,106 @@ def _root():
     return Path(os.environ.get("PORTAL_PROJECT_SCRIPTS", artifacts_dir() / "project-scripts")).resolve()
 
 
-@dataclass
+@dataclass(frozen=True)
+class RouteRule:
+    method: str
+    path: str
+    pattern: re.Pattern
+    destructive: bool
+
+
+@dataclass(frozen=True)
+class TargetRule:
+    base_url: str | None
+    managed: tuple[str, str] | None
+    routes: tuple[RouteRule, ...]
+    allow_destructive: bool
+
+
+@dataclass(frozen=True)
+class Target:
+    url: str
+    origin: tuple[str, str, int]
+    rule: TargetRule
+
+
+@dataclass(frozen=True)
 class Package:
     identifier: str
     directory: Path
     manifest: dict
     digest: str
-    targets: list
+    rules: tuple[TargetRule, ...]
+
+    @property
+    def destructive(self) -> str:
+        if self.manifest.get("destructive", False):
+            return "only"
+        return "mixed" if any(route.destructive for rule in self.rules for route in rule.routes) else "none"
+
+
+def _flag(data, key, default=False):
+    value = data.get(key, default)
+    if type(value) is not bool:
+        invalid(f"{key} должен быть логическим значением")
+    return value
+
+
+def _resolve_target(url, rule):
+    origin, prefix, parsed = _url(url)
+    prefix = prefix.rstrip("/")
+    if parsed.query or any(prefix and route.path != prefix and not route.path.startswith(prefix + "/")
+                           for route in rule.routes):
+        invalid("маршруты должны начинаться с пути опубликованной цели")
+    return Target(url, origin, rule)
+
+
+def _target_rule(data):
+    _object(data, ("base_url", "managed", "routes", "allow_destructive"), ("routes",))
+    if ("base_url" in data) == ("managed" in data):
+        invalid("укажите один источник адреса")
+    routes = data["routes"]
+    if not isinstance(routes, list) or len(routes) > 256:
+        invalid("неверный список маршрутов")
+    compiled = []
+    for route in routes:
+        _object(route, ("method", "path", "destructive"), ("method", "path"))
+        method = route["method"]
+        if method not in METHODS:
+            invalid("метод не разрешен")
+        path = _path(route["path"], template=True)
+        pattern = "/".join("[^/]+" if part == "{id}" else re.escape(part) for part in path.split("/"))
+        compiled.append(RouteRule(method, path, re.compile(pattern + r"\Z"), _flag(route, "destructive", method == "DELETE")))
+    managed = None
+    base_url = None
+    if "base_url" in data:
+        base_url = _string(data["base_url"], 8192, empty=False)
+    else:
+        reference = _object(data["managed"], ("template", "binding"), ("template", "binding"))
+        managed = (stand_identifier(reference["template"], "template"), stand_identifier(reference["binding"], "binding"))
+    rule = TargetRule(base_url, managed, tuple(compiled), _flag(data, "allow_destructive"))
+    if base_url is not None:
+        _resolve_target(base_url, rule)
+    return rule
+
+
+def _targets(package, deployment=None):
+    if deployment is None:
+        return [_resolve_target(rule.base_url, rule) for rule in package.rules if rule.base_url is not None]
+    stand, outputs = deployment
+    result = []
+    for rule in package.rules:
+        if rule.managed:
+            template, binding = rule.managed
+            url = outputs.get(binding) if stand.template_key == template else None
+        else:
+            url = rule.base_url if rule.base_url in outputs.values() else None
+        if url is not None:
+            try:
+                result.append(_resolve_target(url, rule))
+            except HTTPException:
+                continue  # Не выдаем не подходящую под контракт ссылку.
+    return result
 
 
 def _package(identifier, code):
@@ -155,31 +261,18 @@ def _package(identifier, code):
             raise ValueError()
         raw = manifest.read_bytes()
         data = json.loads(raw)
-        _object(data, ("project", "title", "description", "targets"), ("project", "title", "targets"))
+        _object(data, ("project", "title", "description", "targets", "destructive", "frame_profiles"),
+                ("project", "title", "targets"))
         if data["project"] != code:
             raise ValueError()
         _string(data["title"], 160, empty=False)
         _string(data.get("description", ""), 2000)
+        _flag(data, "destructive")
+        _flag(data, "frame_profiles")
         if not isinstance(data["targets"], list) or len(data["targets"]) > 32:
             raise ValueError()
-        targets = []
-        for target in data["targets"]:
-            _object(target, ("base_url", "routes"), ("base_url", "routes"))
-            origin, prefix, parsed = _url(target["base_url"])
-            if parsed.query or not isinstance(target["routes"], list) or len(target["routes"]) > 256:
-                raise ValueError()
-            routes = []
-            for route in target["routes"]:
-                _object(route, ("method", "path"), ("method", "path"))
-                if route["method"] not in METHODS:
-                    raise ValueError()
-                path = _path(route["path"], template=True)
-                if prefix != "/" and path != prefix.rstrip("/") and not path.startswith(prefix.rstrip("/") + "/"):
-                    raise ValueError()
-                pattern = "/".join("[^/]+" if part == "{id}" else re.escape(part) for part in path.split("/"))
-                routes.append((route["method"], re.compile(pattern + r"\Z")))
-            targets.append((origin, routes))
-        return Package(identifier, directory, data, hashlib.sha256(raw).hexdigest(), targets)
+        rules = tuple(_target_rule(target) for target in data["targets"])
+        return Package(identifier, directory, data, hashlib.sha256(raw).hexdigest(), rules)
     except (OSError, ValueError, TypeError, KeyError, UnicodeError, RecursionError, HTTPException):
         raise HTTPException(404, "коллекция не найдена") from None
 
@@ -190,7 +283,7 @@ def _get(session, code, identifier):
 
 
 @router.get("/{code}/scripts")
-def list_scripts(code: str, principal: Principal = Depends(readers), session: Session = Depends(get_session)):
+def list_scripts(code: str, principal: Principal = Depends(require_projects), session: Session = Depends(get_session)):
     _project(session, code)
     root = _root()
     try:
@@ -210,10 +303,14 @@ def list_scripts(code: str, principal: Principal = Depends(readers), session: Se
             package = _package(identifier, code)
         except HTTPException:
             continue
-        result.append({"id": identifier, "title": package.manifest["title"],
-                       "description": package.manifest.get("description", ""),
-                       "can_run": principal.permits(RUN_CREATE) and _file(package.directory, "index.html", MAX_HTML) is not None,
-                       "can_download": _file(package.directory, "local.zip", MAX_ZIP) is not None})
+        has_launch = _file(package.directory, "index.html", MAX_HTML) is not None
+        has_archive = _file(package.directory, "local.zip", MAX_ZIP) is not None
+        has_preview = _file(package.directory, "preview.html", MAX_HTML) is not None
+        result.append({"id": identifier, "title": package.manifest["title"], "description": package.manifest.get("description", ""),
+                       "has_launch": has_launch, "has_archive": has_archive,
+                       **({"has_preview": True} if has_preview else {}),
+                       **({"frame_profiles": True} if package.manifest.get("frame_profiles") else {}),
+                       "can_run": _can_run(principal) and has_launch, "can_download": has_archive})
     return result
 
 
@@ -245,14 +342,25 @@ def launch(code: str, identifier: str, _=Depends(runners), session: Session = De
     return Response(_read(package, "index.html", MAX_HTML), media_type="text/html", headers=headers)
 
 
+@router.get("/{code}/scripts/{identifier}/preview")
+def preview(code: str, identifier: str, _=Depends(require_projects), session: Session = Depends(get_session)):
+    package = _get(session, code, identifier)
+    # The installation provides separate static content. Never fall back
+    # to the launch page, which may contain test credentials and executable JS.
+    headers = {**SECURE_HEADERS, "Content-Security-Policy":
+               "sandbox; frame-ancestors 'self'; default-src 'none'; script-src 'none'; "
+               "style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"}
+    return Response(_read(package, "preview.html", MAX_HTML), media_type="text/html", headers=headers)
+
+
 @router.get("/{code}/scripts/{identifier}/download")
-def download(code: str, identifier: str, _=Depends(readers), session: Session = Depends(get_session)):
+def download(code: str, identifier: str, _=Depends(require_projects), session: Session = Depends(get_session)):
     package = _get(session, code, identifier)
     return Response(_read(package, "local.zip", MAX_ZIP), media_type="application/zip",
                     headers={**SECURE_HEADERS, "Content-Disposition": f'attachment; filename="{identifier}.zip"'})
 
 
-async def payload(request: Request):
+async def _json_payload(request: Request, limit: int):
     # Opaque iframe общается через parent: API принимает только same-origin JSON.
     origin = request.headers.get("origin")
     fetch_site = request.headers.get("sec-fetch-site")
@@ -265,7 +373,7 @@ async def payload(request: Request):
     chunks, size = [], 0
     async for chunk in request.stream():
         size += len(chunk)
-        if size > MAX_JSON:
+        if size > limit:
             raise HTTPException(413, "запрос слишком большой")
         chunks.append(chunk)
     try:
@@ -275,6 +383,136 @@ async def payload(request: Request):
     return _object(value, value.keys() if isinstance(value, dict) else ())
 
 
+async def payload(request: Request):
+    return await _json_payload(request, MAX_JSON)
+
+
+async def environment_payload(request: Request):
+    return await _json_payload(request, ENVIRONMENT_BYTES)
+
+
+@dataclass(frozen=True)
+class Scope:
+    targets: list[Target]
+    stand: StandInstance | None = None
+    reason: str | None = None
+
+    def destructive_targets(self, package, principal):
+        if self.reason or not can_destroy(principal, self.stand):
+            return []
+        only = package.destructive == "only"
+        return list(dict.fromkeys(target.url for target in self.targets if target.rule.allow_destructive
+            and (only or any(route.destructive for route in target.rule.routes))))
+
+    def can_destructive(self, package, principal):
+        return bool(self.destructive_targets(package, principal))
+
+
+def _scope(package, stand_id, urls, stands):
+    if stand_id is not None and stand_id not in stands:
+        return Scope([], reason="Стенд не готов или больше не доступен.")
+    deployment = stands.get(stand_id)
+    targets = [target for target in _targets(package, deployment) if target.url in urls]
+    if {target.url for target in targets} != set(urls) or (bool(package.rules) != bool(urls)) or (stand_id and not urls):
+        return Scope([], reason="Цели окружения не совпадают с разрешенными адресами скрипта или стенда.")
+    return Scope(targets, deployment[0] if deployment else None)
+
+
+def _environment_out(package, principal, row, stands):
+    scope = _scope(package, row.stand_id, row.settings["target_urls"], stands)
+    return {**public_profile(row), "available": scope.reason is None,
+            "can_destructive": scope.can_destructive(package, principal), "reason": scope.reason}
+
+
+@router.get("/{code}/scripts/{identifier}/environments")
+def list_environments(code: str, identifier: str, response: Response, principal: Principal = Depends(runners),
+                      session: Session = Depends(get_session)):
+    package = _get(session, code, identifier)
+    deployments = ready_stands(session, code) if package.rules and principal.is_browser else {}
+    choices = []
+    for stand_id, deployment in deployments.items():
+        targets = _targets(package, deployment)
+        urls = list(dict.fromkeys(target.url for target in targets))
+        if urls:
+            choices.append({"id": stand_id, "title": deployment[0].name, "target_urls": urls,
+                            "destructive_targets": Scope(targets, deployment[0]).destructive_targets(package, principal)})
+    rows = (session.scalars(profile_query(code, identifier, principal).order_by(ProjectScriptEnvironment.title,
+                            ProjectScriptEnvironment.id)).all() if principal.is_browser else [])
+    response.headers["Cache-Control"] = "no-store"
+    fixed = _targets(package)
+    return {"destructive": package.destructive, "targets": [{"url": url} for url in dict.fromkeys(
+                target.url for target in fixed)], "stands": choices, "can_manage": principal.is_browser,
+            "destructive_targets": Scope(fixed).destructive_targets(package, principal),
+            "requires_environment": bool(package.rules and not fixed),
+            "environments": [_environment_out(package, principal, row, deployments) for row in rows]}
+
+
+def _read_profile(package, session, code, data):
+    _object(data, ("title", "stand_id", "target_urls", "data"), ("title", "target_urls", "data"))
+    title = _string(data["title"], 160).strip()
+    if not title or not title.isprintable():
+        invalid("введите название окружения")
+    stand_id = data.get("stand_id")
+    if stand_id is not None:
+        _string(stand_id, 128, empty=False)
+        if not stand_id.isprintable():
+            invalid("неверный идентификатор стенда")
+    urls = data["target_urls"]
+    if not isinstance(urls, list) or len(urls) > 32:
+        invalid("укажите разрешенные адреса")
+    for url in urls:
+        _url(url)
+    if len(set(urls)) != len(urls):
+        invalid("адреса окружения не должны повторяться")
+    deployments = ready_stands(session, code, stand_id) if stand_id is not None else {}
+    scope = _scope(package, stand_id, urls, deployments)
+    if scope.reason:
+        invalid(scope.reason)
+    settings = {"target_urls": urls, "data": validate_data(data["data"]), "revision": uuid.uuid4().hex}
+    return title, stand_id, settings, deployments
+
+
+@router.post("/{code}/scripts/{identifier}/environments", status_code=201)
+def create_environment(code: str, identifier: str, response: Response, principal: Principal = Depends(runners),
+                       data=Depends(environment_payload), session: Session = Depends(get_session)):
+    if not principal.is_browser:
+        raise HTTPException(403, "нужна браузерная сессия пользователя")
+    project = _project(session, code)
+    package = _package(identifier, code)
+    title, stand_id, settings, deployments = _read_profile(package, session, code, data)
+    if session.scalars(profile_query(code, identifier, principal).offset(MAX_PROFILES - 1).limit(1)).first():
+        raise HTTPException(409, f"для скрипта можно сохранить не более {MAX_PROFILES} окружений")
+    ensure_project(session, project)
+    row = ProjectScriptEnvironment(id=str(uuid.uuid4()), project=code, script=identifier, owner_login=principal.name,
+                                   title=title, stand_id=stand_id, settings=settings)
+    session.add(row)
+    session.commit()
+    response.headers["Cache-Control"] = "no-store"
+    return _environment_out(package, principal, row, deployments)
+
+
+@router.put("/{code}/scripts/{identifier}/environments/{environment_id}")
+def update_environment(code: str, identifier: str, environment_id: str, response: Response,
+                       principal: Principal = Depends(runners), data=Depends(environment_payload),
+                       session: Session = Depends(get_session)):
+    package = _get(session, code, identifier)
+    row = own_profile(session, code, identifier, principal, _string(environment_id, 36, empty=False))
+    row.title, row.stand_id, row.settings, deployments = _read_profile(package, session, code, data)
+    session.commit()
+    response.headers["Cache-Control"] = "no-store"
+    return _environment_out(package, principal, row, deployments)
+
+
+@router.delete("/{code}/scripts/{identifier}/environments/{environment_id}", status_code=204)
+def delete_environment(code: str, identifier: str, environment_id: str, principal: Principal = Depends(runners),
+                       session: Session = Depends(get_session)):
+    _get(session, code, identifier)
+    row = own_profile(session, code, identifier, principal, _string(environment_id, 36, empty=False))
+    session.delete(row)
+    session.commit()
+    return Response(status_code=204)
+
+
 @dataclass
 class ScriptSession:
     owner: str
@@ -282,6 +520,10 @@ class ScriptSession:
     package: str
     digest: str
     expires: float
+    environment_id: str | None = None
+    revision: str | None = None
+    build_id: str | None = None
+    destructive: bool = False
     jars: dict = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -302,20 +544,44 @@ def _cleanup():
 
 
 @router.post("/{code}/scripts/{identifier}/sessions")
-def create_session(code: str, identifier: str, request: Request, principal: Principal = Depends(runners),
+def create_session(code: str, identifier: str, request: Request, response: Response, principal: Principal = Depends(runners),
                    data=Depends(payload), session: Session = Depends(get_session)):
-    _object(data, ())
+    _object(data, ("environment_id", "destructive"))
+    environment_id = data.get("environment_id")
+    destructive = _flag(data, "destructive")
     package = _get(session, code, identifier)
     if _file(package.directory, "index.html", MAX_HTML) is None:
         raise HTTPException(404, "файл не найден")
+    row, scope = None, Scope(_targets(package))
+    if environment_id is not None:
+        row = own_profile(session, code, identifier, principal, _string(environment_id, 36, empty=False))
+        scope = _session_scope(package, session, code, row)
+    if destructive and (not row or not scope.can_destructive(package, principal)):
+        raise HTTPException(403, "для разрушающих проверок нужно разрешенное окружение и права владельца стенда, тестировщика или администратора")
+    if package.destructive == "only" and not destructive:
+        raise HTTPException(403, "подтвердите запуск разрушающих проверок в разрешенном окружении")
+    if not row and package.rules and not scope.targets:
+        invalid("выберите сохраненное окружение скрипта")
     owner = _owner(principal, request)
     with _state_lock:
         _cleanup()
         if len(_sessions) >= MAX_SESSIONS or sum(item.owner == owner for item in _sessions.values()) >= MAX_USER_SESSIONS:
             raise HTTPException(429, "слишком много сессий, дождитесь истечения")
         identifier_session = secrets.token_urlsafe(32)
-        _sessions[identifier_session] = ScriptSession(owner, code, identifier, package.digest, time.monotonic() + SESSION_TTL)
-    return {"id": identifier_session}
+        _sessions[identifier_session] = ScriptSession(owner, code, identifier, package.digest, time.monotonic() + SESSION_TTL,
+            environment_id=environment_id, revision=row.settings["revision"] if row else None,
+            build_id=scope.stand.deployed_build_id if scope.stand else None, destructive=destructive)
+    response.headers["Cache-Control"] = "no-store"
+    return {"id": identifier_session, "schema_version": 1, "environment": public_profile(row) if row else None,
+            "destructive": destructive}
+
+
+def _session_scope(package, session, code, row):
+    deployments = ready_stands(session, code, row.stand_id) if row.stand_id else {}
+    scope = _scope(package, row.stand_id, row.settings["target_urls"], deployments)
+    if scope.reason:
+        raise HTTPException(409, scope.reason)
+    return scope
 
 
 def _session(package, code, sid, principal, request):
@@ -327,9 +593,23 @@ def _session(package, code, sid, principal, request):
         if (item is None or item.owner != _owner(principal, request) or item.code != code
                 or item.package != package.identifier or item.digest != package.digest):
             raise HTTPException(404, "сессия не найдена")
-    if not item.lock.acquire(blocking=False):
-        raise HTTPException(429, "запрос уже выполняется")
+        if not item.lock.acquire(blocking=False):
+            raise HTTPException(429, "запрос уже выполняется")
     return item
+
+
+@router.delete("/{code}/scripts/{identifier}/sessions/{sid}", status_code=204)
+def close_session(code: str, identifier: str, sid: str, request: Request, principal: Principal = Depends(runners),
+                  data=Depends(payload), session: Session = Depends(get_session)):
+    _object(data, ())
+    package = _get(session, code, identifier)
+    item = _session(package, code, sid, principal, request)
+    try:
+        with _state_lock:
+            _sessions.pop(sid, None)
+    finally:
+        item.lock.release()
+    return Response(status_code=204)
 
 
 def _headers(value):
@@ -468,6 +748,34 @@ def _transport(method, url, headers, data, jar):
             response.close()
 
 
+def _matches(targets, origin, path, method):
+    return [(target, route) for target in targets if target.origin == origin
+            for route in target.rule.routes if route.method == method and route.pattern.fullmatch(path)]
+
+
+def _check_send(package, item, principal, session, origin, path, method):
+    fixed = _targets(package)
+    all_targets = fixed
+    scope = Scope(fixed)
+    if item.environment_id is not None:
+        row = own_profile(session, item.code, item.package, principal, item.environment_id)
+        deployments = ready_stands(session, item.code, row.stand_id) if row.stand_id else {}
+        scope = _scope(package, row.stand_id, row.settings["target_urls"], deployments)
+        if row.settings["revision"] != item.revision or (scope.stand and scope.stand.deployed_build_id != item.build_id):
+            raise HTTPException(409, "окружение или сборка изменились, запустите скрипт заново")
+        if scope.reason:
+            raise HTTPException(409, scope.reason)
+        all_targets = [*fixed, *_targets(package, deployments[row.stand_id])] if row.stand_id else fixed
+    selected = _matches(scope.targets, origin, path, method)
+    if not selected:
+        raise HTTPException(403, "адрес или путь не разрешен для выбранного окружения")
+    # Более общий разрешенный шаблон не отменяет ограничение конкретного пути.
+    destructive = package.destructive == "only" or any(route.destructive for _, route in _matches(all_targets, origin, path, method))
+    if destructive and (not item.destructive or not can_destroy(principal, scope.stand)
+                        or not any(target.rule.allow_destructive for target, _ in selected)):
+        raise HTTPException(403, "разрушающая проверка не разрешена в этой сессии")
+
+
 @router.post("/{code}/scripts/{identifier}/sessions/{sid}/send")
 def send(code: str, identifier: str, sid: str, request: Request, principal: Principal = Depends(runners),
          data=Depends(payload), session: Session = Depends(get_session)):
@@ -477,9 +785,6 @@ def send(code: str, identifier: str, sid: str, request: Request, principal: Prin
     if not isinstance(method, str) or method not in METHODS:
         invalid("метод не разрешен")
     origin, path, _ = _url(data["url"])
-    if not any(origin == target and any(method == verb and pattern.fullmatch(path) for verb, pattern in routes)
-               for target, routes in package.targets):
-        raise HTTPException(403, "адрес или путь не разрешен установленной коллекцией")
     headers = _headers(data.get("headers", {}))
     body = _body(data.get("body", {"kind": "none"}), headers)
     jar_name = data.get("jar")
@@ -488,6 +793,7 @@ def send(code: str, identifier: str, sid: str, request: Request, principal: Prin
     item = _session(package, code, sid, principal, request)
     acquired = False
     try:
+        _check_send(package, item, principal, session, origin, path, method)
         if jar_name is not None and jar_name not in item.jars:
             if len(item.jars) >= MAX_JARS:
                 raise HTTPException(429, "слишком много cookie jars")

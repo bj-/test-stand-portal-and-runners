@@ -1,0 +1,7 @@
+name: Web Test Portal
+description: Пользовательские сценарии в Chromium, включая каталог документов и историю прогона.
+paths: [tests/test_web.py]
+require_allure: true
+portal:
+  title: Web · браузерная приемка Test Portal
+  order: 20

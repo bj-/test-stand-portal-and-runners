@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from .auth import ADMIN, require
 from .db import get_session
 from .models import RolePolicy
-from .permissions import EDITABLE_ROLES, PERMISSIONS, USER_ROLES, closure, defaults, permission_set
+from .permissions import EDITABLE_ROLES, PERMISSIONS, POLICY_ROLES, available_permissions, closure, defaults, permission_set
 
 router = APIRouter(prefix="/api/admin/role-permissions", tags=["role-permissions"], dependencies=[Depends(require(ADMIN))])
 
@@ -19,14 +19,15 @@ class PermissionsIn(BaseModel):
 
 def _role(session: Session, role: str) -> dict:
     return {"role": role, "permissions": sorted(permission_set(session, role)),
-            "defaults": sorted(defaults(role)), "editable": role in EDITABLE_ROLES}
+            "defaults": sorted(defaults(role)), "editable": role in EDITABLE_ROLES,
+            "available": sorted(available_permissions(role))}
 
 
 @router.get("")
 def policies(session: Session = Depends(get_session)):
     return {"permissions": [{"key": key, "title": item.title, "group": item.group, "requires": item.requires}
                             for key, item in PERMISSIONS.items()],
-            "roles": [_role(session, role) for role in USER_ROLES]}
+            "roles": [_role(session, role) for role in POLICY_ROLES]}
 
 
 @router.put("/{role}")
@@ -39,8 +40,8 @@ def set_policy(role: str, data: PermissionsIn, session: Session = Depends(get_se
             session.delete(policy)
     else:
         keys = set(data.permissions)
-        if len(keys) != len(data.permissions) or not keys <= PERMISSIONS.keys():
-            raise HTTPException(422, "список содержит неизвестные или повторяющиеся права")
+        if len(keys) != len(data.permissions) or not keys <= available_permissions(role):
+            raise HTTPException(422, "список содержит неприменимые, неизвестные или повторяющиеся права")
         if keys != closure(keys):
             raise HTTPException(422, "не выбраны базовые права, необходимые для отмеченных действий")
         if policy is None:

@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, NavLink, Outlet, Route, Routes, useNavigate, useOutletContext, useParams } from "react-router-dom";
-import { ApiError, getJson, permits, sendJson, type Me, type Project } from "./api";
+import { ApiError, getJson, sendJson, type Me, type Project } from "./api";
 import { Loaded, Markdown, useLoad } from "./common";
 import { documentStatus } from "./document-status";
 import "./projects.css";
+import { ScriptLaunchPanel, type Script } from "./script-launch";
 
 type ProjectDetail = Project & { description: string; documents_origin?: "repository" };
 type ProjectContext = { refreshProject: () => void; repositoryDocuments: boolean };
 type Document = { id: string; title: string; source_url: string; markdown: string; origin?: "repository" | "manual"; source_id?: string; kind?: string; version?: string; status?: string; path?: string; commit?: string; available?: boolean };
 type Stage = { id: string; title: string; description: string; position: number; document_ids: string[] };
-type Script = { id: string; title: string; description: string; can_run: boolean; can_download: boolean };
 const enc = encodeURIComponent;
 const base = (project: string) => `/api/projects/${enc(project)}`;
 const page = (project: string) => `/projects/${enc(project)}`;
@@ -79,7 +79,7 @@ export function ProjectsRoutes({ me }: { me: Me }) {
       <Route path="stages/new" element={admin ? <StageEditor /> : denied} />
       <Route path="stages/:id" element={<StagePage admin={admin} />} />
       <Route path="stages/:id/edit" element={admin ? <StageEdit /> : denied} />
-      <Route path="scripts" element={<Scripts me={me} />} />
+      <Route path="scripts" element={<Scripts />} />
       <Route path="scripts/:id/launch" element={<ScriptLaunch me={me} />} />
       <Route path="*" element={<p className="message">Страница проекта не найдена.</p>} />
     </Route>
@@ -286,52 +286,27 @@ function StageEditor({ initial }: { initial?: Stage }) {
     </fieldset>{error && <p className="message error" role="alert">{error}</p>}<div className="links"><button className="primary" disabled={saving || !documents.data}>{saving ? "Сохранение…" : "Сохранить"}</button><Link to={`${page(project)}/stages${initial ? `/${enc(initial.id)}` : ""}`}>Отмена</Link></div></form></>;
 }
 
-function Scripts({ me }: { me: Me }) {
+function Scripts() {
   const project = useProject();
+  const navigate = useNavigate();
   const state = useLoad(() => getJson<Script[]>(`${base(project)}/scripts`), [project]);
-  return <><h2>Тестовые скрипты</h2><Loaded state={state}>{(scripts) => scripts.length ? <div className="project-grid">{scripts.map((script) => <article className="project-panel" key={script.id}><h3>{script.title}</h3><p className="project-description">{script.description}</p><div className="links">{permits(me, "run.create") && script.can_run && <Link to={`${page(project)}/scripts/${enc(script.id)}/launch`}>Запустить</Link>}{script.can_download && <a href={`${base(project)}/scripts/${enc(script.id)}/download`} download>Скачать ZIP</a>}</div>{!script.can_run && <p className="sub">Запуск в портале недоступен.</p>}{script.can_run && !permits(me, "run.create") && <p className="sub">Для запуска нужны права на создание прогонов.</p>}</article>)}</div> : <p className="message">В проекте пока нет готовых тестовых скриптов.</p>}</Loaded></>;
+  return <><h2>Тестовые скрипты</h2><Loaded state={state}>{(scripts) => scripts.length ? <ul className="project-script-catalog">{scripts.map((script) => <li className="project-script-card" key={script.id}>
+    <div className="project-script-info"><h3>{script.title}</h3><p className="project-description">{script.description}</p>{!script.has_launch && <p className="sub">Файлы запуска недоступны.</p>}{!script.has_archive && <p className="sub">Архив недоступен.</p>}</div>
+    <div className="project-script-actions">
+      <button type="button" className="project-script-play" disabled={!script.has_launch && !script.has_preview}
+        title={script.has_launch || script.has_preview ? "Открыть скрипт" : "Скрипт недоступен"} aria-label={`Открыть скрипт: ${script.title}`}
+        onClick={() => navigate(`${page(project)}/scripts/${enc(script.id)}/launch`)}>
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>
+      </button>
+      {script.can_download && script.has_archive && <form action={`${base(project)}/scripts/${enc(script.id)}/download`} method="get"><button className="secondary">Скачать ZIP</button></form>}
+    </div></li>)}</ul> : <p className="message">В проекте пока нет готовых тестовых скриптов.</p>}</Loaded></>;
 }
 
 function ScriptLaunch({ me }: { me: Me }) {
   const project = useProject(); const { id = "" } = useParams();
   const state = useLoad(() => getJson<Script[]>(`${base(project)}/scripts`), [project]);
-  if (!permits(me, "run.create")) return <p className="message">Недостаточно прав для запуска скриптов.</p>;
   return <><Link to={`${page(project)}/scripts`}>К тестовым скриптам</Link><Loaded state={state}>{(scripts) => {
     const script = scripts.find((item) => item.id === id);
-    return script?.can_run ? <ScriptFrame key={`${project}/${id}`} project={project} script={script} /> : <p className="message">Скрипт не найден или запуск недоступен.</p>;
+    return script ? <ScriptLaunchPanel key={`${project}/${id}`} project={project} script={script} me={me} /> : <p className="message">Скрипт не найден.</p>;
   }}</Loaded></>;
-}
-
-function ScriptFrame({ project, script }: { project: string; script: Script }) {
-  const iframe = useRef<HTMLIFrameElement>(null);
-  const session = useRef<Promise<string> | null>(null);
-  const api = `${base(project)}/scripts/${enc(script.id)}`;
-  useEffect(() => {
-    let active = true;
-    const onMessage = (event: MessageEvent) => {
-      if (!iframe.current?.contentWindow || event.source !== iframe.current.contentWindow || event.origin !== "null") return;
-      const request: unknown = event.data;
-      if (!request || typeof request !== "object") return;
-      const message = request as Record<string, unknown>;
-      if (message.type !== "portal-script-request" || typeof message.id !== "string" || (message.action !== "send" && message.action !== "reset")) return;
-      const source = iframe.current.contentWindow;
-      const action = message.action;
-      if (!session.current) {
-        session.current = sendJson<{ id: string }>(`${api}/sessions`, "POST", {}).then((result) => {
-          if (typeof result.id !== "string" || !result.id) throw new Error("Сервер не вернул идентификатор сессии.");
-          return result.id;
-        }).catch((failure: unknown) => { session.current = null; throw failure; });
-      }
-      void session.current.then((sessionId) => active ? sendJson(`${api}/sessions/${enc(sessionId)}/${action}`, "POST", message.data) : undefined)
-        .then((data) => { if (active) source.postMessage({ type: "portal-script-response", id: message.id, data }, "*"); })
-        .catch((failure: unknown) => {
-          if (!active) return;
-          if (failure instanceof ApiError && failure.status === 404) session.current = null;
-          source.postMessage({ type: "portal-script-response", id: message.id, error: errorText(failure) }, "*");
-        });
-    };
-    window.addEventListener("message", onMessage);
-    return () => { active = false; window.removeEventListener("message", onMessage); };
-  }, [api]);
-  return <><h2>{script.title}</h2><iframe ref={iframe} className="project-script-frame" title={`Тестовый скрипт: ${script.title}`} src={`${api}/launch`} sandbox="allow-scripts allow-downloads allow-modals" /></>;
 }

@@ -8,7 +8,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .auth import ADMIN, USER_ROLES, require
+from .auth import ADMIN, require, require_projects
 from .db import get_session
 from .models import Project, ProjectDocument, ProjectStage, ProjectStageDocument
 from .repository_documents import RepositoryDocumentsError, repository_documents
@@ -38,7 +38,7 @@ class WorkspaceRoute(DataRoute):
 
 
 router = APIRouter(prefix="/api/projects", route_class=WorkspaceRoute)
-readers = Depends(require(*USER_ROLES))
+readers = Depends(require_projects)
 admins = Depends(require(ADMIN))
 
 

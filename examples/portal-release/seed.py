@@ -7,9 +7,13 @@ from fixture import ADMIN_TOKEN, BUG, PASSWORD, PROJECT, RUN, VIEWER_TOKEN
 from portal.auth import hash_password, token_hash
 from portal.db import SessionLocal
 from portal.models import ApiToken, Bug, Project, Run, TestResult, User
+from workspace_fixture import prepare_documents, seed_stage
+from script_fixture import prepare_script
 
 
 def seed(session):
+    documents = prepare_documents()
+    prepare_script(PROJECT)
     for role in ("admin", "tester", "developer", "viewer"):
         login = "release-" + role
         if session.get(User, login) is None:
@@ -20,10 +24,13 @@ def seed(session):
         digest = token_hash(token)
         if session.get(ApiToken, digest) is None:
             session.add(ApiToken(token_hash=digest, name="release-" + role, role=role, active=True))
-    if session.get(Project, PROJECT) is None:
-        session.add(Project(code=PROJECT, title="Portal release fixture",
-                            configuration={"environments": ["portal-release"]}))
+    project = session.get(Project, PROJECT)
+    if project is None:
+        project = Project(code=PROJECT, title="Portal release fixture", configuration={"environments": ["portal-release"]})
+        session.add(project)
+    project.configuration = {**project.configuration, "tests": str(documents), "documents_index": "sources.yaml"}
     session.flush()
+    seed_stage(session, project, documents)
     if session.get(Run, RUN) is None:
         session.add(Run(id=RUN, project=PROJECT, suite="release-fixture", kind="smoke",
                         started=datetime(2026, 1, 1), finished=datetime(2026, 1, 1, 0, 0, 1),

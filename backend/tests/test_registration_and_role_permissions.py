@@ -7,8 +7,8 @@ import pytest
 from portal import auth
 from portal.db import get_session
 from portal.main import app
-from portal.models import Base, RegistrationRequest, User
-from portal.permissions import DATA_APPLY, DATA_READ, RESULT_SYNC, RUN_DESTRUCTIVE, defaults
+from portal.models import Base, Project, RegistrationRequest, User
+from portal.permissions import DATA_APPLY, DATA_READ, GUEST, PROJECT_READ, RESULT_SYNC, RUN_CREATE, RUN_DESTRUCTIVE, defaults
 
 
 PASSWORD = "a-local-test-password"
@@ -76,7 +76,7 @@ def test_requested_role_only_activates_after_tester_approval(installation):
         assert db.get(RegistrationRequest, "new.person").password_hash is None
 
 
-@pytest.mark.parametrize("role", ["admin", "agent", "llm", "updater"])
+@pytest.mark.parametrize("role", ["admin", "agent", "llm", "updater", GUEST])
 def test_privileged_and_service_roles_cannot_be_requested(installation, role):
     ui, engine = installation
     assert request(ui, role=role).status_code == 422
@@ -125,3 +125,34 @@ def test_changes_apply_to_existing_sessions_and_default_is_recoverable(installat
     assert ui.put(f"{base}/tester", json={"permissions": []}).status_code == 200
     assert login(ui, "local-tester").json()["permissions"] == []
     assert ui.get("/api/registrations").status_code == 200  # fixed reviewer authority
+
+
+def test_guest_projects_policy_affects_workspace_only_and_is_not_a_user_role(installation):
+    ui, engine = installation
+    base = "/api/admin/role-permissions"
+    project = "/api/projects/ONE"
+    with Session(engine) as db:
+        db.add(Project(code="ONE", title="Workspace", configuration={}))
+        db.commit()
+        with pytest.raises(ValueError):
+            auth.create_token(db, "No guest token", GUEST)
+    assert login(ui, "local-admin").status_code == 200
+    assert ui.post("/api/users", json={"login": "guest.user", "role": GUEST, "password": PASSWORD}).status_code == 422
+    matrix = {row["role"]: row for row in ui.get(base).json()["roles"]}
+    assert matrix[GUEST]["available"] == matrix[GUEST]["defaults"] == matrix[GUEST]["permissions"] == [PROJECT_READ]
+    assert PROJECT_READ not in matrix["viewer"]["available"]
+    assert ui.put(base + "/guest", json={"permissions": [RUN_CREATE]}).status_code == 422
+    assert ui.put(base + "/viewer", json={"permissions": [PROJECT_READ]}).status_code == 422
+    with TestClient(app) as anonymous, TestClient(app) as reader:
+        assert login(reader, "local-viewer").status_code == 200
+        for suffix in ("", "/documents", "/stages", "/scripts"):
+            assert anonymous.get(project + suffix).status_code == 200
+        assert anonymous.get("/api/auth/me").json()["permissions"] == [PROJECT_READ]
+        assert ui.put(base + "/guest", json={"permissions": []}).status_code == 200
+        assert anonymous.get("/api/auth/me").json()["permissions"] == []
+        for suffix in ("", "/documents", "/stages", "/scripts"):
+            assert anonymous.get(project + suffix).status_code == 403
+            assert reader.get(project + suffix).status_code == 200
+        assert anonymous.get("/api/projects").status_code == 200  # filters on other pages still need project titles
+        assert ui.put(base + "/guest", json={"permissions": None}).status_code == 200
+        assert anonymous.get(project).status_code == 200

@@ -413,6 +413,23 @@ class StandBuild(Base):
     finished: Mapped[datetime | None] = mapped_column(DateTime)
 
 
+class ProjectScriptEnvironment(Base):
+    __tablename__ = "project_script_environments"
+    __table_args__ = (
+        Index("ix_script_environments_scope", "project", "script", "owner_login"),
+        ForeignKeyConstraint(["stand_id", "project"], ["stand_instances.id", "stand_instances.project"],
+                             name="fk_script_environments_stand"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    project: Mapped[str] = mapped_column(ForeignKey("projects.code", ondelete="CASCADE"))
+    script: Mapped[str] = mapped_column(String(64))
+    owner_login: Mapped[str] = mapped_column(ForeignKey("users.login", ondelete="CASCADE"))
+    title: Mapped[str] = mapped_column(String(160))
+    stand_id: Mapped[str | None] = mapped_column(String(128))
+    settings: Mapped[dict] = mapped_column(Json)
+
+
 class StandPortReservation(Base):
     __tablename__ = "stand_port_reservations"
     __table_args__ = (

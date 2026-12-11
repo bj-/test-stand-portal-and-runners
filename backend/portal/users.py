@@ -142,7 +142,8 @@ def logout(response: Response, principal: Principal = Depends(current_user), ses
 @router.get("/auth/me", response_model=MeOut)
 def me(principal: Principal = Depends(auth.visitor), session: Session = Depends(get_session)):
     if principal.is_guest:
-        return MeOut(name=principal.name, role=principal.role, is_guest=True)
+        return MeOut(name=principal.name, role=principal.role, is_guest=True,
+                     permissions=sorted(principal.effective_permissions))
     user = session.get(User, principal.name)
     return MeOut(name=principal.name, role=principal.role, permissions=sorted(principal.effective_permissions),
                  must_change_password=bool(user and user.must_change_password),
