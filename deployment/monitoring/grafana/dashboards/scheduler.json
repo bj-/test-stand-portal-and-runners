@@ -1,0 +1,211 @@
+{
+  "uid": "portal-scheduler",
+  "title": "Планировщик",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "tags": [
+    "portal",
+    "scheduler"
+  ],
+  "timezone": "browser",
+  "refresh": "30s",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Задачи",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "portal-overview-source"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "portal_scheduler_total",
+          "legendFormat": "Всего",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "portal-overview-source"
+          },
+          "range": true,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "portal_scheduler_enabled",
+          "legendFormat": "По расписанию",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "portal-overview-source"
+          },
+          "range": true,
+          "format": "time_series"
+        },
+        {
+          "refId": "C",
+          "expr": "portal_scheduler_running",
+          "legendFormat": "В работе",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "portal-overview-source"
+          },
+          "range": true,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "decimals": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "Требуют внимания",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "portal-overview-source"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "portal_scheduler_failed",
+          "legendFormat": "Последний запуск с ошибкой",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "portal-overview-source"
+          },
+          "range": true,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "portal_scheduler_offline",
+          "legendFormat": "Исполнители без связи",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "portal-overview-source"
+          },
+          "range": true,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "decimals": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "title": "Время с последнего успеха · максимум",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "portal-overview-source"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "portal_scheduler_oldest_success_age_seconds",
+          "legendFormat": "Возраст успешного запуска",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "portal-overview-source"
+          },
+          "range": true,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "decimals": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    }
+  ]
+}

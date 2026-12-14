@@ -492,3 +492,61 @@ class InfrastructureResourceOwner(Base):
     kind: Mapped[str] = mapped_column(String(16), primary_key=True)
     resource_id: Mapped[str] = mapped_column(String(512), primary_key=True)
     binding_id: Mapped[int] = mapped_column(ForeignKey("infrastructure_bindings.id"))
+
+
+class SchedulerAgent(Base):
+    __tablename__ = "scheduler_agents"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    version: Mapped[str] = mapped_column(String(64), default="")
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime)
+    actions: Mapped[list] = mapped_column(Json, default=list)
+
+
+class SchedulerTask(Base):
+    __tablename__ = "scheduler_tasks"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    name: Mapped[str] = mapped_column(String(120))
+    agent_id: Mapped[str] = mapped_column(ForeignKey("scheduler_agents.id"), index=True)
+    action: Mapped[str] = mapped_column(String(120))
+    cron: Mapped[str] = mapped_column(String(200))
+    timezone: Mapped[str] = mapped_column(String(100))
+    enabled: Mapped[bool] = mapped_column(Boolean)
+    timeout_seconds: Mapped[int] = mapped_column(Integer)
+    retries: Mapped[int] = mapped_column(Integer)
+    depends_on: Mapped[str | None] = mapped_column(ForeignKey("scheduler_tasks.id"))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class SchedulerRun(Base):
+    __tablename__ = "scheduler_runs"
+    __table_args__ = (
+        Index("uq_scheduler_runs_active", "task_id", unique=True,
+              sqlite_where=text("status = 'running'"),
+              postgresql_where=text("status = 'running'")),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    task_id: Mapped[str] = mapped_column(ForeignKey("scheduler_tasks.id"), index=True)
+    task_name: Mapped[str] = mapped_column(String(120))
+    revision: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16))
+    trigger: Mapped[str] = mapped_column(String(16))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime)
+    exit_code: Mapped[int | None] = mapped_column(Integer)
+    attempt: Mapped[int] = mapped_column(Integer, default=1)
+    message: Mapped[str] = mapped_column(String(1000), default="")
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(UTC).replace(tzinfo=None))
+
+
+class SchedulerAudit(Base):
+    __tablename__ = "scheduler_audit"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    actor: Mapped[str] = mapped_column(String(200))
+    action: Mapped[str] = mapped_column(String(40))
+    target_id: Mapped[str] = mapped_column(String(36))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(UTC).replace(tzinfo=None))

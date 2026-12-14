@@ -25,6 +25,12 @@ METRICS = frozenset({
     'portal_host_snapshot_timestamp_seconds',
     'portal_host_snapshot_complete',
     'portal_agent_up',
+    'portal_scheduler_total',
+    'portal_scheduler_enabled',
+    'portal_scheduler_running',
+    'portal_scheduler_failed',
+    'portal_scheduler_offline',
+    'portal_scheduler_oldest_success_age_seconds',
 })
 AGENT_METRIC = 'portal_agent_up'
 AGENT_ALIAS = re.compile(r'[a-z0-9][a-z0-9_-]{0,62}')

@@ -4,6 +4,7 @@ import { canReadProjects, type Me } from "./api";
 const SETTINGS_SECTIONS = [
   { id: "users", label: "Пользователи", roles: ["admin"] },
   { id: "updates", label: "Обновления", roles: ["admin"] },
+  { id: "scheduler", label: "Планировщик", roles: ["admin"] },
   { id: "registrations", label: "Заявки", roles: ["admin", "tester"] },
 ] as const;
 

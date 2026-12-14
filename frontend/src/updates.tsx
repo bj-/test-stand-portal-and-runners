@@ -40,7 +40,7 @@ export function ReleaseModules({ versions }: { versions: VersionInfo }) {
     <summary>Модули в составе выпуска {versions.release}</summary>
     <p>Версии из сборки портала. Состояние отдельно установленных служб здесь не проверяется.</p>
     <dl className="facts">{Object.entries(versions.modules).map(([name, version]) => <div key={name}>
-      <dt>{name === "monitoring" ? "Мониторинг" : name}</dt><dd><code>{version}</code></dd>
+      <dt>{name === "monitoring" ? "Мониторинг" : name === "scheduler" ? "Планировщик" : name}</dt><dd><code>{version}</code></dd>
     </div>)}</dl>
   </details>;
 }

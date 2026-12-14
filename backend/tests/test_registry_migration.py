@@ -66,7 +66,8 @@ def test_registry_migration_defaults_and_roundtrip_preserve_existing_data(tmp_pa
     after = snapshot()
     added = {"git_servers", "registration_requests", "role_policies",
              "project_documents", "project_stages", "project_stage_documents", "project_script_environments",
-             "infrastructure_snapshots", "infrastructure_bindings", "infrastructure_resource_owners"}
+             "infrastructure_snapshots", "infrastructure_bindings", "infrastructure_resource_owners",
+             "scheduler_agents", "scheduler_tasks", "scheduler_runs", "scheduler_audit"}
     assert set(after) == set(before) | added
     assert all(after[table]["rows"] == [] for table in added)
     changed = {"projects": ["configuration", "stand_data_bundle", "description", "title_override"],

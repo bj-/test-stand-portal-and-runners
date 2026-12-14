@@ -22,6 +22,7 @@ from .models import Bug, Run, TestResult
 from .permissions import RESULT_SYNC
 from .project_summaries import router as project_summaries_router
 from .infrastructure import router as infrastructure_router
+from .scheduler import router as scheduler_router
 from .registry import RegistryError, load_registry
 from .version_info import get_version_info
 
@@ -409,6 +410,7 @@ app.include_router(stands.router)
 app.include_router(help.router)
 app.include_router(test_system.router)
 app.include_router(infrastructure_router)
+app.include_router(scheduler_router)
 app.include_router(project_summaries_router)
 app.include_router(project_workspace.router)
 app.include_router(project_scripts.router)

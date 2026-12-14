@@ -341,6 +341,12 @@ def metrics(request: Request, session: Session = Depends(get_session)):
         "portal_container_cpu_percent", "portal_container_memory_used_bytes")})
     series.update({"portal_docker_" + key: [] for key in BUILD_CACHE_METRICS})
     series["portal_agent_up"] = []
+    # The scheduler belongs to this Portal installation, including remote executors.
+    # Never export task names, identifiers, command lines or executor labels.
+    from .scheduler import scheduler_stats
+    for key, value in scheduler_stats(session).items():
+        if value is not None:
+            series["portal_scheduler_" + key] = ['{host="portal"} ' + str(value)]
     for host in host_views(session, details=True):
         labels = _labels(host=host["host_id"])
         for agent in host["agents"]:

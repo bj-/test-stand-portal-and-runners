@@ -24,6 +24,18 @@ configure = load('configure', ROOT / 'configure.py')
 
 
 class GatewayTests(unittest.TestCase):
+    def test_scheduler_dashboard_is_aggregate_only(self):
+        dashboard = json.loads((ROOT / 'grafana/dashboards/scheduler.json').read_text(encoding='utf-8'))
+        queries = {target['expr'] for panel in dashboard['panels'] for target in panel['targets']}
+        self.assertEqual(queries, {m for m in gateway.METRICS if m.startswith('portal_scheduler_')})
+        for query in queries:
+            self.assertEqual(gateway.scoped_selector(query), query + '{job="portal-infrastructure"}')
+            self.assertEqual(gateway.labels({'__name__': query, 'host': 'portal', 'task': 'private',
+                                             'job': 'portal-infrastructure'}),
+                             {'__name__': query, 'host': 'portal'})
+        with self.assertRaises(gateway.Rejected):
+            gateway.selector('portal_scheduler_failed{task="any"}')
+
     def test_every_dashboard_query_is_supported_after_variable_expansion(self):
         dashboard = json.loads((ROOT / 'grafana/dashboards/overview.json').read_text(encoding='utf-8'))
         self.assertEqual(dashboard['uid'], 'portal-overview')
@@ -34,7 +46,7 @@ class GatewayTests(unittest.TestCase):
                 gateway.selector(target['expr'].replace('$host', 'server-1'))
 
     def test_all_approved_metrics_and_escaped_host(self):
-        self.assertEqual(len(gateway.METRICS), 12)
+        self.assertEqual(len(gateway.METRICS), 18)
         for metric in gateway.METRICS:
             self.assertEqual(gateway.selector(metric), metric)
         gateway.selector('portal_host_cpu_percent{host=~"server\\\\.1|server-2"}')

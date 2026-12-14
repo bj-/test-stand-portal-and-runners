@@ -148,7 +148,8 @@ def test_stand_migration_roundtrip_preserves_all_existing_tables(tmp_path, monke
         added = {"git_servers", "stand_repositories", "stand_templates", "stand_instances", "stand_builds",
                  "stand_port_reservations", "registration_requests", "role_policies",
                  "project_documents", "project_stages", "project_stage_documents", "project_script_environments",
-                 "infrastructure_snapshots", "infrastructure_bindings", "infrastructure_resource_owners"}
+                 "infrastructure_snapshots", "infrastructure_bindings", "infrastructure_resource_owners",
+                 "scheduler_agents", "scheduler_tasks", "scheduler_runs", "scheduler_audit"}
         assert set(after) - set(before) == added
         assert all(after[name][1] == [] for name in added)  # автоматического импорта YAML нет
         with Session(engine) as session:

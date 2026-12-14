@@ -1,0 +1,19 @@
+[Unit]
+Description=Test Portal Scheduler
+After=network.target
+
+[Service]
+Type=simple
+User=portal-scheduler
+Group=portal-scheduler
+ExecStart=/opt/portal-scheduler/venv/bin/python -B /opt/portal-scheduler/scheduler/worker.py --config /etc/portal-scheduler/config.json
+StateDirectory=portal-scheduler
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=40
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -102,6 +102,7 @@ FastAPI и SQLAlchemy. Веб-интерфейс собирается коман
 | `stands/` | Контракт шаблона, Git SHA, Compose executor и host-worker |
 | `agent/`, `runner/` | Клиент очереди и образ исполнителя Newman |
 | `updater/` | Обновления по выбранному Git ref |
+| [`scheduler/`](scheduler/README.md) | Настройки → Планировщик. Автономные задания Windows и Linux |
 | `deployment/` | Инструменты внешней установки и нейтральные рецепты |
 | `examples/template-demo/` | Учебный lifecycle с SQLite и smoke/Allure |
 | `examples/http-smoke/` | Нейтральный маленький стенд и runner |

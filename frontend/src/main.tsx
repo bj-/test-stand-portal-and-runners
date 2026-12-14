@@ -19,6 +19,7 @@ import { InfrastructurePage } from "./infrastructure";
 import { UpdatesPage } from "./updates";
 import { RegisterPage, RegistrationsPage } from "./registration";
 import { RoleSettingsPage } from "./role-settings";
+import { SchedulerPage } from "./scheduler";
 import { PortalHeader, SettingsLayout, SettingsRedirect, UserSettingsRedirect, visibleSettingsSections } from "./navigation";
 import "./style.css";
 
@@ -128,6 +129,7 @@ function App() {
               <Route path="roles" element={<RoleSettingsPage />} />
             </Route>
             <Route path="updates" element={canOpen("updates") ? <UpdatesPage /> : denied} />
+            <Route path="scheduler" element={canOpen("scheduler") ? <SchedulerPage /> : denied} />
             <Route path="registrations" element={canOpen("registrations") ? <RegistrationsPage /> : denied} />
           </Route>
           <Route path="/users" element={<SettingsRedirect pathname="/settings/users" />} />
