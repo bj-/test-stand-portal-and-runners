@@ -191,7 +191,7 @@ def inventory(sizes):
 def collect(config, cache=None):
     # Compare lifecycle confirmations to the start of the scan. A deletion can
     # finish while the engine is still returning resources from an earlier list.
-    sample = dict(host_id=config["host_id"], observed_at=runtime.now(), complete=False, resources=[], bindings=[], cpu_percent=None,
+    sample = dict(host_id=config["host_id"], version="0.2.0", observed_at=runtime.now(), complete=False, resources=[], bindings=[], cpu_percent=None,
                   memory_used_bytes=None, memory_total_bytes=None, disk_free_bytes=None, disk_total_bytes=None)
     try:
         before = host_counters()

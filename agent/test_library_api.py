@@ -71,7 +71,7 @@ class LibraryAPIConfigurationTests(unittest.TestCase):
         with patch.object(agent, "prepare", return_value=(tests, results)), \
                 patch.object(agent, "CAPABILITIES", ["pytest"]), patch.object(agent, "AFTER_JOB", None), \
                 patch.object(agent, "api", return_value={"cancel": False}) as api, \
-                patch.object(agent, "run_pytest", return_value=(0, None)) as run, \
+                patch.object(agent, "run_pytest", return_value=(0, "fixture-run")) as run, \
                 patch.object(agent, "run_tests") as newman, \
                 patch.object(agent, "publish_results", return_value="fixture-run"):
             agent.execute({"id": 8, "kind": "run", "spec": job})

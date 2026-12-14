@@ -593,7 +593,7 @@ class Worker:
                         job = self.api.request('POST', 'claim', {'capabilities': ['stand-template-v1', 'stand-template-v1-delete',
                             'stand-template-v1-liveness', 'stand-template-v1-control', 'stand-template-v1-power',
                             'stand-template-v1-power-v2', 'stand-template-v1-pause', 'stand-template-v1-data',
-                            backup_inputs.INPUTS_CAPABILITY], 'host_id': self.config['host_id']})
+                            backup_inputs.INPUTS_CAPABILITY], 'host_id': self.config['host_id'], 'version': '0.9.0'})
                     except LeaseLost:
                         if once:
                             raise

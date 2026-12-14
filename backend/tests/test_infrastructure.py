@@ -1,5 +1,6 @@
 """Host identity, lifecycle reconciliation, bounded snapshots and restricted metrics."""
 from datetime import UTC, datetime, timedelta
+import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,6 +9,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from portal import auth, infrastructure
+from portal.models import Job
 from portal.db import get_session
 from portal.main import app
 from portal.models import (ApiToken, Base, InfrastructureBinding, InfrastructureResourceOwner,
@@ -84,6 +86,64 @@ def view(client, role="admin", *, summary=False):
     client.headers.pop("Authorization", None)
     client.cookies.set(auth.COOKIE, role)
     return client.get("/api/infrastructure" + ("/summary" if summary else ""))
+
+
+def test_claim_and_monitor_are_distinct_even_with_one_credential(client, session, monkeypatch, tmp_path):
+    monkeypatch.setenv("PORTAL_UPDATE_DIR", str(tmp_path))
+    (tmp_path / "agent-monitors.json").write_text(json.dumps([
+        dict(host="local", id="stands", name="Worker", token_name="agent"),
+        dict(host="local", id="docker", name="Docker", source="docker"),
+        dict(host="local", id="updater", name="Updater", source="updater"),
+        dict(host="local", id="qa", name="QA", token_name="not-started", optional=True),
+    ]))
+    (tmp_path / "updater-heartbeat.json").write_text(json.dumps(
+        dict(at=datetime.now(UTC).isoformat(), version="0.6.0")))
+    assert ingest(client, session, payload(version="0.2.0")).status_code == 204
+    assert session.get(ApiToken, auth.token_hash(session.info["secret"])).last_seen is None
+    rows = view(client, summary=True).json()["hosts"][0]["agents"]
+    assert [a["state"] for a in rows] == ["offline", "idle", "idle", "disabled"]
+    assert [a["version"] for a in rows] == [None, "0.2.0", "0.6.0", None]
+    client.cookies.clear()
+    client.headers["Authorization"] = "Bearer " + session.info["secret"]
+    claim = {"capabilities": ["stand-host"], "host_id": "spoofed", "version": "0.5.0"}
+    assert client.post("/api/agent/claim", json=claim).status_code == 204
+    token = session.get(ApiToken, auth.token_hash(session.info["secret"]))
+    assert token.last_claim and token.claim_host is None
+    assert view(client).json()["hosts"][0]["agents"][0]["state"] == "idle"
+    token.last_claim = auth.now() - timedelta(seconds=60)
+    session.commit()
+    assert view(client).json()["hosts"][0]["agents"][0]["state"] == "stale"
+    token.last_claim = auth.now() - timedelta(minutes=3)
+    session.commit()
+    assert ingest(client, session).status_code == 204
+    assert view(client).json()["hosts"][0]["agents"][0]["state"] == "offline"
+    text = metrics_text(client, monkeypatch)
+    assert 'portal_agent_up{host="local",agent="stands"} 0' in text
+    assert 'portal_agent_up{host="local",agent="docker"} 1' in text
+    assert 'agent="qa"' not in text and "not-started" not in text
+
+
+def test_busy_job_heartbeat_and_guest_projection(client, session, monkeypatch, tmp_path):
+    monkeypatch.setenv("PORTAL_UPDATE_DIR", str(tmp_path))
+    token = session.get(ApiToken, auth.token_hash(session.info["secret"]))
+    token.name = "private-agent-identity"
+    token.last_claim = auth.now() - timedelta(hours=1)
+    token.claim_capabilities = ["newman"]
+    job = Job(project="ONE", target="dev", title="private-task", created_by="admin", created=auth.now(),
+              kind="run", status="running", agent=token.name, started=auth.now(), heartbeat=auth.now(), spec={})
+    session.add(job)
+    session.commit()
+    response = view(client, summary=True)
+    guest = response.json()["hosts"][0]["agents"][0]
+    assert guest["state"] == "busy" and guest["running_count"] == 1
+    assert guest["running_jobs"] == [] and guest["started_at"] is None
+    assert token.name not in response.text and job.title not in response.text
+    admin = view(client).json()["hosts"][0]["agents"][0]
+    assert admin["running_jobs"] == [job.id] and admin["started_at"] is not None
+    job.heartbeat = auth.now() - timedelta(seconds=100)
+    session.commit()
+    assert view(client).json()["hosts"][0]["agents"][0]["state"] == "offline"
+    assert job.status == "running"
 
 
 def test_roles_summary_and_no_observation(client, session, monkeypatch):

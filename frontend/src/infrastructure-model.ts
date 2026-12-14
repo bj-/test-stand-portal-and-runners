@@ -17,6 +17,12 @@ export type InfrastructureHost = {
   build_cache_bytes?: number | null; build_cache_reclaimable_bytes?: number | null;
   build_cache_observed_at?: string | null;
   resources?: InfrastructureResource[];
+  agents?: InfrastructureAgent[];
+};
+export type InfrastructureAgent = {
+  id: string; name: string; state: "idle" | "busy" | "stale" | "offline" | "disabled";
+  last_seen: string | null; version: string | null; started_at: string | null;
+  running_jobs: number[]; waiting_jobs: number[]; running_count: number; waiting_count: number;
 };
 export type InfrastructureData = { grafana_url: string | null; hosts: InfrastructureHost[] };
 
@@ -25,6 +31,7 @@ export const GRAFANA_PANELS = [
   { id: 3, title: "Диск с данными Docker" }, { id: 4, title: "Остатки Docker" },
   { id: 7, title: "Кеш сборки Docker" },
 ] as const;
+export const GRAFANA_AGENT_PANEL = { id: 8, title: "Доступность агентов" } as const;
 
 export function buildCache(host: InfrastructureHost, failed = false) {
   return {

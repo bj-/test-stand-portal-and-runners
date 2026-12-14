@@ -6,6 +6,10 @@
 
 ## Версия
 
+0.15.0 - [агенты и раннеры](decisions/0020-executor-presence.md), причины ожидания
+в очереди, история доступности в Grafana. Схема 0026. Для наблюдения за ранее
+не запускавшимися исполнителями задайте [список установки](../deployment/monitoring/README.md#агенты-и-раннеры).
+
 0.14.0 - [мониторинг Docker](decisions/0019-unified-monitoring.md), схема 0025,
 [Grafana и Prometheus](../deployment/monitoring/README.md). Сбор включается на хосте.
 

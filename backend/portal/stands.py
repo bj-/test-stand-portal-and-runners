@@ -81,6 +81,7 @@ class StandJob(BaseModel):
     created_by: str
     created: datetime
     finished: datetime | None
+    wait_reason: str | None = None
 
     @field_validator("created", "finished")
     @classmethod
@@ -358,8 +359,12 @@ def _health(stand: StandConfig, info: dict | None, runs: list[Run]) -> Health:
 @router.get("/projects/{code}/stands", response_model=list[StandOut])
 # Ассистенту (llm) стенды видны для разбора прогонов - без доступов: llm нет в access_roles.
 def stands(code: str, principal: Principal = Depends(require_read(*READERS)), session: Session = Depends(get_session)):
+    from .jobs import queue_reasons
+
     project = _project(session, code, observe_revisions=True)
     deleting = deleting_stands(session, code)
+    histories = {stand.name: _stand_jobs(session, code, stand) for stand in project.stands}
+    reasons = queue_reasons(session, [job for history in histories.values() for job in history])
     result = []
     for stand in project.stands:
         from .stand_control import managed_actions
@@ -403,7 +408,9 @@ def stands(code: str, principal: Principal = Depends(require_read(*READERS)), se
                 for name, action in ACTIONS.items() if name in stand.commands
             ],
             busy=_busy(session, project, stand),
-            jobs=[StandJob.model_validate(job, from_attributes=True) for job in _stand_jobs(session, code, stand)],
+            jobs=[StandJob.model_validate(job, from_attributes=True).model_copy(update={
+                "wait_reason": reasons.get(job.id) if job.status == "queued" else None,
+            }) for job in histories[stand.name]],
             **power,
         ))
     return result

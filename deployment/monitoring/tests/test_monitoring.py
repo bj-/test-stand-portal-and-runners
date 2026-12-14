@@ -34,7 +34,7 @@ class GatewayTests(unittest.TestCase):
                 gateway.selector(target['expr'].replace('$host', 'server-1'))
 
     def test_all_approved_metrics_and_escaped_host(self):
-        self.assertEqual(len(gateway.METRICS), 11)
+        self.assertEqual(len(gateway.METRICS), 12)
         for metric in gateway.METRICS:
             self.assertEqual(gateway.selector(metric), metric)
         gateway.selector('portal_host_cpu_percent{host=~"server\\\\.1|server-2"}')
@@ -91,7 +91,7 @@ class GatewayTests(unittest.TestCase):
     def test_no_upstream_requests_for_discovery_of_names_labels_metadata(self):
         def forbidden(*args):
             self.fail('Unexpected upstream request')
-        self.assertEqual(gateway.dispatch('/api/v1/labels', {}, forbidden), ['__name__', 'host'])
+        self.assertEqual(gateway.dispatch('/api/v1/labels', {}, forbidden), ['__name__', 'host', 'agent'])
         self.assertEqual(set(gateway.dispatch('/api/v1/label/__name__/values', {}, forbidden)), gateway.METRICS)
         self.assertEqual(set(gateway.dispatch('/api/v1/metadata', {}, forbidden)), gateway.METRICS)
         self.assertEqual(gateway.dispatch('/api/v1/metadata', {'metric': ['up']}, forbidden), {})
@@ -102,7 +102,93 @@ class GatewayTests(unittest.TestCase):
             calls.append((path, params))
             return ['host-a', 'host-a', 'host-b']
         self.assertEqual(gateway.dispatch('/api/v1/label/host/values', {'match[]': ['up']}, fetch), ['host-a', 'host-b'])
-        self.assertEqual(calls[0][1], {'match[]': 'portal_host_snapshot_timestamp_seconds{job="portal-infrastructure"}'})
+        self.assertEqual(calls[0][1], {'match[]': [
+            'portal_host_snapshot_timestamp_seconds{job="portal-infrastructure"}',
+            'portal_agent_up{job="portal-infrastructure"}',
+        ]})
+
+    def test_agent_timeline_preserves_old_panel_ids_and_has_public_legend(self):
+        dashboard = json.loads((ROOT / 'grafana/dashboards/overview.json').read_text(encoding='utf-8'))
+        panels = {panel['id']: panel for panel in dashboard['panels']}
+        self.assertEqual(len(panels), len(dashboard['panels']))
+        self.assertEqual(panels[6]['targets'][0]['expr'], 'portal_host_snapshot_complete{host=~"$host"}')
+        self.assertEqual(panels[8]['type'], 'state-timeline')
+        self.assertEqual(panels[8]['targets'][0]['expr'], 'portal_agent_up{host=~"$host"}')
+        self.assertEqual(panels[8]['targets'][0]['legendFormat'], '{{host}} / {{agent}}')
+        self.assertFalse(panels[8]['fieldConfig']['defaults']['custom']['spanNulls'])
+        self.assertIn('отсутствие измерений', panels[8]['description'])
+        mappings = panels[8]['fieldConfig']['defaults']['mappings'][0]['options']
+        self.assertEqual(mappings['0']['text'], 'Недоступен')
+        self.assertEqual(mappings['1']['text'], 'Доступен')
+
+    def test_agent_selectors_allow_only_host_and_agent_with_fixed_source_job(self):
+        for query in ('portal_agent_up', 'portal_agent_up{host="host-1"}',
+                      'portal_agent_up{agent="agent-newman"}',
+                      'portal_agent_up{host=~"host-.*",agent=~"agent-.*"}',
+                      'portal_agent_up{agent="runner",host="host-1"}'):
+            with self.subTest(query=query):
+                self.assertEqual(gateway.selector(query), query)
+                self.assertIn('job="portal-infrastructure"', gateway.scoped_selector(query))
+        for query in ('portal_agent_up{job="other"}', 'portal_agent_up{container="private"}',
+                      'portal_agent_up{agent="a",agent="b"}', 'portal_agent_up{host="a",host="b"}',
+                      'portal_agent_up{agent="a"} or up', 'portal_agent_up{agent="a",project="private"}',
+                      'portal_host_cpu_percent{agent="runner"}', 'portal_agent_up{}',
+                      'portal_agent_up{agent="a" host="h"}', 'portal_agent_up{agent="a\\nprivate"}'):
+            with self.subTest(query=query), self.assertRaises(ValueError):
+                gateway.selector(query)
+
+    def test_agent_rows_keep_only_public_alias_host_and_name(self):
+        def row(name='portal_agent_up', alias='agent-newman', job='portal-infrastructure'):
+            return {'__name__': name, 'host': 'h', 'agent': alias, 'job': job,
+                    'container': 'private-container', 'instance': 'private:8080',
+                    'project': 'private-project', 'run': 'private-run'}
+        clean = gateway.labels(row())
+        self.assertEqual(clean, {'__name__': 'portal_agent_up', 'host': 'h', 'agent': 'agent-newman'})
+        self.assertNotIn('agent', gateway.labels(row(name='portal_host_cpu_percent')))
+        self.assertIsNone(gateway.labels(row(job='another-source')))
+        for alias in ('', None, 'Private Runner', 'runner.example', 'UpperCase', '../private',
+                      'a' * 64, 'agent\nsecret'):
+            with self.subTest(alias=alias):
+                self.assertIsNone(gateway.labels(row(alias=alias)))
+        self.assertEqual(gateway.labels(row(alias='a' * 63))['agent'], 'a' * 63)
+        value = row()
+        value.pop('agent')
+        self.assertIsNone(gateway.labels(value))
+
+    def test_agent_discovery_cannot_use_private_matchers_or_names(self):
+        calls = []
+        def fetch(path, params):
+            calls.append((path, params))
+            return ['runner', 'runner', 'agent-newman', 'private/name', 'Upper', '', 'a' * 64]
+        result = gateway.dispatch('/api/v1/label/agent/values',
+                                  {'match[]': ['portal_container_cpu_percent'], 'url': ['http://private']}, fetch)
+        self.assertEqual(result, ['agent-newman', 'runner'])
+        self.assertEqual(calls, [('/api/v1/label/agent/values',
+                                 {'match[]': 'portal_agent_up{job="portal-infrastructure"}'})])
+
+    def test_agent_history_values_and_missing_data_are_preserved_without_inventing_rows(self):
+        data = {'resultType': 'matrix', 'result': [
+            {'metric': {'__name__': 'portal_agent_up', 'host': 'h', 'agent': 'runner',
+                        'job': 'portal-infrastructure', 'container': 'private'},
+             'values': [[1, '1'], [2, '0'], [5, '1']]},
+        ]}
+        def fetch(path, params):
+            self.assertEqual(params['query'], 'portal_agent_up{job="portal-infrastructure",host="h"}')
+            return data
+        result = gateway.dispatch('/api/v1/query_range', {
+            'query': ['portal_agent_up{host="h"}'], 'start': ['1'], 'end': ['5'], 'step': ['1']}, fetch)
+        self.assertEqual(result['result'][0]['values'], [[1, '1'], [2, '0'], [5, '1']])
+        self.assertEqual(set(result['result'][0]['metric']), {'__name__', 'host', 'agent'})
+        self.assertEqual(gateway.sanitize_query({'resultType': 'matrix', 'result': []})['result'], [])
+
+    def test_agent_series_discovery_preserves_alias_but_drops_other_jobs_and_private_labels(self):
+        def fetch(path, params):
+            self.assertEqual(params, {'match[]': ['portal_agent_up{job="portal-infrastructure",agent="runner"}']})
+            return [{'__name__': 'portal_agent_up', 'host': 'h', 'agent': 'runner',
+                     'job': 'portal-infrastructure', 'container': 'private'},
+                    {'__name__': 'portal_agent_up', 'host': 'h', 'agent': 'other', 'job': 'private-job'}]
+        result = gateway.dispatch('/api/v1/series', {'match[]': ['portal_agent_up{agent="runner"}']}, fetch)
+        self.assertEqual(result, [{'__name__': 'portal_agent_up', 'host': 'h', 'agent': 'runner'}])
 
     def test_series_cannot_discover_private_or_scrape_labels(self):
         def fetch(path, params):

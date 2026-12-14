@@ -198,6 +198,11 @@ class ApiToken(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     stand_host: Mapped[str | None] = mapped_column(String(128))
     last_seen: Mapped[datetime | None] = mapped_column(DateTime)
+    # Independent of Docker ingestion: the collector may share a host credential.
+    last_claim: Mapped[datetime | None] = mapped_column(DateTime)
+    claim_host: Mapped[str | None] = mapped_column(String(128))
+    claim_capabilities: Mapped[list | None] = mapped_column(Json)
+    agent_version: Mapped[str | None] = mapped_column(String(32))
 
 
 class Job(Base):

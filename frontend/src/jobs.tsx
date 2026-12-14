@@ -5,6 +5,7 @@ import { Loaded, formatDate, useLoad } from "./common";
 import { ConfirmDialog } from "./confirm";
 import { TestTree } from "./test-tree";
 import { SuiteTree } from "./suite-tree";
+import { JobWaitReason } from "./job-wait";
 
 const STATUS: Record<string, { icon: string; label: string; tone: string }> = {
   queued: { icon: "○", label: "в очереди", tone: "muted" },
@@ -231,7 +232,7 @@ export function BatchPage() {
     <header className="page-head"><div><h1>Пакет прогонов</h1><div className="sub">{batch.id} · {batch.project} · {batch.created_by} · {formatDate(batch.created)}</div></div></header>
     <p className="message">Задачи завершены: {batch.finished} из {batch.total}. В очереди: {batch.counts.queued}, выполняются: {batch.counts.running}, завершены: {batch.counts.done}, сбой: {batch.counts.failed}, отменены: {batch.counts.cancelled}.</p>
     <progress value={batch.finished} max={batch.total} aria-label="Завершено задач" />
-    <div className="table-wrap"><table><thead><tr><th>Задача</th><th>Состояние</th><th>Прогон</th></tr></thead><tbody>{batch.jobs.map((job) => <tr key={job.id}><td><Link to={`/jobs/${job.id}`}>{job.title}</Link></td><td><Status value={job.status} /></td><td>{job.run_id ? <Link to={`/runs/${job.run_id}`}>открыть отчёт</Link> : "-"}</td></tr>)}</tbody></table></div>
+    <div className="table-wrap"><table><thead><tr><th>Задача</th><th>Состояние</th><th>Прогон</th></tr></thead><tbody>{batch.jobs.map((job) => <tr key={job.id}><td><Link to={`/jobs/${job.id}`}>{job.title}</Link></td><td><Status value={job.status} /><JobWaitReason job={job} /></td><td>{job.run_id ? <Link to={`/runs/${job.run_id}`}>открыть отчёт</Link> : "-"}</td></tr>)}</tbody></table></div>
   </>}</Loaded>;
 }
 
@@ -354,7 +355,7 @@ function JobsTable({ url, query, filtered, page, offset, projects }: {
                       {job.title}{job.batch_id && <> · <Link to={`/batches/${job.batch_id}`}>пакет</Link></>}
                       <div className="sub">{project?.title ?? job.project}{job.stand && <> · {stand ? standFilterTitle(stand) : job.stand}</>}</div>
                     </td>
-                    <td className="nowrap"><Status value={job.status} /></td>
+                    <td><Status value={job.status} /><JobWaitReason job={job} /></td>
                     <td className="nowrap"><JobDuration job={job} /></td>
                     <td className="nowrap">{formatDate(job.created)}</td>
                     <td>{job.created_by}</td>
@@ -416,7 +417,7 @@ export function JobPage({ me }: { me: Me }) {
           {job.batch_id && <p className="links">Пакет: <Link to={`/batches/${job.batch_id}`}>{job.batch_id}</Link></p>}
           {job.message && <p className="message">{job.message}</p>}
           {job.run_id && <p className="links">Прогон: <Link to={`/runs/${job.run_id}`}>{job.run_id}</Link></p>}
-          {job.status === "queued" && <p className="message">Ждёт свободного агента и стенд</p>}
+          <JobWaitReason job={job} fallback />
           <pre className="log">{job.log || "Лог пока пуст"}</pre>
         </>
       )}

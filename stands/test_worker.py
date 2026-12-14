@@ -264,12 +264,12 @@ class WorkerTests(unittest.TestCase):
         self.assertTrue(any(path.endswith('/artifacts/allure-report.html') for _, path, _, _ in self.api.calls))
         self.assertEqual(self.api.calls[-1][1], 'jobs/1/stand/finish')
 
-    def test_once_idle_claims_only_capability_host_and_cleans_status(self):
+    def test_once_idle_claims_capabilities_host_and_version_and_cleans_status(self):
         self.assertEqual(self.worker.run(once=True), 0)
         self.assertEqual(self.api.calls[0][2], {'capabilities': ['stand-template-v1', 'stand-template-v1-delete',
             'stand-template-v1-liveness', 'stand-template-v1-control', 'stand-template-v1-power',
             'stand-template-v1-power-v2', 'stand-template-v1-pause', 'stand-template-v1-data', 'stand-template-v1-inputs'],
-            'host_id': 'local'})
+            'host_id': 'local', 'version': '0.9.0'})
         self.assertFalse((self.config['work_root'] / 'status.json').exists())
         self.assertTrue((self.config['work_root'] / '.worker.lock').exists())
         with worker.profile_lock(self.config['work_root']):

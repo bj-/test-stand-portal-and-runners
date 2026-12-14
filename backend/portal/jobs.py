@@ -131,6 +131,7 @@ class JobOut(BaseModel):
     run_id: str | None
     message: str | None
     cancel_requested: bool
+    wait_reason: str | None = None
     recovery_job_id: int | None = Field(
         default=None, validation_alias=AliasChoices("recovery_job_id", AliasPath("spec", "recovery_job_id")))
 
@@ -181,6 +182,23 @@ class JobBatchOut(BaseModel):
 class ClaimIn(BaseModel):
     capabilities: list[str]
     host_id: str | None = None
+    version: str | None = Field(default=None, max_length=32,
+                               pattern=r"^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$")
+
+
+def queue_reasons(session: Session, members) -> dict[int, str]:
+    """Only queued rows need the read-only, shared presence projection."""
+    if not any(job.status == "queued" for job in members):
+        return {}
+    from .agent_presence import wait_reasons
+
+    return wait_reasons(session)
+
+
+def job_out(job: Job, reasons: dict[int, str] | None = None) -> JobOut:
+    return JobOut.model_validate(job).model_copy(update={
+        "wait_reason": (reasons or {}).get(job.id) if job.status == "queued" else None,
+    })
 
 
 class ClaimOut(BaseModel):
@@ -402,10 +420,10 @@ def create_job(data: JobIn, principal: Principal = Depends(runners), session: Se
                     tags=data.tags, groups=data.groups, destructive=data.destructive,
                     tests=tests, test_ids=data.test_ids, stand=stand)
     session.commit()
-    return job
+    return job_out(job, queue_reasons(session, [job]))
 
 
-def _batch_out(batch_id: str, members: list[Job]) -> JobBatchOut:
+def _batch_out(batch_id: str, members: list[Job], reasons: dict[int, str] | None = None) -> JobBatchOut:
     counts = Counter(job.status for job in members)
     finished = sum(counts[state] for state in TERMINAL_STATES)
     if counts["running"] or (counts["queued"] and finished):
@@ -419,7 +437,7 @@ def _batch_out(batch_id: str, members: list[Job]) -> JobBatchOut:
         id=batch_id, project=first.project, created_by=first.created_by, created=first.created,
         total=len(members), finished=finished, status=status,
         counts={state: counts[state] for state in JOB_STATES},
-        jobs=[JobOut.model_validate(job) for job in members],
+        jobs=[job_out(job, reasons) for job in members],
     )
 
 
@@ -438,7 +456,7 @@ def create_job_batch(data: JobBatchIn, principal: Principal = Depends(runners), 
         tests=tests, test_ids=selection.test_ids, batch_id=batch_id, stand=stand,
     ) for selection, tests in validated]
     session.commit()
-    return _batch_out(batch_id, members)
+    return _batch_out(batch_id, members, queue_reasons(session, members))
 
 
 @router.get("/job-batches/{batch_id}", response_model=JobBatchOut, dependencies=[people])
@@ -446,7 +464,7 @@ def job_batch(batch_id: str, session: Session = Depends(get_session)):
     members = session.scalars(select(Job).where(Job.batch_id == batch_id).order_by(Job.id)).all()
     if not members:
         raise HTTPException(404, "пакет не найден")
-    return _batch_out(batch_id, members)
+    return _batch_out(batch_id, members, queue_reasons(session, members))
 
 
 def queue_run(session: Session, project: ProjectConfig, suite: str, env: str, ref: str, requested_by: str,
@@ -533,9 +551,11 @@ def jobs(project: str | None = None, stand: str | None = None, kind: str | None 
         filters.append(Job.kind == kind)
     total = session.scalar(select(func.count()).select_from(Job).where(*filters)) or 0
     query = select(Job, JOB_STAND).where(*filters).order_by(Job.id.desc()).limit(min(limit, 200)).offset(offset)
+    rows = session.execute(query).all()
+    reasons = queue_reasons(session, [job for job, _ in rows])
     return JobPage(total=total, items=[
-        JobListItem(**JobOut.model_validate(job).model_dump(), stand=stand_id)
-        for job, stand_id in session.execute(query)
+        JobListItem(**job_out(job, reasons).model_dump(), stand=stand_id)
+        for job, stand_id in rows
     ])
 
 
@@ -570,7 +590,7 @@ def job_detail(job_id: int, session: Session = Depends(get_session)):
     job = session.get(Job, job_id)
     if job is None:
         raise HTTPException(404, "задача не найдена")
-    return JobDetail(**JobOut.model_validate(job).model_dump(), log=_log_text(session, job_id))
+    return JobDetail(**job_out(job, queue_reasons(session, [job])).model_dump(), log=_log_text(session, job_id))
 
 
 @router.post("/jobs/{job_id}/cancel", response_model=JobOut)
@@ -679,6 +699,10 @@ def _claim(data, response, principal, session, parent_id=None):
     token = session.scalar(select(ApiToken).where(ApiToken.name == principal.name,
         ApiToken.role == AGENT, ApiToken.active.is_(True)))
     bound_host = token.stand_host if token and token.stand_host == data.host_id else None
+    if token is not None and parent_id is None:
+        from .agent_presence import record_claim
+
+        record_claim(session, token, data.capabilities, bound_host, data.version)
     if bound_host and set(data.capabilities) & {"stand-template-v1", "stand-template-v1-delete", "stand-template-v1-control",
             POWER_CAPABILITY, LEGACY_POWER_CAPABILITY, PAUSE_CAPABILITY, LIVENESS_CAPABILITY, DATA_CAPABILITY, INPUTS_CAPABILITY}:
         token.last_seen = now()

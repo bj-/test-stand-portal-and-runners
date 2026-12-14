@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from .auth import AGENT, USER_ROLES, Principal, cookie_user, now, require, require_permission
 from .config import artifacts_dir
 from .db import get_session
-from .jobs import JobOut, TERMINAL_STATES, _agent_job, _claim_lock
+from .jobs import JobOut, TERMINAL_STATES, _agent_job, _claim_lock, job_out, queue_reasons
 from .managed_stands import Input, _commit, _mutation_lock
 from .permissions import STAND_REBUILD_ANY, STAND_REBUILD_OWN
 from .models import ApiToken, Job, StandBuild, StandInstance, StandPortReservation, StandTemplate, User
@@ -402,12 +402,12 @@ def retry(code: str, instance_id: str, body: RetryIn, response: Response,
                     raise HTTPException(409, "ключ идемпотентности уже использован")
                 response.status_code = 200
                 session.rollback()
-                return previous
+                return job_out(previous, queue_reasons(session, [previous]))
         project = _project(session, code)
         job = queue_rebuild(session, project, instance, body.build_id, owner.login,
                             retry_request_key=idempotency_key, retry_request_hash=digest)
         _commit(session)
-        return job
+        return job_out(job, queue_reasons(session, [job]))
     except Exception:
         session.rollback()
         raise

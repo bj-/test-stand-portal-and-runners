@@ -156,6 +156,7 @@ class DataJobOut(BaseModel):
     status: str
     message: str | None
     result: dict | None
+    wait_reason: str | None = None
 
 
 class QueuedOut(BaseModel):
@@ -433,7 +434,10 @@ def data_job(code: str, job_id: int, principal: Principal = Depends(readers), se
         else:
             result = {"operations": [{"dataset": op.request.get("dataset"), "target": op.request["target"],
                 "operation": op.request["operation"], "result": op.result} for op in operations]}
-    return DataJobOut(id=job.id, status=job.status, message=job.message, result=result)
+    from .jobs import queue_reasons
+
+    return DataJobOut(id=job.id, status=job.status, message=job.message, result=result,
+                      wait_reason=queue_reasons(session, [job]).get(job.id))
 
 
 @router.get("/projects/{code}/test-data/jobs/{job_id}/result", response_model=dict)

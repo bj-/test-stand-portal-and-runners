@@ -137,10 +137,12 @@ def test_stand_migration_roundtrip_preserves_all_existing_tables(tmp_path, monke
             # Единственное ожидаемое изменение DDL старых таблиц — nullable JSON.
             assert current["projects"][0].replace(", configuration JSON", "").replace(", stand_data_bundle JSON", "").replace(
                 ", description TEXT DEFAULT '' NOT NULL", "").replace(", title_override VARCHAR(200)", "") == before["projects"][0]
-            assert [row[:-2] for row in current["api_tokens"][1]] == before["api_tokens"][1]
-            assert all(row[-2:] == (None, None) for row in current["api_tokens"][1])
+            assert [row[:-6] for row in current["api_tokens"][1]] == before["api_tokens"][1]
+            assert all(row[-6:] == (None,) * 6 for row in current["api_tokens"][1])
             assert current["api_tokens"][0].replace(", stand_host VARCHAR(128)", "").replace(
-                ", last_seen DATETIME", "") == before["api_tokens"][0]
+                ", last_seen DATETIME", "").replace(", last_claim DATETIME", "").replace(
+                ", claim_host VARCHAR(128)", "").replace(", claim_capabilities JSON", "").replace(
+                ", agent_version VARCHAR(32)", "") == before["api_tokens"][0]
 
         assert_old_tables_preserved(after)
         added = {"git_servers", "stand_repositories", "stand_templates", "stand_instances", "stand_builds",

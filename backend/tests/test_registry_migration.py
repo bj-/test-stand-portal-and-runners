@@ -72,7 +72,8 @@ def test_registry_migration_defaults_and_roundtrip_preserve_existing_data(tmp_pa
     changed = {"projects": ["configuration", "stand_data_bundle", "description", "title_override"],
                "stand_instances": ["environments", "request_hash", "deployed_build_id", "deleted_at", "delete_after", "paused"],
                "stand_templates": ["output_binding_titles", "name_ref_exclusions", "technical_components"],
-               "api_tokens": ["stand_host", "last_seen"], "stand_repositories": ["git_url", "git_server_id"]}
+               "api_tokens": ["stand_host", "last_seen", "last_claim", "claim_host", "claim_capabilities", "agent_version"],
+               "stand_repositories": ["git_url", "git_server_id"]}
     for table, previous in before.items():
         if table not in changed:
             assert after[table] == previous

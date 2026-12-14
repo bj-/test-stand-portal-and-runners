@@ -116,6 +116,7 @@ export type Job = {
   agent: string | null;
   run_id: string | null;
   message: string | null;
+  wait_reason?: string | null;
   cancel_requested: boolean;
   batch_id: string | null;
 };

@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Link, useSearchParams } from "react-router-dom";
 import { getJson } from "./api";
 import { formatDate } from "./common";
-import { buildCache, bytes, CLASSIFICATIONS, filterResources, GRAFANA_PANELS, grafanaUrl, groupResources, hostMetrics, KINDS, percent,
+import { buildCache, bytes, CLASSIFICATIONS, filterResources, GRAFANA_AGENT_PANEL, GRAFANA_PANELS, grafanaUrl, groupResources, hostMetrics, KINDS, percent,
   snapshotStatus, STATES, type InfrastructureData, type InfrastructureHost, type InfrastructureResource } from "./infrastructure-model";
 import "./infrastructure.css";
+import { InfrastructureAgents } from "./infrastructure-agents";
 
 function useInfrastructure(details = false) {
   const [data, setData] = useState<InfrastructureData | null>(null);
@@ -97,6 +98,7 @@ export function HostTiles({ host, admin = false, failed = false, onGraphs, detai
         <span className="infra-metric-status">{!status.fresh ? "Нет свежих данных" : host.candidate_count == null ? "Нет оценки" : host.candidate_count === 0 ? "Остатков нет" : "Нужна проверка"}</span>
         <span className="infra-tail-note">Остатки стендов и расхождения</span></>)}
     </div>
+    <InfrastructureAgents key={host.host_id} agents={host.agents} admin={admin} expanded={detail} failed={failed} />
     <BuildCacheSummary host={host} failed={failed} />
   </section>;
 }
@@ -110,7 +112,7 @@ function GrafanaPanel({ title, url }: { title: string; url: string }) {
       : <iframe title={`${title}: интерактивный график Grafana`} src={url} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />}</section>;
 }
 
-function Graphs({ base, host, id, openRequest = 0 }: { base: string | null; host: string; id: string; openRequest?: number }) {
+function Graphs({ base, host, id, withAgents, openRequest = 0 }: { withAgents: boolean; base: string | null; host: string; id: string; openRequest?: number }) {
   const [open, setOpen] = useState(false);
   const [period, setPeriod] = useState("now-1h");
   useEffect(() => { if (openRequest) setOpen(true); }, [openRequest]);
@@ -124,14 +126,14 @@ function Graphs({ base, host, id, openRequest = 0 }: { base: string | null; host
           <a href={direct} target="_blank" rel="noreferrer">Открыть сводную панель Grafana ↗</a></div>
         <p className="sub">Общие ресурсы хоста, включая параллельные прогоны. Графики интерактивны; на прямой панели можно выбрать произвольный интервал. Если встраивание недоступно, используйте ссылку выше.</p>
         {window.location.protocol === "https:" && direct.startsWith("http:") ? <p className="message">Браузер блокирует HTTP-графики на HTTPS-странице. Откройте Grafana по прямой ссылке или настройте ее HTTPS-адрес.</p>
-          : <div className="infra-chart-grid">{GRAFANA_PANELS.map(({ title, id: panel }) => <GrafanaPanel key={`${host}:${period}:${title}`} title={title} url={grafanaUrl(base, host, period, panel)!} />)}</div>}
+          : <div className="infra-chart-grid">{(withAgents ? [...GRAFANA_PANELS, GRAFANA_AGENT_PANEL] : GRAFANA_PANELS).map(({ title, id: panel }) => <GrafanaPanel key={`${host}:${period}:${title}`} title={title} url={grafanaUrl(base, host, period, panel)!} />)}</div>}
       </>}
     </div>}
   </section>;
 }
 
 export function InfrastructureOverview({ admin }: { admin: boolean }) {
-  const { data, error, loading, reload } = useInfrastructure();
+  const { data, error, loading, reload } = useInfrastructure(admin);
   const [hostId, setHostId] = useState("");
   const [openRequest, setOpenRequest] = useState(0);
   const host = data?.hosts.find((item) => item.host_id === hostId) ?? data?.hosts[0];
@@ -142,7 +144,7 @@ export function InfrastructureOverview({ admin }: { admin: boolean }) {
       <span className="sub">Весь хост · независимо от проекта · обновление 20 с</span></div>
     {error && <p className="message error" role="status">Не удалось обновить мониторинг: {error}. Показаны последние полученные данные. <button className="link" onClick={reload}>Повторить</button></p>}
     <HostTiles host={host} admin={admin} failed={!!error} onGraphs={() => { setOpenRequest((count) => count + 1); document.getElementById("overview-infrastructure-graphs")?.scrollIntoView({ behavior: "smooth", block: "nearest" }); }} />
-    <Graphs base={data!.grafana_url} host={host.host_id} id="overview-infrastructure-graphs" openRequest={openRequest} />
+    <Graphs withAgents={!!host.agents?.length} base={data!.grafana_url} host={host.host_id} id="overview-infrastructure-graphs" openRequest={openRequest} />
   </section>;
 }
 
@@ -195,7 +197,7 @@ export function InfrastructurePage() {
     {data && selected && !host && data.hosts.length > 0 && <p className="message">Выбранный хост отсутствует в установке. Выберите доступный сервер.</p>}
     {host && <>
       <HostTiles host={host} admin detail failed={!!error} onGraphs={() => setOpenRequest((count) => count + 1)} />
-      <Graphs base={data!.grafana_url} host={host.host_id} id="infrastructure-graphs" openRequest={openRequest} />
+      <Graphs withAgents={!!host.agents?.length} base={data!.grafana_url} host={host.host_id} id="infrastructure-graphs" openRequest={openRequest} />
       <section className="infra-inventory" aria-labelledby="infra-inventory-title"><header className="infra-toolbar"><h2 id="infra-inventory-title">Ресурсы Docker</h2><span className="sub" role="status">Показано {visible.length} из {resources.length}</span></header>
         {containers.length > 0 && <p className="infra-counts">
           <strong>Контейнеров на хосте {containers.length}</strong>

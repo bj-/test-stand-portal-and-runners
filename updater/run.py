@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import uuid
 from urllib.parse import urlsplit
@@ -595,15 +596,31 @@ class Updater:
             self.next_check = self.monotonic() + self.config.interval_seconds
             self.execute(dict(id=str(uuid.uuid4()), action="check", requested_by="scheduler", created_at=now()), automatic=True)
 
+    def publish_heartbeat(self, stop):
+        # An update may spend several minutes building or waiting for active jobs.
+        while not stop.is_set():
+            try:
+                atomic_json(self.state / "updater-heartbeat.json", {"at": now(), "version": "0.6.0"})
+            except OSError:
+                pass  # An unavailable status file must not interrupt the update.
+            stop.wait(20)
+
     def run(self, once=False):
         self.recover_startup()
         if once:
             self.tick()
             return
-        while True:
-            self.tick()
-            self.restart_if_updated()
-            self.sleep(self.config.poll_seconds)
+        stop = threading.Event()
+        thread = threading.Thread(target=self.publish_heartbeat, args=(stop,), daemon=True)
+        thread.start()
+        try:
+            while True:
+                self.tick()
+                self.restart_if_updated()
+                self.sleep(self.config.poll_seconds)
+        finally:
+            stop.set()
+            thread.join(timeout=2)
 
     def restart_if_updated(self):
         if self.status.get("phase") not in {"succeeded", "unchanged"}:

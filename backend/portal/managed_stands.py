@@ -689,6 +689,8 @@ def _queue_deletion(session, row, *, created_by, title):
 
 
 def _instance_out(session, row, principal=None):
+    from .jobs import queue_reasons
+
     from .stand_control import power_job
     from .stand_power_state import latest_build_job, power_fields
 
@@ -718,7 +720,7 @@ def _instance_out(session, row, principal=None):
                                (principal.role == ADMIN or principal.name == row.owner_login)),
             "can_rebuild": bool(principal and principal.is_browser and not row.deleted_at and not deleting and not row.paused and (
                 principal.permits(STAND_REBUILD_ANY) or (principal.permits(STAND_REBUILD_OWN) and principal.name == row.owner_login))),
-            "waiting_reason": waiting_reason(session, row.target_host) if job and job.status == "queued" else None}
+            "waiting_reason": queue_reasons(session, [job]).get(job.id) if job and job.status == "queued" else None}
 
 
 @router.post("/projects/{code}/stand-instances/preflight")

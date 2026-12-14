@@ -86,6 +86,16 @@ class UpdaterTests(unittest.TestCase):
         self.clock = Clock()
         self.updater = self.make_updater()
 
+    def test_presence_file_exposes_only_observation_time_and_version(self):
+        stop = mock.Mock()
+        stop.is_set.side_effect = [False, True]
+        self.updater.publish_heartbeat(stop)
+        record = json.loads((self.config.state_dir / "updater-heartbeat.json").read_text())
+        self.assertEqual(set(record), {"at", "version"})
+        self.assertEqual(record["version"], "0.6.0")
+        self.assertIsNotNone(module.dt.datetime.fromisoformat(record["at"]).tzinfo)
+        stop.wait.assert_called_once_with(20)
+
     def make_updater(self):
         return module.Updater(self.config, self.adapter, self.clock.now, self.clock.sleep)
 

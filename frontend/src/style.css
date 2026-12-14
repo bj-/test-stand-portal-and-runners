@@ -148,6 +148,7 @@ main { max-width: 1180px; margin: 0 auto; padding: 22px 16px 48px; }
 .message.error { color: var(--critical-ink); }
 .sub { color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
 .nowrap { white-space: nowrap; }
+.job-wait-reason { max-width: 34rem; margin: 5px 0 0; font-size: 13px; color: var(--ink-2); white-space: normal; overflow-wrap: anywhere; }
 .links { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 
 select, .segments button {

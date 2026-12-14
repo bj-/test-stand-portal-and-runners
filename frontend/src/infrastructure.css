@@ -32,6 +32,33 @@
 .infra-observation { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
 .infra-build-cache { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 12px; margin-top: 9px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; overflow-wrap: anywhere; font-size: 12px; }
 .infra-build-cache .sub { font-size: 11px; }
+.infra-agents { margin-top: 9px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.infra-agents.compact { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 8px 12px; font-size: 12px; }
+.infra-agents.has-problem { border-color: color-mix(in srgb, var(--warning) 55%, var(--line)); }
+.infra-agents-toggle { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; width: 100%; background: transparent; border: 0; border-radius: 0; padding: 9px 12px; text-align: left; color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; }
+.infra-agents-summary { margin-left: auto; color: var(--ink-2); font-size: 12px; }
+.infra-agents-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.infra-agents-content { padding: 10px 12px 12px; border-top: 1px solid var(--line); }
+.infra-agent-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; }
+.infra-agent-card { --agent-accent: var(--muted); display: flex; flex-direction: column; gap: 4px; padding: 10px 11px; min-width: 0; border: 1px solid color-mix(in srgb, var(--agent-accent) 30%, var(--line)); border-left: 3px solid var(--agent-accent); border-radius: 5px; background: color-mix(in srgb, var(--agent-accent) 6%, var(--surface)); font-size: 12px; overflow-wrap: anywhere; }
+.infra-agent-card.idle { --agent-accent: var(--good); }
+.infra-agent-card.busy { --agent-accent: var(--pass); }
+.infra-agent-card.stale { --agent-accent: var(--warning); }
+.infra-agent-card.offline { --agent-accent: var(--critical); }
+.infra-agent-card.disabled { --agent-accent: var(--muted); }
+.infra-agent-name { display: flex; align-items: baseline; gap: 6px; }
+.infra-agent-dot { flex: 0 0 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--agent-accent); }
+.infra-agent-state { font-weight: 600; }
+.infra-agent-counts { font-variant-numeric: tabular-nums; }
+.infra-agent-card .sub { font-size: 11px; }
+.infra-agent-jobs { display: flex; flex-wrap: wrap; gap: 3px 7px; }
+.infra-agent-alerts { display: flex; flex-wrap: wrap; gap: 5px 18px; padding: 7px 12px; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--warning) 7%, var(--surface)); font-size: 12px; overflow-wrap: anywhere; }
+.infra-agent-alerts a { display: inline-block; margin-left: 7px; }
+@media (max-width: 850px) { .infra-agent-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 500px) {
+  .infra-agents-summary { flex-basis: 100%; margin-left: 18px; }
+  .infra-agent-card { padding: 8px; font-size: 11px; }
+}
 .infra-graphs { margin: 12px 0 20px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); }
 .infra-disclosure { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; border-radius: 0; background: transparent; color: var(--ink); text-align: left; padding: 10px 14px; cursor: pointer; }
 .infra-graphs-content { border-top: 1px solid var(--line); padding: 0 14px 14px; }

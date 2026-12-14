@@ -11,6 +11,7 @@ from pydantic import Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import agent_presence
 from .auth import ADMIN, AGENT, READERS, Principal, now, require, require_read
 from .db import get_session
 from .jobs import _claim_lock
@@ -74,6 +75,7 @@ class BindingIn(Input):
 
 
 class SnapshotIn(Input):
+    version: str | None = Field(default=None, max_length=32, pattern=agent_presence.VERSION)
     host_id: str = Field(min_length=1, max_length=128)
     observed_at: str = Field(min_length=1, max_length=64)
     complete: bool
@@ -223,7 +225,7 @@ def ingest(body: SnapshotIn, principal: Principal = Depends(require(AGENT)), ses
         row.last_attempt = payload
         if body.complete:
             row.last_success = payload
-        token.last_seen = received
+        # Only a real /claim can confirm the stand executor is available.
         session.commit()
     except Exception:
         session.rollback()
@@ -268,11 +270,12 @@ def _classify(resource, bindings, stands, observed):
 
 def host_views(session, *, details=False):
     snapshots = {row.host_id: row for row in session.scalars(select(InfrastructureSnapshot))}
-    if not details and not snapshots and not _grafana_url():
+    agent_hosts = agent_presence.views(session, snapshots, details=details)
+    if not details and not snapshots and not agent_hosts and not _grafana_url():
         return []
     stands = {row.id: row for row in session.scalars(select(StandInstance))}
     bindings = {row.id: row for row in session.scalars(select(InfrastructureBinding))}
-    hosts = set(snapshots) | {s.target_host for s in stands.values()}
+    hosts = set(snapshots) | set(agent_hosts) | {s.target_host for s in stands.values()}
     hosts.update(session.scalars(select(ApiToken.stand_host).where(ApiToken.role == AGENT,
         ApiToken.active.is_(True), ApiToken.stand_host.is_not(None))))
     try:
@@ -303,6 +306,7 @@ def host_views(session, *, details=False):
         cache_fresh = cache_observed is not None and timedelta(0) <= now() - cache_observed <= BUILD_CACHE_FRESH_FOR
         item.update(build_cache_observed_at=cache_time,
                     **{key: cache.get(key) if cache_fresh else None for key in BUILD_CACHE_METRICS})
+        item["agents"] = agent_hosts.get(host, [])
         if details:
             item["resources"] = resources
         result.append(item)
@@ -336,8 +340,13 @@ def metrics(request: Request, session: Session = Depends(get_session)):
         "portal_host_snapshot_timestamp_seconds", "portal_host_snapshot_complete",
         "portal_container_cpu_percent", "portal_container_memory_used_bytes")})
     series.update({"portal_docker_" + key: [] for key in BUILD_CACHE_METRICS})
+    series["portal_agent_up"] = []
     for host in host_views(session, details=True):
         labels = _labels(host=host["host_id"])
+        for agent in host["agents"]:
+            if agent["state"] != "disabled":
+                identity = _labels(host=host["host_id"], agent=agent["id"])
+                series["portal_agent_up"].append(f'{identity} {int(agent["state"] in ("idle", "busy"))}')
         series["portal_host_snapshot_complete"].append(f'{labels} {int(host["complete"] and not host["stale"])}')
         if host["observed_at"]:
             timestamp = datetime.fromisoformat(host["observed_at"]).timestamp()

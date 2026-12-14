@@ -24,11 +24,17 @@ METRICS = frozenset({
     'portal_docker_build_cache_reclaimable_bytes',
     'portal_host_snapshot_timestamp_seconds',
     'portal_host_snapshot_complete',
+    'portal_agent_up',
 })
+AGENT_METRIC = 'portal_agent_up'
+AGENT_ALIAS = re.compile(r'[a-z0-9][a-z0-9_-]{0,62}')
 PUBLIC_JOB = 'portal-infrastructure'
 SELECTOR = re.compile(
     r'(?P<name>[a-zA-Z_:][a-zA-Z0-9_:]*)'
-    r'(?:\{\s*host\s*(?:=|=~)\s*(?P<host>"(?:[^"\\]|\\.)*")\s*\})?'
+    r'(?:\{(?P<filters>.*)\})?'
+)
+MATCHER = re.compile(
+    r'\s*(?P<label>host|agent)\s*(?:=|=~)\s*(?P<value>"(?:[^"\\]|\\.)*")\s*(?:,|$)'
 )
 MAX_BODY = 16_384
 MAX_RESPONSE = 8 * 1024 * 1024
@@ -40,24 +46,35 @@ class Rejected(ValueError):
 
 
 def selector(value):
-    """Accept a single named gauge with one optional host matcher, no PromQL."""
+    """Accept named public gauges; agent matchers belong only to portal_agent_up."""
     if len(value) > 512:
         raise Rejected()
     match = SELECTOR.fullmatch(value)
     if not match or match['name'] not in METRICS:
         raise Rejected()
-    if match['host'] is not None:
-        host = json.loads(match['host'])
-        if len(host) > 200 or any(ord(c) < 32 for c in host):
+    if match['filters'] is not None:
+        filters, position, seen = match['filters'], 0, set()
+        if not filters:
             raise Rejected()
+        while position < len(filters):
+            item = MATCHER.match(filters, position)
+            if not item or item['label'] in seen:
+                raise Rejected()
+            if item['label'] == 'agent' and match['name'] != AGENT_METRIC:
+                raise Rejected()
+            label_value = json.loads(item['value'])
+            if len(label_value) > 200 or any(ord(c) < 32 for c in label_value):
+                raise Rejected()
+            seen.add(item['label'])
+            position = item.end()
     return value
 
 
 def scoped_selector(value):
     """Pin the source job server-side; clients may only choose a public host gauge."""
     selector(value)
-    name, opening, host = value.partition('{')
-    return name + '{job="' + PUBLIC_JOB + '"' + (',' + host if opening else '}')
+    name, opening, filters = value.partition('{')
+    return name + '{job="' + PUBLIC_JOB + '"' + (',' + filters if opening else '}')
 
 
 def number(value, minimum=0):
@@ -78,7 +95,17 @@ def labels(value):
     host = value.get('host')
     if not isinstance(host, str) or not host or len(host) > 256:
         return None
-    return {'__name__': value['__name__'], 'host': host}
+    clean = {'__name__': value['__name__'], 'host': host}
+    if value['__name__'] == AGENT_METRIC:
+        alias = value.get('agent')
+        if not public_alias(alias):
+            return None
+        clean['agent'] = alias
+    return clean
+
+
+def public_alias(value):
+    return isinstance(value, str) and AGENT_ALIAS.fullmatch(value) is not None
 
 
 def sanitize_query(data):
@@ -131,7 +158,7 @@ def dispatch(path, params, fetch=upstream):
     if path == '/api/v1/status/buildinfo':
         return {'version': '3.13.7'}
     if path == '/api/v1/labels':
-        return ['__name__', 'host']
+        return ['__name__', 'host', 'agent']
     if path == '/api/v1/label/__name__/values':
         return sorted(METRICS)
     if path == '/api/v1/metadata':
@@ -139,9 +166,14 @@ def dispatch(path, params, fetch=upstream):
         names = [requested] if requested in METRICS else ([] if requested else sorted(METRICS))
         return {name: [{'type': 'gauge', 'help': '', 'unit': ''}] for name in names}
     if path == '/api/v1/label/host/values':
-        # Ignore user match[]; host discovery is anchored to an approved public gauge.
-        values = fetch(path, {'match[]': scoped_selector('portal_host_snapshot_timestamp_seconds')})
+        # Hosts with agent heartbeats may not have a Docker resource snapshot yet.
+        values = fetch(path, {'match[]': [scoped_selector('portal_host_snapshot_timestamp_seconds'),
+                                         scoped_selector(AGENT_METRIC)]})
         return sorted({v for v in values if isinstance(v, str) and 0 < len(v) <= 256})
+    if path == '/api/v1/label/agent/values':
+        # Ignore caller match[]; never discover agent-like labels on private metrics.
+        values = fetch(path, {'match[]': scoped_selector(AGENT_METRIC)})
+        return sorted({value for value in values if public_alias(value)})
     if path == '/api/v1/series':
         matches = params.get('match[]', [])
         if not matches or len(matches) > len(METRICS):
