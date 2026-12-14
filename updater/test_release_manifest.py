@@ -14,7 +14,7 @@ class ReleaseManifestTests(unittest.TestCase):
         info = json.loads(read("versions.json"))
         modules = info["modules"]
         self.assertEqual(set(modules), {"portal-api", "portal-ui", "agent", "runner-newman", "stands",
-                                        "updater", "installer", "local-launcher", "site-deployment",
+                                        "monitoring", "updater", "installer", "local-launcher", "site-deployment",
                                         "recipe-api-stack", "recipe-node-libatomic"})
         for version in (info["release"], *modules.values()):
             self.assertRegex(version, r"\A(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}\Z")

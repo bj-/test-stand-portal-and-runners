@@ -25,6 +25,7 @@
 | [Раннеры](runners/README.md) | API, Web, mobile, k6 и JMeter через CLI или CI |
 | [Агент событий](agents/events/README.md) | События CI и выбранные Git refs |
 | [Наблюдаемость](observability/README.md) | Опциональные метрики и логи с привязкой к прогону |
+| [Инфраструктура](deployment/monitoring/README.md) | Инвентарь Docker, остатки стендов, кеш сборок и сводные панели Grafana |
 
 [Учебный стенд без портала](examples/quickstart/README.md) и
 [приватная конфигурация ролей](examples/config-repo/README.md) содержат

@@ -23,6 +23,7 @@ export function PortalHeader({ me, hasSettings, signOut }: { me: Me; hasSettings
         <NavLink to="/summaries">Сводки</NavLink>
         <NavLink to="/stands">Стенды</NavLink>
         <NavLink to="/test-system">Test System</NavLink>
+        {!me.is_guest && me.role === "admin" && <NavLink to="/infrastructure">Инфраструктура</NavLink>}
         <NavLink to="/jobs">Задачи</NavLink>
         <NavLink to="/bugs">Баги</NavLink>
         <NavLink to="/stats">Статистика</NavLink>

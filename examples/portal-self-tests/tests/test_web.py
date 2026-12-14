@@ -1,6 +1,7 @@
 """Браузерная приемка только выделенного стенда с синтетическим release recipe."""
 
 from contextlib import contextmanager
+from datetime import datetime, timezone
 import os
 import re
 from urllib.parse import urlsplit
@@ -127,6 +128,86 @@ def check_borders(page: Page):
         assert style["width"] == "3px", style
         assert style["left"] != style["top"], style
     assert len({style["left"] for style in styles}) == 4, styles
+
+
+@allure.suite("Web")
+@allure.title("Обзор и переход администратора к инфраструктуре")
+def test_web_infrastructure(web_browser, base_url):
+    with portal_page(web_browser, base_url) as page:
+        page.goto("/")
+        nav = page.get_by_role("navigation", name="Основные разделы")
+        link = nav.get_by_role("link", name="Инфраструктура", exact=True)
+        expect(link).to_have_count(0)
+        login(page)
+        page.goto("/")
+        expect(page.get_by_role("heading", name="Обзор", exact=True)).to_be_visible()
+        expect(page.locator(".infra-overview, .infra-compact")).to_be_visible()
+        link.click()
+        expect(page.get_by_role("heading", name="Инфраструктура", exact=True)).to_be_visible()
+        expect(page.get_by_role("button", name="Обновить", exact=True)).to_be_visible()
+        assert page.request.get("/api/infrastructure").ok
+
+
+def check_resource_tiles(page):
+    tiles = page.locator(".infra-tiles > .infra-tile")
+    expect(tiles).to_have_count(4)
+    expect(tiles.locator("svg.infra-gauge")).to_have_count(3)
+    for index, (title, tone, value) in enumerate([
+        ("CPU", "good", 20), ("RAM", "warning", 85), ("HDD", "critical", 95),
+        ("Хвосты", "serious", None),
+    ]):
+        tile = tiles.nth(index)
+        expect(tile).to_contain_text(title)
+        expect(tile).to_have_class(re.compile(rf"\b{tone}\b"))
+        if value is not None:
+            expect(tile).to_contain_text(re.compile(rf"\b{value}\s*%"))
+    boxes = [tiles.nth(i).bounding_box() for i in range(4)]
+    assert max(b["y"] for b in boxes) - min(b["y"] for b in boxes) < 2
+    assert all(a["x"] + a["width"] <= b["x"] for a, b in zip(boxes, boxes[1:]))
+
+
+@allure.suite("Web")
+@allure.title("Обзор и инфраструктура показывают занятость CPU, RAM, HDD и отдельный счетчик хвостов")
+def test_web_infrastructure_remnants(web_browser, base_url):
+    page_time = datetime.now(timezone.utc).isoformat()
+    host = dict(host_id="lab", observed_at=page_time, complete=True, stale=False,
+                candidate_count=1, reclaimable_bytes=1024, cpu_percent=20, memory_used_bytes=85,
+                build_cache_bytes=1073741824, build_cache_reclaimable_bytes=536870912,
+                build_cache_observed_at=page_time,
+                memory_total_bytes=100, disk_free_bytes=5, disk_total_bytes=100)
+    common = dict(stand_id="sample", stand_name="QA", project=PROJECT, compose_project="fixture",
+                  in_use=False, health=None, image=None, service=None)
+    rows = [
+        dict(common, kind="volume", id="old", name="data-old", state=None, size_bytes=1024,
+             classification="candidate", reason="Ресурс остался после удаления стенда"),
+        dict(common, kind="container", id="app", name="app-stopped", state="exited", size_bytes=None,
+             stand_id="current", stand_name="Current", classification="normal", reason=None),
+    ]
+    with portal_page(web_browser, base_url) as page:
+        login(page)
+        page.route("**/api/infrastructure/summary", lambda r: r.fulfill(json={"hosts": [host], "grafana_url": None}))
+        page.route("**/api/infrastructure", lambda r: r.fulfill(json={"hosts": [dict(host, resources=rows)], "grafana_url": None}))
+        page.goto("/")
+        cache = page.locator(".infra-build-cache")
+        expect(cache).to_contain_text("1 ГиБ")
+        expect(cache).to_contain_text("512 МиБ")
+        check_resource_tiles(page)
+        remnants = page.get_by_role("link", name=re.compile("Хвосты"))
+        expect(remnants).to_contain_text("1 КиБ")
+        remnants.click()
+        expect(page).to_have_url(re.compile(r"/infrastructure\?.*classification=attention"))
+        check_resource_tiles(page)
+        expect(cache).to_contain_text("512 МиБ")
+        expect(page.get_by_text("Ресурс остался после удаления стенда", exact=True)).to_be_visible()
+        expect(page.locator("tbody tr")).to_have_count(1)
+        expect(page.get_by_text("Остановлен · 1", exact=True)).to_be_visible()
+        page.set_viewport_size({"width": 390, "height": 844})
+        expect(page.locator(".infra-tiles > .infra-tile")).to_have_count(4)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.set_viewport_size({"width": 1440, "height": 1000})
+        page.get_by_role("combobox", name="Оценка", exact=True).select_option("")
+        expect(page.locator("tbody tr")).to_have_count(2)
+        expect(page.get_by_text("app-stopped", exact=True)).to_be_visible()
 
 
 @allure.suite("Web")

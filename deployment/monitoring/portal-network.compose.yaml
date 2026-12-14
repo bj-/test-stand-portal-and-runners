@@ -1,0 +1,11 @@
+# Scrape an existing Portal backend without publishing its metrics or the TSDB.
+# Only Prometheus joins this external network; configure --portal-url separately.
+services:
+  prometheus:
+    networks:
+      portal: {}
+
+networks:
+  portal:
+    external: true
+    name: ${PORTAL_NETWORK:?Set PORTAL_NETWORK to the existing Portal network name}

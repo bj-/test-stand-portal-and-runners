@@ -16,7 +16,7 @@ def manifest(tmp_path, monkeypatch):
 
 
 def test_public_build_inventory_is_available_without_login(web, manifest):
-    inventory = {"release": "0.4.0", "modules": {"portal-api": "0.4.1", "agent": "0.2.0"}}
+    inventory = {"release": "0.4.0", "modules": {"portal-api": "0.4.1", "agent": "0.2.0", "monitoring": "0.1.0"}}
     manifest.write_text(json.dumps({**inventory, "host_secret": "hidden"}), encoding="utf-8")
     response = web().get("/api/version")
     assert response.status_code == 200

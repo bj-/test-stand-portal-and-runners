@@ -40,6 +40,7 @@ def test_personal_and_mutating_routes_require_login(client):
     # ТЗ гостевого доступа: только явно перечисленные предметные GET публичны.
     public_reads = {
         "/api/health", "/api/version", "/api/auth/me", "/api/projects", "/api/runs", "/api/runs/{run_id}",
+        "/api/infrastructure/summary",
         "/api/projects/{code}", "/api/projects/{code}/documents", "/api/projects/{code}/documents/{document_id}",
         "/api/projects/{code}/stages", "/api/projects/{code}/stages/{stage_id}", "/api/projects/{code}/scripts",
         "/api/projects/{code}/scripts/{identifier}/preview", "/api/projects/{code}/scripts/{identifier}/download",
@@ -55,6 +56,10 @@ def test_personal_and_mutating_routes_require_login(client):
     checked = 0
     for path, methods in get_openapi(title="t", version="1", routes=app.routes)["paths"].items():
         for method in methods:
+            if path == "/api/infrastructure/metrics":
+                # Prometheus uses its separate installation token, never a browser session.
+                assert client.get(path).status_code == 403
+                continue
             if not (method == "get" and path in public_reads) and path not in {"/api/auth/login", "/api/auth/register"}:
                 url = path.replace("{", "").replace("}", "")
                 response = client.request(method.upper(), url, json={})

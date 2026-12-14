@@ -1,0 +1,94 @@
+name: ${MONITORING_PROJECT:-portal-monitoring}
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.13.7
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yaml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${METRICS_RETENTION:-30d}
+      - --storage.tsdb.retention.size=${METRICS_RETENTION_SIZE:-4GB}
+    volumes:
+      - ${MONITORING_HOME:?Run configure.py first}/prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
+      - ${MONITORING_HOME}/exporters.json:/etc/prometheus/exporters.json:ro
+      - prometheus-data:/prometheus
+    secrets:
+      - portal_metrics_token
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    networks: [private, scrape]
+
+  aggregate-gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    restart: unless-stopped
+    environment:
+      PROMETHEUS_URL: http://prometheus:9090
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [private, overview]
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    restart: unless-stopped
+    ports:
+      - ${GRAFANA_BIND_ADDRESS:-127.0.0.1}:${GRAFANA_PORT:-13000}:3000
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+      GF_SECURITY_SECRET_KEY__FILE: /run/secrets/grafana_secret_key
+    volumes:
+      - ${MONITORING_HOME}/grafana.ini:/etc/grafana/grafana.ini:ro
+      - ./grafana/public-provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    secrets: [grafana_admin_password, grafana_secret_key]
+    networks: [overview]
+
+  grafana-details:
+    profiles: [details]
+    image: grafana/grafana:13.4.0
+    restart: unless-stopped
+    ports:
+      - ${DETAILS_BIND_ADDRESS:-127.0.0.1}:${DETAILS_PORT:-13001}:3000
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: 'false'
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+      GF_USERS_ALLOW_ORG_CREATE: 'false'
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_details_password
+      GF_SECURITY_SECRET_KEY__FILE: /run/secrets/grafana_details_key
+      GF_SERVER_ROOT_URL: ${DETAILS_URL:-http://localhost:13001/}
+      GF_ANALYTICS_REPORTING_ENABLED: 'false'
+      GF_ANALYTICS_CHECK_FOR_UPDATES: 'false'
+    volumes:
+      - ./grafana/private-provisioning:/etc/grafana/provisioning:ro
+      - grafana-details-data:/var/lib/grafana
+    secrets: [grafana_details_password, grafana_details_key]
+    networks: [private]
+
+secrets:
+  portal_metrics_token:
+    file: ${MONITORING_HOME}/secrets/portal_metrics_token
+  grafana_admin_password:
+    file: ${MONITORING_HOME}/secrets/grafana_admin_password
+  grafana_secret_key:
+    file: ${MONITORING_HOME}/secrets/grafana_secret_key
+  grafana_details_password:
+    file: ${MONITORING_HOME}/secrets/grafana_details_password
+  grafana_details_key:
+    file: ${MONITORING_HOME}/secrets/grafana_details_key
+
+networks:
+  private:
+    internal: true
+  overview: {}
+  scrape: {}
+
+volumes:
+  prometheus-data: {}
+  grafana-data: {}
+  grafana-details-data: {}

@@ -328,6 +328,7 @@ class WorkerTests(unittest.TestCase):
 
     def test_config_rejects_unknown_nonfinite_unsafe_paths_urls(self):
         for changes in ({'extra': 1}, {'fetch': 1}, {'temporary': 1}, {'poll_seconds': float('inf')}, {'timeout': True},
+                        {'monitoring': 'true'}, {'monitor_disk_path': './relative'},
                         {'work_root': str(self.repo / 'work')}, {'token_file': str(self.repo / 'token')},
                         {'portal_url': 'http://remote.invalid'}, {'portal_url': 'https://user:password@host'}):
             with self.subTest(changes=changes), self.assertRaises(stand.StandError):

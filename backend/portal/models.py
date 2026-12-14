@@ -446,3 +446,44 @@ class StandPortReservation(Base):
     protocol: Mapped[str] = mapped_column(String(3))
     port: Mapped[int] = mapped_column(Integer)
     bind_address: Mapped[str | None] = mapped_column(String(128))  # не участвует в уникальности порта
+
+
+class InfrastructureSnapshot(Base):
+    """Bounded storage: latest attempt and latest successful observation per host."""
+    __tablename__ = "infrastructure_snapshots"
+
+    host_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    attempted_at: Mapped[datetime] = mapped_column(DateTime)
+    received_at: Mapped[datetime] = mapped_column(DateTime)
+    complete: Mapped[bool] = mapped_column(Boolean)
+    last_attempt: Mapped[dict] = mapped_column(Json)
+    last_success: Mapped[dict | None] = mapped_column(Json, nullable=True)
+    build_cache: Mapped[dict | None] = mapped_column(Json, nullable=True)
+
+
+class InfrastructureBinding(Base):
+    """Compose identity intervals survive deletion and name reuse."""
+    __tablename__ = "infrastructure_bindings"
+    __table_args__ = (
+        ForeignKeyConstraint(["stand_id", "host_id"], ["stand_instances.id", "stand_instances.target_host"],
+                             name="fk_infrastructure_bindings_stand_host"),
+        Index("ix_infrastructure_bindings_host_compose", "host_id", "compose_project"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    host_id: Mapped[str] = mapped_column(String(128))
+    compose_project: Mapped[str] = mapped_column(String(512))
+    stand_id: Mapped[str] = mapped_column(String(128))
+    build_id: Mapped[str | None] = mapped_column(ForeignKey("stand_builds.id"))
+    valid_from: Mapped[datetime] = mapped_column(DateTime)
+    valid_until: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class InfrastructureResourceOwner(Base):
+    """Resource IDs retain their original owner if a Compose name is reused."""
+    __tablename__ = "infrastructure_resource_owners"
+
+    host_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    resource_id: Mapped[str] = mapped_column(String(512), primary_key=True)
+    binding_id: Mapped[int] = mapped_column(ForeignKey("infrastructure_bindings.id"))

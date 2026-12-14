@@ -34,6 +34,17 @@ type UpdateStatus = UpdateOperation & {
   channel?: Channel;
 };
 type VersionInfo = { release: string; modules: Record<string, string> };
+
+export function ReleaseModules({ versions }: { versions: VersionInfo }) {
+  return <details>
+    <summary>Модули в составе выпуска {versions.release}</summary>
+    <p>Версии из сборки портала. Состояние отдельно установленных служб здесь не проверяется.</p>
+    <dl className="facts">{Object.entries(versions.modules).map(([name, version]) => <div key={name}>
+      <dt>{name === "monitoring" ? "Мониторинг" : name}</dt><dd><code>{version}</code></dd>
+    </div>)}</dl>
+  </details>;
+}
+
 const STORAGE_KEY = "portal:update-operation";
 const TERMINAL = new Set(["unchanged", "available", "succeeded", "failed", "recovery_required", "done",
   "rolled_back", "paused", "channel_changed", "channel_behind"]);
@@ -242,13 +253,7 @@ export function UpdatesPage() {
       {status.maintenance && <p className="message">Обслуживание: выдача новых задач приостановлена.
         Текущие задачи продолжают выполняться. Возобновлением управляет служба обновлений.</p>}
     </>}
-    {versions && <details>
-      <summary>Модули в составе выпуска {versions.release}</summary>
-      <p>Версии из сборки портала. Состояние отдельно установленных служб здесь не проверяется.</p>
-      <dl className="facts">{Object.entries(versions.modules).map(([name, version]) => <div key={name}>
-        <dt>{name}</dt><dd><code>{version}</code></dd>
-      </div>)}</dl>
-    </details>}
+    {versions && <ReleaseModules versions={versions} />}
     {versionsUnavailable && <p><small>Состав выпуска временно недоступен.</small></p>}
     <div className="actions">
       <button disabled={disabled} onClick={() => void request("check")}>Проверить обновления</button>

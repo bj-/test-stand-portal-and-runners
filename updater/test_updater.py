@@ -221,6 +221,25 @@ class UpdaterTests(unittest.TestCase):
         self.assertEqual(self.result(request)["available_version"], "0.4.0")
         self.assertEqual(self.adapter.calls, ["current"])
 
+    def test_existing_updater_accepts_release_with_monitoring_module(self):
+        inventory = {"release": "0.14.0", "modules": {"portal-api": "0.12.0", "monitoring": "0.1.0"}}
+        (self.repo / "versions.json").write_text(json.dumps(inventory), encoding="utf-8")
+        candidate = self.commit("release with separate monitoring module", "0.14.0")
+        source = self.config.work_dir / "releases" / candidate
+
+        def verify_source(command):
+            if command in {"prepare", "activate"}:
+                self.assertEqual(json.loads((source / "versions.json").read_text(encoding="utf-8")), inventory)
+
+        self.adapter.callback = verify_source
+        request = self.request()
+        self.updater.execute(request)
+        self.assertEqual(self.result(request)["phase"], "succeeded")
+        self.assertEqual(self.result(request)["current_version"], "0.14.0")
+        self.assertEqual(self.result(request)["current_revision"], candidate)
+        self.assertEqual(self.adapter.current, candidate)
+        self.assertEqual(self.adapter.calls, ["current", "prepare", "drain", "backup", "activate", "health", "resume"])
+
     def test_apply_skips_intermediate_release_and_passes_complete_latest_source(self):
         (self.repo / "intermediate.txt").write_text("intermediate feature", encoding="utf-8")
         intermediate = self.commit("intermediate", "0.4.0")

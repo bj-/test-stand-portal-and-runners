@@ -1,0 +1,60 @@
+# Apply AFTER observability/compose.yaml. Paths are relative to observability/.
+# Retains that project's Prometheus volume, flags, private Grafana, Loki and Alloy.
+services:
+  prometheus:
+    volumes:
+      - ${MONITORING_HOME:?Run configure.py first}/prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
+      - ${MONITORING_HOME}/exporters.json:/etc/prometheus/exporters.json:ro
+    secrets: [portal_metrics_token]
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    networks: [default, private]
+
+  grafana:
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: 'false'
+
+  aggregate-gateway:
+    build:
+      context: ../deployment/monitoring
+      dockerfile: gateway/Dockerfile
+    restart: unless-stopped
+    environment:
+      PROMETHEUS_URL: http://prometheus:9090
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [private, overview]
+
+  grafana-overview:
+    image: grafana/grafana:13.4.0
+    restart: unless-stopped
+    ports:
+      - ${GRAFANA_BIND_ADDRESS:-127.0.0.1}:${GRAFANA_PORT:-13000}:3000
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+      GF_SECURITY_SECRET_KEY__FILE: /run/secrets/grafana_secret_key
+    volumes:
+      - ${MONITORING_HOME}/grafana.ini:/etc/grafana/grafana.ini:ro
+      - ../deployment/monitoring/grafana/public-provisioning:/etc/grafana/provisioning:ro
+      - ../deployment/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-overview-data:/var/lib/grafana
+    secrets: [grafana_admin_password, grafana_secret_key]
+    networks: [overview]
+
+secrets:
+  portal_metrics_token:
+    file: ${MONITORING_HOME}/secrets/portal_metrics_token
+  grafana_admin_password:
+    file: ${MONITORING_HOME}/secrets/grafana_admin_password
+  grafana_secret_key:
+    file: ${MONITORING_HOME}/secrets/grafana_secret_key
+
+networks:
+  private:
+    internal: true
+  overview: {}
+
+volumes:
+  grafana-overview-data: {}

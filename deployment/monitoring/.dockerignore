@@ -1,0 +1,4 @@
+**
+!gateway/
+!gateway/server.py
+!gateway/Dockerfile

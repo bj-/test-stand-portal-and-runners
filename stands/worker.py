@@ -49,8 +49,8 @@ def private_path(value, label, *, directory=False):
 
 def validate_config(value):
     stand.obj(value, ('schema_version', 'portal_url', 'token_file', 'host_id', 'work_root', 'catalogs'),
-              ('fetch', 'poll_seconds', 'timeout', 'ref_source', 'publish_ip', 'managed_run_overlays', 'backups', 'temporary'),
-              label='worker config')
+              ('fetch', 'poll_seconds', 'timeout', 'ref_source', 'publish_ip', 'managed_run_overlays', 'backups',
+               'temporary', 'monitoring', 'monitor_disk_path'), label='worker config')
     stand.version(value['schema_version'], 'worker config')
     config = dict(value)
     url = urllib.parse.urlsplit(stand.string(config['portal_url'], 'portal_url'))
@@ -65,6 +65,10 @@ def validate_config(value):
     config['portal_url'] = config['portal_url'].rstrip('/')
     stand.identifier(config['host_id'], 'host_id')
     config['work_root'] = private_path(config['work_root'], 'work_root', directory=True)
+    if type(config.get('monitoring', False)) is not bool:
+        stand.fail('monitoring: boolean required')
+    if 'monitor_disk_path' in config:
+        config['monitor_disk_path'] = private_path(config['monitor_disk_path'], 'monitor_disk_path', directory=True)
     config['token_file'] = private_path(config['token_file'], 'token_file')
     for private in (config['work_root'], config['token_file']):
         if any((parent / '.git').exists() for parent in (private.parent, *private.parents)):
@@ -579,6 +583,10 @@ class Worker:
             status = self.root / 'status.json'
             thread = threading.Thread(target=self.status_loop, daemon=True)
             thread.start()
+            if self.config.get('monitoring') and not once:
+                from .monitoring import publish_loop
+                threading.Thread(target=publish_loop, args=(self.config, self.api, self.done),
+                                 name='docker-monitor', daemon=True).start()
             try:
                 while not self.stopped():
                     try:
@@ -614,12 +622,17 @@ class Worker:
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', required=True)
-    parser.add_argument('--once', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--once', action='store_true')
+    mode.add_argument('--monitor-once', action='store_true', help='send one inventory snapshot without claiming jobs')
     parser.add_argument('--run-id', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     try:
         path = private_path(args.config, 'config')
         config = validate_config(stand.read_json(path))
+        if args.monitor_once:
+            from .monitoring import publish
+            return 0 if publish(config, API(config)) else 2
         return Worker(config, run_id=args.run_id).run(args.once)
     except (stand.StandError, OSError, UnicodeError, json.JSONDecodeError):
         print('worker: operation failed; inspect private local state', file=sys.stderr)

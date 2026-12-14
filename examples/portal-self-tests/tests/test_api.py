@@ -21,16 +21,28 @@ def check(title):
     return decorate
 
 
+@check("Сводка мониторинга общая, ресурсы Docker видит только администратор")
+def test_api_infrastructure_access(get, base_url):
+    public = get("/api/infrastructure/summary")
+    viewer = get("/api/infrastructure/summary", token=VIEWER)
+    assert all("resources" not in host for host in public["hosts"] + viewer["hosts"])
+    assert get("/api/infrastructure", status=401)["detail"]
+    assert get("/api/infrastructure", status=403, token=VIEWER)["detail"]
+    details = get("/api/infrastructure", token=ADMIN)
+    assert all(isinstance(host["resources"], list) for host in details["hosts"])
+    assert get("/api/infrastructure/metrics", status=403)["detail"]
+
+
 @check("API отвечает на проверку готовности")
 def test_api_health(get):
     assert get("/api/health") == {"status": "ok"}
 
 
-@check("Манифест версии содержит версии выпуска, API и Web")
+@check("Манифест содержит версии выпуска, API, Web и мониторинга")
 def test_api_version(get):
     result = get("/api/version")
     assert re.fullmatch(r"\d+\.\d+\.\d+", result["release"])
-    for key in ("portal-api", "portal-ui"):
+    for key in ("portal-api", "portal-ui", "monitoring"):
         assert re.fullmatch(r"\d+\.\d+\.\d+", result["modules"][key]), key
 
 

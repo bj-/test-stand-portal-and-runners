@@ -15,6 +15,7 @@ import { BugPage, BugsPage, RunPage, RunsPage, StatsPage } from "./pages";
 import { ProjectSummariesPage, ProjectSummaryPage } from "./project-summaries";
 import { ProjectsRoutes } from "./projects";
 import { TestSystemPage } from "./test-system";
+import { InfrastructurePage } from "./infrastructure";
 import { UpdatesPage } from "./updates";
 import { RegisterPage, RegistrationsPage } from "./registration";
 import { RoleSettingsPage } from "./role-settings";
@@ -93,7 +94,8 @@ function App() {
         <Routes>
           <Route path="/login" element={me.is_guest ? <LoginPage onDone={signedIn} /> : <Navigate to="/" replace />} />
           <Route path="/register" element={me.is_guest ? <RegisterPage /> : <Navigate to="/" replace />} />
-          <Route path="/" element={<DashboardPage canRun={canRun} />} />
+          <Route path="/" element={<DashboardPage key={me.is_guest ? "guest" : me.name} canRun={canRun} infrastructureAdmin={!me.is_guest && me.role === "admin"} />} />
+          <Route path="/infrastructure" element={!me.is_guest && me.role === "admin" ? <InfrastructurePage /> : denied} />
           <Route path="/runs" element={<RunsPage />} />
           <Route path="/runs/:id" element={<RunPage />} />
           <Route path="/summaries" element={<ProjectSummariesPage />} />

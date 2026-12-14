@@ -4,6 +4,7 @@ import { getJson, type Bug, type HelpPage, type HelpSection, type Job, type Proj
 import { Loaded, Markdown, Severity, formatDate, useLoad } from "./common";
 import { RunResult, Trend } from "./pages";
 import { ProjectSummariesTile } from "./project-summaries";
+import { InfrastructureOverview } from "./infrastructure";
 
 const REFRESH_MS = 20000;
 const CLOSED = new Set(["closed", "fixed", "verified", "resolved", "rejected", "duplicate", "wontfix", "закрыт", "исправлен"]);
@@ -59,7 +60,7 @@ function useLive(code: string) {
   return { data, error, updated };
 }
 
-export function DashboardPage({ canRun }: { canRun: boolean }) {
+export function DashboardPage({ canRun, infrastructureAdmin = false }: { canRun: boolean; infrastructureAdmin?: boolean }) {
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [project, setProject] = useState("");
   useEffect(() => {
@@ -80,6 +81,7 @@ export function DashboardPage({ canRun }: { canRun: boolean }) {
         {updated && <span className="sub">обновлено {updated.toLocaleTimeString("ru-RU")}, само раз в 20 с</span>}
         {canRun && <Link className="button" to="/start">Запустить прогон</Link>}
       </header>
+      <InfrastructureOverview admin={infrastructureAdmin} />
       {error && <p className="message error">Не удалось обновить: {error}</p>}
       {projects?.length === 0 && <p className="message">Проектов нет</p>}
       {code && <ProjectSummariesTile key={code} project={code} />}

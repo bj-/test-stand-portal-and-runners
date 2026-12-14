@@ -1,0 +1,2 @@
+# Needed only to merge an existing Prometheus YAML configuration.
+PyYAML>=6.0.2,<7

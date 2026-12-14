@@ -61,8 +61,8 @@ def command(args, *, cwd, env):
 @pytest.fixture(scope="session")
 def candidate(base_url, tmp_path_factory):
     job = os.environ.get("AUTOTEST_PORTAL_JOB", "")
-    assert job.isdecimal() and os.environ.get("TEST_DATA_PROJECT") == "TEST-PORTAL-QA", (
-        "Запустите Roles через очередь управляемого стенда TEST-PORTAL-QA."
+    assert job.isdecimal() and os.environ.get("TEST_DATA_PROJECT") in {"TEST-PORTAL-QA", "TEST-LIBRARY"}, (
+        "Запустите Roles через очередь выделенного кандидата Test Portal в TEST-PORTAL-QA или TEST-LIBRARY."
     )
     sha = pinned_sha()
     assert MIRROR.is_dir(), "Исполнителю QA недоступно локальное зеркало /stand-mirrors/stand-platform."

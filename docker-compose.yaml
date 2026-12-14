@@ -26,6 +26,8 @@ services:
       PORTAL_PROJECTS: /config/projects.yaml
       PORTAL_COOKIE_SECURE: ${PORTAL_COOKIE_SECURE:-false}
       PORTAL_ARTIFACTS: /data/artifacts
+      PORTAL_GRAFANA_URL: ${PORTAL_GRAFANA_URL:-}
+      PORTAL_METRICS_TOKEN: ${PORTAL_METRICS_TOKEN:-}
     ports:
       - "${PORTAL_BIND:-127.0.0.1:8080}:8080"
     volumes:
