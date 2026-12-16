@@ -63,6 +63,16 @@ class WorkerTests(unittest.TestCase):
         self.job = {'id': 1, 'kind': 'stand-build', 'spec': self.spec}
         self.workspace = self.config['work_root'] / 'stands' / self.spec['stand']
 
+    def test_git_commands_run_without_a_console(self):
+        with mock.patch.object(stand.subprocess, 'run') as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = b'commit'
+            stand.git(self.repo, 'rev-parse', 'HEAD')
+            worker.fetch_refs(self.repo)
+        self.assertEqual(run.call_count, 2)
+        for call in run.call_args_list:
+            self.assertEqual(call.kwargs['creationflags'], 0x08000000 if os.name == 'nt' else 0)
+
     def fake_runtime(self, workspace, **kwargs):
         self.assertTrue(any(path.endswith('/snapshot') for _, path, _, _ in self.api.calls))
         self.assertEqual(kwargs['ports'], self.spec['ports'])
@@ -269,7 +279,7 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(self.api.calls[0][2], {'capabilities': ['stand-template-v1', 'stand-template-v1-delete',
             'stand-template-v1-liveness', 'stand-template-v1-control', 'stand-template-v1-power',
             'stand-template-v1-power-v2', 'stand-template-v1-pause', 'stand-template-v1-data', 'stand-template-v1-inputs'],
-            'host_id': 'local', 'version': '0.9.0'})
+            'host_id': 'local', 'version': '0.9.1'})
         self.assertFalse((self.config['work_root'] / 'status.json').exists())
         self.assertTrue((self.config['work_root'] / '.worker.lock').exists())
         with worker.profile_lock(self.config['work_root']):

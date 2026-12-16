@@ -47,7 +47,7 @@ def private_path(value, label, *, directory=False):
     return path.resolve()
 
 
-def validate_config(value):
+def validate_config(value, *, verified_roots=None):
     stand.obj(value, ('schema_version', 'portal_url', 'token_file', 'host_id', 'work_root', 'catalogs'),
               ('fetch', 'poll_seconds', 'timeout', 'ref_source', 'publish_ip', 'managed_run_overlays', 'backups',
                'temporary', 'monitoring', 'monitor_disk_path'), label='worker config')
@@ -86,7 +86,7 @@ def validate_config(value):
         for repository in catalog['repositories']:
             stand.obj(repository, ('id', 'path', 'components'), label='repository')
             private_path(repository.get('path'), 'repository.path', directory=True)
-        repositories = stand.validate_catalog(catalog)
+        repositories = stand.validate_catalog(catalog, verified_roots=verified_roots)
         roots.extend(repo['path'] for repo in repositories.values())
     for root in roots:
         if (stand.contains(root, config['work_root']) or stand.contains(config['work_root'], root)
@@ -183,7 +183,8 @@ def fetch_refs(path):
         result = subprocess.run(['git', '-C', str(path), '-c', 'core.hooksPath=' + os.devnull,
             '-c', 'maintenance.auto=false', '-c', 'gc.auto=0', 'fetch', '--no-tags', '--prune', 'origin',
             '+refs/heads/*:refs/remotes/origin/*', '+refs/tags/*:refs/remotes/origin-tags/*'],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, shell=False, timeout=20)
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, shell=False, timeout=20,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     except (OSError, subprocess.TimeoutExpired):
         stand.fail('worker: origin fetch failed or exceeded 20 seconds; no stale fallback')
     if result.returncode:
@@ -593,7 +594,7 @@ class Worker:
                         job = self.api.request('POST', 'claim', {'capabilities': ['stand-template-v1', 'stand-template-v1-delete',
                             'stand-template-v1-liveness', 'stand-template-v1-control', 'stand-template-v1-power',
                             'stand-template-v1-power-v2', 'stand-template-v1-pause', 'stand-template-v1-data',
-                            backup_inputs.INPUTS_CAPABILITY], 'host_id': self.config['host_id'], 'version': '0.9.0'})
+                            backup_inputs.INPUTS_CAPABILITY], 'host_id': self.config['host_id'], 'version': '0.9.1'})
                     except LeaseLost:
                         if once:
                             raise

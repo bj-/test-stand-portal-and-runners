@@ -29,7 +29,7 @@ try:
 except ImportError:
     from process import Process
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 ACTIVE = {"queued", "running"}
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 LOG = logging.getLogger("scheduler")

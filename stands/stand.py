@@ -338,7 +338,8 @@ def git(path, *args, binary=False):
                GIT_OPTIONAL_LOCKS="0", GIT_NO_REPLACE_OBJECTS="1", GIT_TERMINAL_PROMPT="0")
     try:
         result = subprocess.run(["git", "-C", str(path), *args], env=env,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=False, timeout=20)
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=False, timeout=20,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired:
         fail("Git operation exceeded 20 seconds")
     if result.returncode:
@@ -346,7 +347,7 @@ def git(path, *args, binary=False):
     return result.stdout if binary else result.stdout.decode("utf-8").strip()
 
 
-def validate_catalog(catalog):
+def validate_catalog(catalog, *, verified_roots=None):
     obj(catalog, ("schema_version", "repositories"), label="catalog")
     version(catalog["schema_version"], "catalog")
     if not isinstance(catalog["repositories"], list) or not catalog["repositories"]:
@@ -361,8 +362,11 @@ def validate_catalog(catalog):
         if not path.is_absolute() or not path.is_dir():
             fail("repository.path: existing absolute clone path required")
         path = path.resolve()
-        if Path(git(path, "rev-parse", "--show-toplevel")).resolve() != path:
-            fail("repository.path: clone root required")
+        if verified_roots is None or path not in verified_roots:
+            if Path(git(path, "rev-parse", "--show-toplevel")).resolve() != path:
+                fail("repository.path: clone root required")
+            if verified_roots is not None:
+                verified_roots.add(path)
         for cid in strings(entry["components"], "repository.components", nonempty=True):
             identifier(cid, "repository component")
         repositories[rid] = {"path": path, "components": entry["components"]}

@@ -103,6 +103,42 @@ def test_monitor_only_after_sync_reuses_cache_and_skips_offline(monitored, monke
     assert len(calls) == 2 and not monitored.state.runs()
 
 
+def test_monitor_only_rechecks_known_git_roots_hourly(monitored, monkeypatch, tmp_path):
+    from stands import monitoring, stand, worker
+    monitor = monitored.monitor
+    profile = Path(monitor.profile)
+    data = json.loads(profile.read_text())
+    data["work_root"] = str(tmp_path / "private")
+    repo = dict(id="source", components=["api"])
+    data["catalogs"]["demo"] = dict(schema_version=1, repositories=[repo])
+    probes, samples = [], []
+
+    def git(path, *args):
+        probes.append((path, args))
+        return str(path)
+
+    def sample():
+        monitor._sample(monitor.stop, monitor.cache)
+
+    monkeypatch.setattr(stand, "git", git)
+    monkeypatch.setattr(monitoring, "publish", lambda *args: samples.append(1) or True)
+    for name in ("first", "second"):
+        path = tmp_path / name
+        path.mkdir()
+        repo["path"] = str(path)
+        profile.write_text(json.dumps(data))
+        sample()
+        sample()
+        assert probes[-1] == (path.resolve(), ("rev-parse", "--show-toplevel"))
+    assert len(probes) == 2 and len(samples) == 4
+    assert 3590 < monitor.cache["roots_expire"] - time.monotonic() <= 3600
+    monitor.cache["roots_expire"] = 0
+    sample()
+    assert len(probes) == 3 and len(samples) == 5
+    worker.validate_config(data)
+    assert len(probes) == 4  # Stand jobs always validate independently.
+
+
 def test_monitor_no_overlap_and_disconnect_cancels_post(monitored, monkeypatch):
     from stands import monitoring, worker
     started, release = threading.Event(), threading.Event()

@@ -46,7 +46,12 @@ class HostMonitor:
                 return
             from stands import monitoring, stand, worker
             path = worker.private_path(self.profile, "monitor_profile")
-            config = worker.validate_config(stand.read_json(path))
+            # Only inventory can reuse local Git root checks. Validate paths,
+            # profile fields and credentials afresh for every sample.
+            now = time.monotonic()
+            if now >= cache.get("roots_expire", 0):
+                cache.update(verified_roots=set(), roots_expire=now + 3600)
+            config = worker.validate_config(stand.read_json(path), verified_roots=cache["verified_roots"])
             if config["portal_url"] != self.origin or config.get("monitoring"):
                 LOG.warning("Host monitoring requires the same portal and a single collector")
                 return
