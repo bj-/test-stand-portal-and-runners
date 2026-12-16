@@ -17,6 +17,12 @@ class MonitoringTests(unittest.TestCase):
         self.root = Path(temp.name).resolve()
         self.config = {"work_root": self.root, "host_id": "local"}
 
+    def test_docker_without_console_on_windows(self):
+        with patch.object(subprocess, "run") as run:
+            run.return_value.stdout = "desktop-linux\n"
+            self.assertEqual(m.docker("context", "show"), "desktop-linux")
+            self.assertEqual(run.call_args.kwargs["creationflags"], getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
     def test_all_states_and_references_from_stopped_container(self):
         rows = {
             "container": [["aa", "/db", "demo", "db", "exited", None, "db:1", "sha256:00", ["data"], ["n"]]],

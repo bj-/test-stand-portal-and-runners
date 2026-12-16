@@ -61,7 +61,8 @@ def bindings(config):
 
 def docker(*args):
     completed = subprocess.run(["docker", *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                               stdin=subprocess.DEVNULL, timeout=15, check=True, encoding="utf-8")
+                               stdin=subprocess.DEVNULL, timeout=15, check=True, encoding="utf-8",
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return completed.stdout.strip()
 
 

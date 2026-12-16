@@ -44,6 +44,100 @@ def sync(worker, tasks=None, requests=None, cancel=None):
     worker.apply_sync(dict(tasks=tasks or [task()], requests=requests or [], cancel=cancel or []))
 
 
+@pytest.fixture
+def monitored(config, tmp_path, monkeypatch):
+    from scheduler import host_monitor
+    profile = tmp_path / "profile.json"
+    token = tmp_path / "stand-token"
+    token.write_text("synthetic-stand-token")
+    token.chmod(0o600)
+    profile.write_text(json.dumps(dict(schema_version=1, host_id="host", catalogs={},
+        work_root=str(tmp_path), token_file=str(token), portal_url=config["portal_url"])))
+    config["monitor_profile"] = str(profile)
+    monkeypatch.setattr(host_monitor, "docker_available", lambda: True)
+    state = State(config["state_dir"])
+    worker = Worker(config, state)
+    yield worker
+    worker.stop()
+    state.close()
+
+
+def reply(worker, status=200):
+    worker.thread = threading.Thread(target=lambda: None)
+    worker.thread.start()
+    worker.thread.join()
+    worker.sync_started = time.monotonic()
+    worker.reply.put(([], (status, dict(tasks=[], requests=[], cancel=[]))))
+    worker.network_tick()
+
+
+def test_monitor_only_after_sync_reuses_cache_and_skips_offline(monitored, monkeypatch):
+    from scheduler import host_monitor
+    from stands import monitoring
+    calls = []
+    def publish(config, api, cache, stop):
+        calls.append((config["host_id"], api.token, cache.get("cached")))
+        cache["cached"] = True
+        return True
+    monkeypatch.setattr(monitoring, "publish", publish)
+    monitor = monitored.monitor
+    reply(monitored, 503)
+    assert monitor.thread is None
+    reply(monitored)
+    monitor.thread.join(3)
+    assert calls == [("host", "synthetic-stand-token", None)]
+    assert 55 < monitor.due - time.monotonic() <= 60
+    reply(monitored)
+    assert len(calls) == 1
+    monitor.due = 0
+    reply(monitored)
+    monitor.thread.join(3)
+    assert calls[-1][-1] is True
+    monitor.due = 0
+    reply(monitored, 401)
+    assert not monitor.cache and monitor.stop.is_set()
+    monkeypatch.setattr(host_monitor, "docker_available", lambda: False)
+    reply(monitored)
+    monitor.thread.join(3)
+    assert len(calls) == 2 and not monitored.state.runs()
+
+
+def test_monitor_no_overlap_and_disconnect_cancels_post(monitored, monkeypatch):
+    from stands import monitoring, worker
+    started, release = threading.Event(), threading.Event()
+    def collect(*args):
+        started.set()
+        release.wait(4)
+        return {"complete": True}
+    sent = []
+    monkeypatch.setattr(monitoring, "collect", collect)
+    monkeypatch.setattr(worker.API, "request", lambda *args: sent.append(args))
+    reply(monitored)
+    try:
+        assert started.wait(2)
+        thread = monitored.monitor.thread
+        monitored.monitor.due = 0
+        reply(monitored)
+        assert monitored.monitor.thread is thread
+        reply(monitored, 503)
+    finally:
+        release.set()
+    thread.join(3)
+    assert not sent and not thread.is_alive()
+
+
+@pytest.mark.parametrize("changes", [{"portal_url": "http://localhost:8001"}, {"monitoring": True}])
+def test_monitor_rejects_other_origin_or_second_collector(monitored, monkeypatch, changes):
+    from stands import worker
+    calls = []
+    monkeypatch.setattr(worker, "API", lambda *args: calls.append(args))
+    profile = Path(monitored.monitor.profile)
+    profile.write_text(json.dumps({**json.loads(profile.read_text()), **changes}))
+    reply(monitored)
+    monitored.monitor.thread.join(3)
+    assert not calls and monitored.failures == 0
+
+
 def complete(worker, limit=5):
     end = time.monotonic() + limit
     while time.monotonic() < end:

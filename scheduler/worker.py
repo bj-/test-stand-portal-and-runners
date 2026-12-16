@@ -29,7 +29,7 @@ try:
 except ImportError:
     from process import Process
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 ACTIVE = {"queued", "running"}
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 LOG = logging.getLogger("scheduler")
@@ -66,6 +66,8 @@ def load_config(path):
             raise ValueError("HTTP requires loopback")
     data["token_file"] = str(absolute(data["token_file"]))
     data["state_dir"] = str(absolute(data["state_dir"]))
+    if "monitor_profile" in data:
+        data["monitor_profile"] = str(absolute(data["monitor_profile"]))
     if data.get("ca_file"):
         data["ca_file"] = str(absolute(data["ca_file"]))
     for key, default, low, high in (("poll_seconds", 5, .2, 3600),
@@ -204,6 +206,13 @@ class Worker:
         self.sync_at = 0.0
         self.sync_started = 0.0
         self.failures = 0
+        self.monitor = None
+        if config.get("monitor_profile"):
+            # Standalone installations without monitoring need no stands package.
+            if not __package__:
+                sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+            from scheduler.host_monitor import HostMonitor
+            self.monitor = HostMonitor(config["monitor_profile"], config["portal_url"])
 
     def tasks(self):
         return {row[0]: (json.loads(row[1]), row[2]) for row in self.state.db.execute("SELECT id,body,due FROM tasks")}
@@ -363,6 +372,11 @@ class Worker:
             except Exception:
                 self.failures = min(6, self.failures + 1)
                 LOG.warning("Synchronization unavailable; diagnostic details suppressed")
+            if self.monitor:
+                if self.failures:
+                    self.monitor.cancel()
+                else:
+                    self.monitor.on_sync()
             self.sync_at = time.monotonic() + min(60, self.config["poll_seconds"] * 2 ** self.failures)
         if self.thread is None and time.monotonic() >= self.sync_at:
             reports = self.state.reports()
@@ -379,6 +393,8 @@ class Worker:
             self.thread.start()
 
     def stop(self):
+        if self.monitor:
+            self.monitor.cancel()
         for run in self.state.runs():
             if run["status"] in ACTIVE:
                 self.finish(run, "cancelled", "Worker stopped")
