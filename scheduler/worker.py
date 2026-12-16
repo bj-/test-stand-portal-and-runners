@@ -29,7 +29,7 @@ try:
 except ImportError:
     from process import Process
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 ACTIVE = {"queued", "running"}
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 LOG = logging.getLogger("scheduler")
@@ -90,6 +90,13 @@ def load_config(path):
         if not exe.is_file() or exe.suffix.lower() in {".bat", ".cmd", ".ps1", ".sh"} or exe.stem.lower() in {"cmd", "powershell", "pwsh", "bash", "sh", "zsh", "fish", "csh", "wscript", "cscript"}:
             raise ValueError("executable is not allowed")
         action["cwd"] = str(absolute(action["cwd"], directory=True))
+        if "requires_tcp" in action:
+            target = action["requires_tcp"]
+            if (not isinstance(target, dict) or set(target) != {"host", "port"}
+                    or not isinstance(target["host"], str) or not target["host"]
+                    or any(c in target["host"] for c in " /@\0")
+                    or type(target["port"]) is not int or not 1 <= target["port"] <= 65535):
+                raise ValueError("invalid network prerequisite")
         env = action.setdefault("env", {})
         if not isinstance(env, dict) or not all(isinstance(k, str) and isinstance(v, str) and k and "=" not in k and "\0" not in k + v for k, v in env.items()):
             raise ValueError("invalid environment")
@@ -199,6 +206,7 @@ class Worker:
     def __init__(self, config, state):
         self.config, self.state = config, state
         self.running = {}
+        self.checks = {}
         self.retry_pending = set()
         self.auth_blocked = False
         self.thread = None
@@ -276,6 +284,10 @@ class Worker:
         self.state.save(run)
 
     def finish(self, run, status, message, code=None):
+        self.retry_pending.discard(run["id"])
+        check = self.checks.pop(run["id"], None)
+        if check:
+            check[0].close()
         active = self.running.pop(run["id"], None)
         if active:
             active[0].close()
@@ -310,6 +322,9 @@ class Worker:
                     else:
                         self.finish(run, "succeeded" if code == 0 else "failed", "Execution completed", code)
         if self.auth_blocked:
+            for process, _ in self.checks.values():
+                process.close()
+            self.checks.clear()
             return
         for task, due in tasks.values():
             if task["enabled"] and dt.datetime.fromisoformat(due) <= now():
@@ -320,6 +335,8 @@ class Worker:
         for run in self.state.runs():
             if len(self.running) >= self.config["max_parallel"]:
                 break
+            if run["id"] not in self.checks and len(self.running) + len(self.checks) >= self.config["max_parallel"]:
+                continue
             retry = run["id"] in self.retry_pending
             if run["status"] != "queued" and not retry:
                 continue
@@ -338,6 +355,31 @@ class Worker:
                 if not history or history[-1]["status"] != "succeeded":
                     self.finish(run, "skipped", "Latest dependency result is not successful")
                     continue
+            if "requires_tcp" in action:
+                # A separate process bounds DNS time and keeps other timers responsive.
+                check = self.checks.get(run["id"])
+                if check is None:
+                    target = action["requires_tcp"]
+                    argv = [sys.executable, "-I", "-B", str(Path(__file__).with_name("check_connection.py")),
+                            target["host"], str(target["port"])]
+                    try:
+                        process = Process(argv, action["cwd"], {k: v for k, v in os.environ.items()
+                            if k.upper() in {"SYSTEMROOT", "WINDIR", "PATH", "TEMP", "TMP"}})
+                        self.checks[run["id"]] = (process, time.monotonic() + 5)
+                    except Exception:
+                        self.finish(run, "failed", "Local process could not be started")
+                    continue
+                process, deadline = check
+                code = process.poll()
+                if code is None and time.monotonic() < deadline:
+                    continue
+                if code in (None, 75):
+                    self.finish(run, "skipped", "Required network service unavailable")
+                    continue
+                if code != 0:
+                    self.finish(run, "failed", "Network prerequisite check failed")
+                    continue
+                self.checks.pop(run["id"])[0].close()
             self.retry_pending.discard(run["id"])
             run.update(status="running", started_at=run["started_at"] or stamp(), attempt=run["attempt"] + int(retry), message="Execution started")
             self.state.save(run)  # Durable intent precedes process creation.

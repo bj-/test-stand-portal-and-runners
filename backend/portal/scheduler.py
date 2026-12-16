@@ -31,6 +31,8 @@ DIAGNOSTICS = {
     ("skipped", "Latest dependency result is not successful"): "Нет успешного последнего запуска зависимой задачи.",
     ("skipped", "Previous execution is active"): "Предыдущий запуск еще выполняется.",
     ("skipped", "Configuration is no longer current"): "Настройки задачи изменились до запуска.",
+    ("skipped", "Required network service unavailable"): "Запуск пропущен. Нет соединения с нужным сервисом.",
+    ("failed", "Network prerequisite check failed"): "Не удалось выполнить проверку подключения.",
     ("cancelled", "Worker stopped"): "Исполнитель остановлен.",
     ("cancelled", "Stopped by administrator"): "Запуск остановлен администратором.",
     ("running", "Retry pending"): "Ожидается повтор после ошибки.",

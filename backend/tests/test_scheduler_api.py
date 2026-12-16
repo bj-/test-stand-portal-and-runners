@@ -72,6 +72,17 @@ def report(task, **changes):
             "attempt": 1, "message": "password=do-not-expose", **changes}
 
 
+def test_unreachable_service_is_not_a_failed_task(client, session):
+    record = agent(client)
+    scheduled = task(client, record)
+    skipped = report(scheduled, status="skipped", exit_code=None, started_at=None,
+                     message="Required network service unavailable")
+    assert sync(client, record, [skipped]).status_code == 200
+    run = client.get("/api/scheduler?task_id="+scheduled["id"]).json()["runs"][0]
+    assert run["status"] == "skipped" and "Нет соединения" in run["message"]
+    assert scheduler.scheduler_stats(session)["failed"] == 0
+
+
 def test_admin_only_and_dedicated_credentials(client, session):
     worker = agent(client)
     assert session.get(SchedulerAgent, worker["id"]).token_hash == auth.token_hash(worker["token"])

@@ -2,6 +2,7 @@ import ctypes
 import datetime as dt
 import json
 import os
+import socket
 from pathlib import Path
 import sys
 import threading
@@ -154,6 +155,47 @@ def test_success_and_manual_idempotence(worker):
     sync(worker, requests=[dict(id="run-a", task_id="task-a", revision=1)])
     assert len(worker.state.runs()) == 1
     assert worker.state.runs()[0]["attempt"] == 1
+
+
+def test_offline_is_skipped_then_reconnect_and_real_failure(worker, tmp_path):
+    marker = tmp_path / "ran"
+    action = worker.config["actions"]["safe"]
+    action["argv"] = [sys.executable, "-c", f"open({str(marker)!r},'w').close()"]
+    with socket.socket() as server:
+        server.bind(("127.0.0.1", 0))
+        action["requires_tcp"] = {"host": "127.0.0.1", "port": server.getsockname()[1]}
+        sync(worker)
+        worker.enqueue(task(), "schedule")
+        run = complete(worker, limit=8)
+        assert run["status"] == "skipped" and run["exit_code"] is None
+        assert run["started_at"] is None and not marker.exists()
+        assert run["message"] == "Required network service unavailable"
+        server.listen(4)
+        worker.enqueue(task(), "schedule")
+        assert complete(worker)["status"] == "succeeded" and marker.exists()
+        action["argv"] = [sys.executable, "-c", "raise SystemExit(2)"]
+        worker.enqueue(task(), "schedule")
+        run = complete(worker)
+        assert run["status"] == "failed" and run["exit_code"] == 2
+
+
+def test_cancel_during_prerequisite_check(worker):
+    worker.config["actions"]["safe"]["requires_tcp"] = {"host": "127.0.0.1", "port": 1}
+    sync(worker)
+    worker.enqueue(task(), "schedule")
+    worker.tick()
+    assert worker.checks and not worker.running
+    sync(worker, cancel=list(worker.checks))
+    assert not worker.checks and worker.state.runs()[0]["status"] == "cancelled"
+
+
+@pytest.mark.parametrize("target", [None, {}, {"host":"localhost", "port":True}, {"host":"", "port":443}])
+def test_invalid_prerequisite(config, tmp_path, target):
+    config["actions"]["safe"]["requires_tcp"] = target
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match="network prerequisite"):
+        load_config(str(path))
 
 
 def test_cancel_before_first_tick(worker, tmp_path):
