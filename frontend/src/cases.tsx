@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { getJson, permits, sendJson, type Catalog, type Job, type Me, type Project } from "./api";
+import { getJson, permits, sendJson, type Job, type Me, type Project } from "./api";
 import { formatDate, Loaded, useLoad, Verdict } from "./common";
 import { StandScreen, type Screen } from "./stand-screen";
 import "./cases.css";
@@ -20,7 +20,25 @@ type Detail = { item: Card; routes:Routes; history: Visit[]; more: boolean };
 type Branches = { empty_ref?: string; refs: string[]; current: string | null };
 type Page = { items: Summary[]; snapshot: string; total: number; size: number; issues: string[];
   runner: string; commit: string | null; ref: string; offset: number };
-type Context = { project: string; page: TreePage; me: Me; queued:(jobs:Marker[])=>void; chosen?:Screen };
+type Target = {key:string;name:string;env:string;stand_id:string|null};
+type Module = {prefix:string;name:string;options:Target[]};
+type Destinations = Record<string,Target|undefined>;
+function restore(key:string):Record<string,string>{
+  try{
+    const data=JSON.parse(localStorage.getItem(key)||"{}");
+    return data&&typeof data==="object"&&!Array.isArray(data)?data:{};
+  }catch{return {}}
+}
+function destination(targets:Destinations,suite:string){
+  const key=Object.keys(targets).find(p=>suite.startsWith(p));
+  return key===undefined?undefined:targets[key];
+}
+function Destination({targets}:{targets:(Target|undefined)[]}){
+  return targets.length&&targets.every(Boolean)?<div className="case-dest">Запуск · {[...new Set(targets.map(t=>t!.name))].join(" + ")}</div>:
+    <button type="button" onClick={()=>{const select=document.querySelector<HTMLSelectElement>(".case-env select:has(option:checked[value=''])");select?.focus();select?.scrollIntoView({block:"center"})}}>Выберите окружение в шапке</button>;
+}
+
+type Context = { project: string; page: TreePage; me: Me; queued:(jobs:Marker[])=>void; targets:Destinations };
 const groups = ["", "Web", "E2E", "API", "Mobile", "Other"];
 const endpoint = (code: string) => "/api/projects/" + encodeURIComponent(code) + "/cases";
 const params = (values: Record<string, string>) => new URLSearchParams(values).toString();
@@ -126,10 +144,10 @@ function Inventory({project, me}: {project: string; me: Me}) {
   </>}</Loaded>;
 }
 
-type Leaf = Summary & {tree:string[]};
-type TreePage = Omit<Page,"items"> & {items:Leaf[]; bindings:Record<string,string[]>; screens:Screen[]};
+type Leaf = Summary & {tree:string[];module:string};
+type TreePage = Omit<Page,"items"> & {items:Leaf[]; bindings:Record<string,string[]>; screens:Screen[]; modules:Module[]};
 type Folder = {name:string; path:string[]; key:string; children:Map<string,Folder>; leaves:Leaf[]; ids:string[]};
-type Marker = {id:number; ids:string[]; target:string; status:string; run:string|null; score?:{total:number;passed:number;failed:number}};
+type Marker = {id:number; ids:string[]; target:string; suite:string; env:string; status:string; run:string|null; score?:{total:number;passed:number;failed:number}};
 const status:Record<string,string> = {queued:"В очереди", running:"Выполняется", done:"Завершено", failed:"Ошибка", cancelled:"Отменено"};
 const active = (j:Marker) => ["queued","running"].includes(j.status);
 function indexTree(items:Leaf[]) {
@@ -180,7 +198,28 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
   const [stale,warn]=useState(false);
   const [revision,refresh]=useState(0);
   const [screen,selectScreen]=useState("");
+  const memory="test-targets/"+me.name+"/"+project;
+  const [saved,store]=useState(()=>restore(memory));
+  const targets:Destinations=Object.fromEntries(page.modules.map(m=>[m.prefix,m.options.find(t=>t.key===saved[m.prefix])]));
+  function remember(prefix:string,key:string){
+    const next={...saved,[prefix]:key};
+    store(next);
+    try{localStorage.setItem(memory,JSON.stringify(next))}catch{/* Выбор действует до закрытия страницы. */}
+    view(undefined);
+    selectScreen("");
+    say("");
+  }
   const chosen=page.screens.find(s=>s.url===screen);
+  const envKey=JSON.stringify(Object.values(targets).map(t=>t?.key));
+  const filters=new URLSearchParams();
+  if(Object.values(targets).some(Boolean)){
+    for(const m of page.modules){
+      for(const t of m.options){
+        if(!targets[m.prefix]||targets[m.prefix]?.key===t.key)filters.append("env",t.key);
+      }
+    }
+  }
+  const envQuery=filters.toString();
   const [notice,say]=useState("");
   useEffect(()=>{
     expand(old=>{
@@ -202,7 +241,7 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
     async function poll(){
       let delay=9000;
       try{
-        const rows=await getJson<Marker[]>(endpoint(project)+"/activity?"+params({ref:page.ref,snapshot:page.snapshot}));
+        const rows=await getJson<Marker[]>(endpoint(project)+"/activity?"+params({ref:page.ref,snapshot:page.snapshot})+"&"+envQuery);
         if(!alive)return;
         if(rows.some(active))delay=1800;
         show(rows);warn(false);
@@ -211,14 +250,15 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
     }
     poll();
     return ()=>{alive=false;clearTimeout(timer)};
-  },[page,revision]);
+  },[page,revision,envQuery]);
   function queued(rows:Marker[]) {
     show(old=>[...rows,...old.filter(x=>!rows.some(r=>r.id===x.id))]);
     refresh(v=>v+1);
     if(page.runner==="pytest" && path[0]!=="API")view(rows[0].id);
   }
   const running=new Map<string,Marker>(), latest=new Map<string,Marker>();
-  for(const j of jobs)for(const key of j.ids){
+  const visible=jobs.filter(j=>!destination(targets,j.suite)||destination(targets,j.suite)?.key===j.env);
+  for(const j of visible)for(const key of j.ids){
     if(active(j)&&(!running.has(key)||j.status==="running"))running.set(key,j);
     if(!latest.has(key))latest.set(key,j);
   }
@@ -259,15 +299,31 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
     </div>;
   }
   const ids=new Set(group?.ids??(leaf?[leaf.id]:[]));
-  const related=jobs.filter(j=>j.ids.some(key=>ids.has(key)));
+  const related=visible.filter(j=>j.ids.some(key=>ids.has(key)));
   const shown=related.filter(active);
   const current=jobs.find(j=>j.id===watch);
   return <>
-    {page.screens.length>0 && <div className="case-line">
-      <label>Интерфейс стенда<select value={screen} onChange={e=>{selectScreen(e.target.value);say("")}}>
+    <div className="case-env">
+      {page.modules.map(m=><label key={m.prefix}>Окружение · {m.name}
+        <select value={targets[m.prefix]?.key??""} onChange={e=>remember(m.prefix,e.target.value)}>
+          <option value="">Все окружения · просмотр</option>
+          {m.options.map(t=><option key={t.key} value={t.key}>{t.name}</option>)}
+        </select>
+        {!m.options.length&&<span className="sub">Нет доступных окружений</span>}
+        {saved[m.prefix]&&!targets[m.prefix]&&<span className="sub">Прежнее окружение недоступно. Уточните выбор.</span>}
+      </label>)}
+      {page.screens.length>0 && <label>Интерфейс стенда<select value={screen} onChange={e=>{
+        const s=page.screens.find(v=>v.url===e.target.value);
+        if(s){
+          const envs=page.modules.flatMap(m=>m.options.filter(t=>s.environments.includes(t.key)).map(t=>[m.prefix,t.key]));
+          if(envs.length===1)remember(envs[0][0],envs[0][1]);
+        }
+        selectScreen(e.target.value);say("");
+      }}>
         <option value="">Без просмотра</option>
-        {page.screens.map(s=><option key={s.url} value={s.url}>{s.name}</option>)}</select></label>
-    </div>}
+        {page.screens.filter(s=>!Object.values(targets).some(Boolean)||Object.values(targets).some(t=>t&&s.environments.includes(t.key))).map(s=>
+          <option key={s.url} value={s.url}>{s.name}</option>)}</select></label>}
+    </div>
     <div className="case-grid">
       <div id="case-list"><div className="case-scroll">{branch(root)}</div>
         {stale && <p role="alert">Статусы временно не обновляются.</p>}
@@ -285,8 +341,8 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
             {active(j)&&page.runner==="pytest"&&watch!==j.id&&<button onClick={()=>view(j.id)}>Смотреть</button>}
           </div>)}
         </div>
-        {group?<GroupView key={group.key+screen} {...{page,project,me,queued,group,chosen}}/>:
-          leaf?<CardView key={leaf.id+screen} {...{me,page,project,queued,chosen}} id={leaf.id} finished={related.find(j=>!active(j))?.id}/>:
+        {group?<GroupView key={group.key+envKey} {...{page,project,me,queued,group,targets}}/>:
+          leaf?<CardView key={leaf.id+screen} {...{me,page,project,queued,targets}} id={leaf.id} finished={related.find(j=>!active(j))?.id}/>:
           <p>Выбор отсутствует в текущей версии. Выберите группу или тест.</p>}
       </section>
     </div>
@@ -294,22 +350,10 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
 }
 
 type Plan = {routes:Routes; common:string[]; skipped:string[]; tasks:{suite:string; name:string; items:string[]; destructive:boolean; gate:boolean}[]};
-function targetsFor(catalog:Catalog, routes:Routes, suites:string[], chosen?:Screen) {
-  const legacy=catalog.legacy_environments??catalog.environments;
-  const options=Object.keys(routes).length?Object.values(routes).flatMap(mapping=>{
-    const names=suites.map(s=>Object.entries(mapping).find(([prefix])=>s.startsWith(prefix))?.[1]);
-    const env=names[0];
-    if(!env||names.some(n=>!n||!legacy.includes(n)))return [];
-    return [{env,stand_id:null,name:[...new Set(names)].join(" + ")}];
-  }):legacy.map(env=>({env,stand_id:null,name:env}));
-  return [...options.filter(t=>!chosen||chosen.environments.includes(t.env)),
-    ...(chosen?[]:(catalog.run_stands??[]).flatMap(s=>s.bindings.map(b=>({env:b.id,stand_id:s.id,name:s.name+" · "+b.title}))))];
-}
-
-function GroupView({group,project,page,me,queued,chosen}:Context & {group:Folder}) {
+function GroupView({group,project,page,me,queued,targets}:Context & {group:Folder}) {
   const [url]=useSearchParams();
   const [suite,choose]=useState("");
-  const [target,setTarget]=useState("");
+
   const [partial,allow]=useState(false);
   const [confirmed,confirm]=useState(false);
   const [error,fail]=useState("");
@@ -317,29 +361,27 @@ function GroupView({group,project,page,me,queued,chosen}:Context & {group:Folder
   const [sent,done]=useState(false);
   const body={path:group.path,ref:page.ref,snapshot:page.snapshot,suite:suite||null,q:url.get("q")||"",kind:url.get("kind")||null};
   const can=permits(me,"run.create");
-  const state=useLoad(async()=>({
-    plan:await sendJson<Plan>(endpoint(project)+"/plan","POST",body),
-    catalog:can?await getJson<Catalog>("/api/projects/"+encodeURIComponent(project)+"/catalog"):null
-  }),[suite,can]);
+  const state=useLoad(()=>sendJson<Plan>(endpoint(project)+"/plan","POST",body),[suite]);
   return <>
     <h2>{group.name} · {group.ids.length}</h2>
     {body.q&&<p className="message">Выполнятся только совпадения поиска «{body.q}».</p>}
-    <Loaded state={state}>{({plan,catalog})=>{
-      const targets=catalog?targetsFor(catalog,plan.routes,plan.tasks.map(t=>t.suite),chosen):[];
-      const dest=targets.find((_,i)=>String(i)===target);
+    <Loaded state={state}>{plan=>{
+      const options=plan.tasks.map(t=>destination(targets,t.suite));
+      const dest=options[0];
+      const module_envs=dest?.stand_id?{}:Object.fromEntries(Object.entries(targets).filter(([,v])=>v).map(([k,v])=>[k,v!.env]));
       const danger=plan.tasks.some(t=>t.destructive);
       const blocked=danger&&!permits(me,"run.destructive");
-      const disabled=pending||!dest||blocked||(danger&&!confirmed)|| (!!plan.skipped.length&&!partial)||!plan.tasks.length;
+      const disabled=pending||!dest||!options.every(Boolean)||blocked||(danger&&!confirmed)|| (!!plan.skipped.length&&!partial)||!plan.tasks.length;
       return <form className="case-launch" onSubmit={e=>{
         e.preventDefault();
         if(disabled||!dest)return;
         wait(true);fail("");
-        sendJson<{jobs:Marker[]}>(endpoint(project)+"/launch-group","POST",{...body,env:dest.env,stand_id:dest.stand_id,
+        sendJson<{jobs:Marker[]}>(endpoint(project)+"/launch-group","POST",{...body,module_envs,env:dest.env,stand_id:dest.stand_id,
           destructive:confirmed,allow_partial:partial}).then(r=>{queued(r.jobs);done(true)})
           .catch((e:Error)=>fail(e.message)).finally(()=>wait(false));
       }}>
         <div className="sub">К запуску {group.ids.length-plan.skipped.length} · заданий {plan.tasks.length} · {page.commit?.slice(0,12)||"без Git"}</div>
-        {plan.common.length>0&&<label>Набор<select disabled={pending} value={suite} onChange={e=>{choose(e.target.value);setTarget("");allow(false);confirm(false);done(false)}}>
+        {plan.common.length>0&&<label>Набор<select disabled={pending} value={suite} onChange={e=>{choose(e.target.value);allow(false);confirm(false);done(false)}}>
           <option value="">Автоматически · без повторов</option>{plan.common.map(s=><option key={s}>{s}</option>)}</select></label>}
         {plan.tasks.map((t,i)=><details key={i}><summary>{t.name} · {t.items.length}{t.gate?" · обязательные проверки":""}{t.destructive?" · разрушающий":""}</summary>
           <p className="sub">{t.suite}</p>
@@ -348,9 +390,7 @@ function GroupView({group,project,page,me,queued,chosen}:Context & {group:Folder
           {!!plan.tasks.length&&can&&<label className="check"><input type="checkbox" checked={partial} onChange={e=>allow(e.target.checked)}/> Запустить только доступные тесты</label>}</div>}
         {page.runner==="pytest"&&<span className="sub">Выполнятся все параметры выбранных функций в указанных наборах.</span>}
         {!can?<p>Запуск недоступен для текущей роли.</p>:!!plan.tasks.length&&<>
-          <label>Стенд или окружение<select disabled={pending} required value={target} onChange={e=>{setTarget(e.target.value);confirm(false);done(false)}}>
-            <option value="">Выберите окружение</option>{targets.map((t,i)=><option key={i} value={String(i)}>{t.name}</option>)}</select></label>
-          {!targets.length&&<p>Нет доступных окружений. <Link to="/stands">Стенды</Link></p>}
+          <Destination targets={options}/>
           {blocked?<p>Нет права на разрушающие тесты.</p>:danger&&<label className="check"><input type="checkbox" checked={confirmed} onChange={e=>confirm(e.target.checked)}/> Разрешаю разрушающий запуск</label>}
           {error&&<p role="alert" className="message error">{error}</p>}
           <button className="primary" disabled={disabled}>{pending?"Отправка…":sent?"Запустить повторно":"Запустить группу"}</button>
@@ -392,12 +432,16 @@ function CardView(ctx: Context & {id:string;finished?:number}) {
   const [tab, open] = useState("Сценарий");
   const [onlyFailures, failures] = useState(false);
   const [offset, paginate] = useState(0);
-  const url = endpoint(project) + "/detail?" + params({ref:page.ref, identity:id, snapshot:page.snapshot, offset:String(offset)});
+  const module=page.items.find(x=>x.id===id)?.module;
+  const env=ctx.targets[module??""]?.key;
+  useEffect(()=>paginate(0),[env]);
+  const url = endpoint(project) + "/detail?" + params({ref:page.ref, identity:id, snapshot:page.snapshot, offset:String(offset),...(env?{env}:{})});
   const state = useLoad(()=>getJson<Detail>(url),[url,ctx.finished]);
-  return <Loaded state={state}>{({item:c, history, more,routes})=><>
+  return <Loaded state={state}>{({item:c, history, more})=><>
     <button className="case-back" onClick={()=>document.getElementById("case-list")?.scrollIntoView()}>К списку</button>
     <div className="sub">{c.kind} · {c.id} · версия {c.version}</div>
     <h2>{c.title}</h2>
+    <p className="sub">История · {ctx.targets[module??""]?.name||"все окружения"}</p>
     {c.goal && <p>{c.goal}</p>}
     {history.length>0 && offset===0 && <div className="case-line"><Verdict value={history[0].verdict}/><span className="sub">Последнее выполнение · {formatDate(history[0].when)} · {history[0].env} · {history[0].path} · {history[0].version?"версия "+history[0].version:"по пути"}</span></div>}
     <div className="segments">{["Сценарий","История","Запуск"].map(t=><button key={t} aria-pressed={tab===t} onClick={()=>open(t)}>{t}</button>)}</div>
@@ -428,38 +472,33 @@ function CardView(ctx: Context & {id:string;finished?:number}) {
       </article>)}
       {(!!offset||more) && <div className="case-line"><button disabled={!offset} onClick={()=>paginate(offset-30)}>Новее</button><button disabled={!more} onClick={()=>paginate(offset+30)}>Старее</button></div>}
     </>}
-    {tab==="Запуск" && (permits(me,"run.create") ? <Launch {...ctx} item={c} routes={routes}/> : <p>Запуск недоступен для текущей роли.</p>)}
+    {tab==="Запуск" && (permits(me,"run.create") ? <Launch key={env} {...ctx} item={c}/> : <p>Запуск недоступен для текущей роли.</p>)}
   </>}</Loaded>;
 }
 
-function Launch({item, page, me, project, queued, chosen,routes}:Context & {item:Card;routes:Routes}) {
-  const catalog = useLoad(()=>getJson<Catalog>("/api/projects/"+encodeURIComponent(project)+"/catalog"),[project]);
+function Launch({item, page, me, project, queued,targets}:Context & {item:Card}) {
   const [suite, choose] = useState(item.suites.find(s=>!s.hidden && !s.destructive) ?? item.suites.find(s=>!s.hidden));
   const [variant, select] = useState("");
-  const [target, setTarget] = useState("");
+
   const [confirmed, confirm] = useState(false);
   const [pending, wait] = useState(false);
   const [error, fail] = useState("");
   if (!suite) return <p className="message">Для запуска требуется специальный исполнитель проекта. Прямой запуск скрыт в настройках набора.</p>;
   const variants = item.variants[suite.path] || [];
   const blocked = suite.destructive && !permits(me,"run.destructive");
-  return <Loaded state={catalog}>{catalog=>{
-    const targets = targetsFor(catalog,routes,[suite.path],chosen);
-    const dest = targets.find((_,i)=>String(i)===target);
-    return <form className="case-launch" onSubmit={e=>{
+  const dest=destination(targets,suite.path);
+  return <form className="case-launch" onSubmit={e=>{
       e.preventDefault();
       if(pending || !dest || blocked || (suite.destructive&&!confirmed)) return;
       wait(true); fail("");
       sendJson<Job>(endpoint(project)+"/launch","POST",{ref:page.ref, snapshot:page.snapshot, identity:item.id,
         suite:suite.path, env:dest.env, stand_id:dest.stand_id, destructive:confirmed, variant:variant||null})
-        .then(j=>queued([{...j,run:j.run_id,ids:[item.id]}])).catch((err:Error)=>fail(err.message)).finally(()=>wait(false));
+        .then(j=>queued([{...j,run:j.run_id,ids:[item.id],suite:suite.path,env:dest.key}])).catch((err:Error)=>fail(err.message)).finally(()=>wait(false));
     }}>
       <label>Набор<select disabled={pending} value={suite.path} onChange={e=>{
-        choose(item.suites.find(s=>s.path===e.target.value));select("");setTarget("");confirm(false);fail("");
+        choose(item.suites.find(s=>s.path===e.target.value));select("");confirm(false);fail("");
       }}>{item.suites.map(s=><option key={s.path} disabled={s.hidden} value={s.path}>{s.name}{s.hidden?" · специальный запуск":""}</option>)}</select></label>
-      <label>Стенд или окружение<select disabled={pending} required value={target} onChange={e=>{setTarget(e.target.value);confirm(false)}}>
-        <option value="">Выберите окружение</option>{targets.map((t,i)=><option value={String(i)} key={i}>{t.name}</option>)}</select></label>
-      {!targets.length && <p>Нет доступных окружений. <Link to="/stands">Стенды</Link></p>}
+      <Destination targets={[dest]}/>
       {variants.length>0 && <label>Вариант<select disabled={pending} value={variant} onChange={e=>select(e.target.value)}>
         <option value="">Все варианты ({variants.length})</option>{variants.map(v=><option key={v}>{v}</option>)}</select></label>}
       <div className="message">Один сценарий · {page.commit?.slice(0,12)??"без фиксации Git"} · {suite.path}
@@ -470,5 +509,4 @@ function Launch({item, page, me, project, queued, chosen,routes}:Context & {item
       {error && <p role="alert" className="message error">{error}</p>}
       <button className="primary" disabled={pending||!dest||blocked||(suite.destructive&&!confirmed)}>{pending?"Отправка…":"Запустить"}</button>
     </form>;
-  }}</Loaded>;
 }

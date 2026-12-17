@@ -60,3 +60,6 @@
   .case-children {margin-left:6px}
   .case-page .segments {flex-wrap:wrap}
 }
+
+.case-env {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px;margin:12px 0 16px}
+.case-dest {border-left:3px solid var(--accent);background:color-mix(in srgb,var(--accent) 7%,var(--surface));padding:10px 12px}

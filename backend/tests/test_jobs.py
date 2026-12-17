@@ -899,5 +899,12 @@ def test_routes_by_environment_and_mobile_menu(web, session, installation):
     url = "/api/projects/MOB/cases"
     r = client.get(url+"/tree").json()
     assert len(r["items"]) == 2 and all(x["tree"] == ["Mobile","Начало"] for x in r["items"])
-    jobs = client.post(url+"/launch-group",json=dict(ref="main",path=[],snapshot=r["snapshot"],env="dev")).json()
+    assert [m["name"] for m in r["modules"]] == ["android", "ios"]
+    args = dict(ref="main",path=[],snapshot=r["snapshot"],env="dev")
+    wrong = {"suites/android": "dev2", "suites/ios": "dev"}
+    assert client.post(url+"/launch-group", json=dict(**args, module_envs=wrong)).status_code == 422
+    exact = {"suites/android": "dev", "suites/ios": "dev2"}
+    jobs = client.post(url+"/launch-group", json=dict(**args, module_envs=exact)).json()
+    rows = client.get(url+"/activity", params=dict(ref="main",snapshot=r["snapshot"],env="dev2")).json()
+    assert len(rows) == 1 and rows[0]["env"] == "dev2"
     assert {j["target"] for j in jobs["jobs"]} == {"dev","dev2"}

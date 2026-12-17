@@ -258,6 +258,7 @@ def get_case(session, project, ref, snapshot, identity):
 
 @router.get("/detail")
 def detail(code: str, ref: str, snapshot: str, identity: str, offset: int = Query(0, ge=0),
+           env: str | None = Query(None, max_length=320),
            session: Session = Depends(get_session)):
     project = _project(session, code)
     info, item = get_case(session, project, ref, snapshot, identity)
@@ -284,6 +285,8 @@ def detail(code: str, ref: str, snapshot: str, identity: str, offset: int = Quer
                               (func.substr(TestResult.path, 1, func.length(base)+1) == base + "[")),
                           job_key.is_(None) & Job.spec["catalog_members"].as_string().is_(None) & legacy))
                .order_by(Run.started.desc(), Run.id.desc(), TestResult.position).offset(offset).limit(31))
+    if env:
+        history = history.where(func.coalesce(Job.spec["env"].as_string(), Run.stand_name) == env)
     visits = []
     from .main import _allure_file
     for run, test, job, saved_id, version in session.execute(history):
@@ -351,13 +354,38 @@ def selected(session, key, kind, q):
                            .order_by(CatalogCase.identity))
 
 
+def environments(project):
+    managed = {env for s in project.stands if s.source == "database" for env in s.environments}
+    options = {env: dict(key=env, name=env, env=env, stand_id=None)
+               for env in project.environments if env not in managed}
+    for stand in project.stands:
+        if project.can_run_stand(stand):
+            for binding in stand.output_bindings:
+                key = f"{stand.name}--{binding}"
+                label = stand.title + " · " + stand.output_binding_titles.get(binding, binding)
+                options[key] = dict(key=key, name=label, env=binding, stand_id=stand.name)
+    if not project.case_targets:
+        return [dict(prefix="", name=project.code, options=list(options.values()))]
+    groups = {}
+    for mapping in project.case_targets.values():
+        for prefix, env in mapping.items():
+            if env in options:
+                groups.setdefault(prefix, {})[env] = options[env]
+    return [dict(prefix=k, name=PurePosixPath(k).name, options=list(v.values())) for k, v in groups.items()]
+
+
 @router.get("/tree")
 def tree(code: str, ref: str = "main", q: str = Query("", max_length=300), kind: Kind | None = None,
          session: Session = Depends(get_session)):
     project = _project(session, code)
     key, info = inventory(session, project, ref)
-    items = [{k: item[k] for k in ("id", "kind", "title", "version", "documented", "tree")}
-             for item in selected(session, key, kind, q)]
+    modules = environments(project)
+    items = []
+    for item in selected(session, key, kind, q):
+        module = next((m["prefix"] for m in modules if any(
+            s["path"].startswith(m["prefix"]) for s in item["suites"])), "")
+        items.append(dict(module=module, **{k: item[k] for k in (
+            "id", "kind", "title", "version", "documented", "tree")}))
     screens = []
     for stand in project.stands:
         for link in stand.links:
@@ -366,7 +394,7 @@ def tree(code: str, ref: str = "main", q: str = Query("", max_length=300), kind:
             if (parts.scheme in ("http", "https") and parts.hostname and not parts.username
                     and not parts.query and not parts.fragment and parts.path == "/__portal_picker"):
                 screens.append(dict(name=stand.title, url=url, environments=stand.environments))
-    return dict(**info, snapshot=key, ref=ref, total=len(items), items=items, screens=screens)
+    return dict(**info, snapshot=key, ref=ref, total=len(items), items=items, screens=screens, modules=modules)
 
 
 class Group(BaseModel):
@@ -384,6 +412,7 @@ class GroupLaunch(Group):
     stand_id: str | None = None
     destructive: bool = False
     allow_partial: bool = False
+    module_envs: dict[str, str] = {}
 
 
 def selection(session, project, data):
@@ -410,7 +439,7 @@ def preview(code: str, data: Group, session: Session = Depends(get_session)):
 
 def marker(job):
     spec = job.spec
-    return dict(id=job.id, status=job.status, target=job.target, run=job.run_id,
+    return dict(id=job.id, status=job.status, target=job.target, run=job.run_id, suite=spec["suite"], env=spec["env"],
                 ids=[spec["catalog_id"]] if spec.get("catalog_id") else list(spec["catalog_members"]))
 
 
@@ -425,13 +454,20 @@ def launch_group(code: str, data: GroupLaunch, principal: Principal = Depends(ru
     for task in tasks:
         if task["destructive"] and not data.destructive:
             raise HTTPException(422, "Подтвердите разрушающий запуск.")
-        env = routed(project, task["suite"], data.env, data.stand_id)
+        if data.module_envs:
+            prefix = next((m["prefix"] for m in environments(project) if task["suite"].startswith(m["prefix"])), None)
+            env = data.module_envs.get(prefix)
+            if not env or data.stand_id or env != routed(project, task["suite"], env, None):
+                raise HTTPException(422, "Проверьте выбор окружения для каждого модуля.")
+        else:
+            env = routed(project, task["suite"], data.env, data.stand_id)
         request = JobIn(project=code, suite=task["suite"], env=env, stand_id=data.stand_id,
                         ref=data.ref, tests_commit=info["commit"], destructive=task["destructive"],
                         test_ids=[item["selector"] for item in task["items"]])
         validate_run(project, request, principal)
         requests.append(request)
-    project, stand = _run_target(session, project, requests[0])
+    for request in {r.env: r for r in requests}.values():
+        project, stand = _run_target(session, project, request)
     batch, jobs = str(uuid4()), []
     for task, request in zip(tasks, requests):
         job = queue_run(session, project, request.suite, request.env, data.ref, principal.name,
@@ -445,10 +481,13 @@ def launch_group(code: str, data: GroupLaunch, principal: Principal = Depends(ru
 
 
 @router.get("/activity")
-def activity(code: str, ref: str, snapshot: str, session: Session = Depends(get_session)):
+def activity(code: str, ref: str, snapshot: str, env: list[str] = Query(default=[]),
+             session: Session = Depends(get_session)):
     _project(session, code)
     query = select(Job).where(Job.project == code, Job.kind == "run", Job.spec["ref"].as_string() == ref,
                               Job.spec["catalog_snapshot"].as_string() == snapshot).order_by(Job.id.desc())
+    if env:
+        query = query.where(Job.spec["env"].as_string().in_(env))
     active = Job.status.in_(("queued", "running"))
     recent = list(session.scalars(query.where(~active).limit(20)))
     scores = {run.id: dict(passed=run.passed, total=run.tests, failed=run.failed+run.errors)
