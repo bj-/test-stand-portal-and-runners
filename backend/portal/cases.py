@@ -92,7 +92,7 @@ def describe(repo, runner, path, selector, cards, suite):
                 suites=[], documented=source in cards)
 
 
-def collect(repo, runner):
+def collect(repo, runner, capability):
     cards = read_cards(repo)
     suites = sorted(f for f in repo.files if f.startswith("suites/") and f.endswith(".yaml") and not private(f))
     repo.prefetch(suites)
@@ -121,6 +121,9 @@ def collect(repo, runner):
             if source not in items:
                 items[source] = describe(repo, runner, file, ident, cards, path)
             item = items[source]
+            if not item["documented"] and item["kind"] == "Other" and re.search(
+                    r"(^|[-_.])(appium|android|ios|mobile)([-_.]|$)", capability, re.I):
+                item["kind"] = "Mobile"
             variants = item["variants"].get(path, [])
             if variants and (runner != "pytest" or len(set(variants)) != len(variants)
                              or any(not re.fullmatch(r"[^\[\]\r\n\x00]{1,160}", x) for x in variants)):
@@ -138,7 +141,7 @@ def inventory(session, project, ref):
         raise HTTPException(422, "Проверьте ветку и доступность репозитория тестов.")
     try:
         repo = Repository(project.tests, ref, lazy=True)
-        base = f"v1:{project.code}:{project.runner}:{repo.root}:"
+        base = f"v2:{project.code}:{project.runner}:{project.run_capability}:{repo.root}:"
         key = digest(base + (repo.commit or ref))
         with locks[int(key[:4], 16) % len(locks)]:
             if session.get_bind().dialect.name == "postgresql":
@@ -146,7 +149,7 @@ def inventory(session, project, ref):
             if repo.commit and (row := session.get(CatalogCase, (key, ""))):
                 return key, row.payload
             repo.list_files()
-            items, issues = collect(repo, project.runner)
+            items, issues = collect(repo, project.runner, project.run_capability)
             if not repo.commit:
                 key = digest(base + json.dumps([items, issues], sort_keys=True))
                 if row := session.get(CatalogCase, (key, "")):
@@ -179,6 +182,21 @@ def branches(code: str, session: Session = Depends(get_session)):
                                "branch", "--show-current"], capture_output=True, text=True, timeout=10)
         if head.stdout.strip() in refs:
             current = head.stdout.strip()
+        if current:
+            original = current
+            repo = Repository(project.tests, current, lazy=True)
+            def has_suite(sha):
+                return any(line.endswith(".yaml") and not private(line) for line in
+                           repo.git("ls-tree", "-r", "--name-only", sha, "--", "suites/").stdout.splitlines())
+            if not has_suite(repo.commit):
+                # Не переключаем рабочее дерево и не просматриваем историю всех коммитов.
+                recent = repo.git("for-each-ref", "--sort=-committerdate", "--format=%(refname)",
+                                  "refs/remotes/origin/", "refs/heads/").stdout.splitlines()
+                names = [n.removeprefix("refs/remotes/origin/").removeprefix("refs/heads/") for n in recent]
+                for name in list(dict.fromkeys(n for n in names if n != current and n in refs))[:12]:
+                    alt = Repository(project.tests, name, lazy=True)
+                    if has_suite(alt.commit):
+                        return dict(refs=refs, current=name, empty_ref=original)
     return dict(refs=refs, current=current)
 
 

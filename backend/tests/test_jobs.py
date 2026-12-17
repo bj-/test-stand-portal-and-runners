@@ -794,3 +794,27 @@ def test_case_inventory_collections(web, session, installation):
     card = client.get(url + "/detail", params={"snapshot": data["snapshot"], "ref": "main",
                                                "identity": data["items"][0]["id"]}).json()["item"]
     assert len(card["suites"]) == 2 and card["kind"] == "API"
+
+def test_mobile_branch_selection_without_checkout(web, session, installation):
+    import subprocess
+    folder = installation / "mobile"
+    (folder / "suites/android.yaml").rename(folder / "suites/checks.yaml")
+    (folder / "tests/app").mkdir(parents=True)
+    (folder / "tests/app/test_form.py").write_text("def test_open(): pass\n")
+
+    def git(*args):
+        return subprocess.check_output(["git", "-c", "user.name=QA", "-c", "user.email=qa@example.invalid",
+                                        *args], cwd=folder, text=True).strip()
+    git("init", "-b", "main")
+    git("commit", "--allow-empty", "-m", "main")
+    git("checkout", "-b", "checks")
+    git("add", ".")
+    git("commit", "-m", "cases")
+    git("checkout", "main")
+    client = user(web, session, "mobile", "viewer")
+    url = "/api/projects/MOB/cases"
+    branches = client.get(url + "/branches").json()
+    assert branches["current"] == "checks" and branches["empty_ref"] == "main"
+    assert client.get(url + "?ref=checks&kind=Mobile").json()["total"] == 1
+    assert client.get(url + "?ref=main").json()["total"] == 0
+    assert git("branch", "--show-current") == "main"

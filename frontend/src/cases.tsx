@@ -15,7 +15,7 @@ type Visit = { run: string; job: number | null; verdict: string; when: string | 
   build: string | null; branch: string | null; commit: string | null; ms: number | null; path: string;
   version: string | null; matched_by: string; allure: boolean; bugs: string[] };
 type Detail = { item: Card; history: Visit[]; more: boolean };
-type Branches = { refs: string[]; current: string | null };
+type Branches = { empty_ref?: string; refs: string[]; current: string | null };
 type Page = { items: Summary[]; snapshot: string; total: number; size: number; issues: string[];
   runner: string; commit: string | null; ref: string; offset: number };
 type Context = { project: string; page: Page; me: Me };
@@ -119,6 +119,7 @@ function Inventory({project, me}: {project: string; me: Me}) {
   return <Loaded state={branches}>{b => b.refs.length === 0 ? <p className="message">Репозиторий тестов еще не подключен.</p> : <>
     <label className="case-ref">Ветка тестов<select value={ref} onChange={e => pick({ref:e.target.value, id:"", offset:""})}>
       {b.refs.map(v => <option key={v} value={v}>{v}</option>)}</select></label>
+    {b.empty_ref && ref===b.current && <p className="sub">В ветке {b.empty_ref} нет наборов. Показана последняя ветка с наборами · {b.current}.</p>}
     <Results key={args} {...{args, project, me, pick}} id={url.get("id")} />
   </>}</Loaded>;
 }
