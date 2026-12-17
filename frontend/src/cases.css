@@ -49,7 +49,11 @@ main:has(.case-page) {max-width:none}
 .case-task {display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0;font-size:14px;padding:8px}
 .case-task button {padding:4px 10px}
 .case-page [data-state=failed]{color:var(--critical,#b4383f)}
-.case-page [data-state=queued],.case-page [data-state=running]{border-left:3px solid var(--accent)}
+.case-page [data-state=queued]{border-left:3px solid var(--accent)}
+.case-page [data-state=running]{border-left:3px solid var(--warning);color:var(--warning-ink);background:color-mix(in srgb,var(--warning) 15%,var(--surface))}
+.case-folder .case-badge {white-space:nowrap}
+.case-verdict,.case-verdict>span,.case-verdict .numbers{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.case-verdict{gap:6px 20px;font-size:14px}
 .case-frames img {width:100%;border:1px solid var(--line);border-radius:8px}
 .case-frames img {max-height:55vh;object-fit:contain}
 .case-frames,.case-screen {margin-bottom:16px}

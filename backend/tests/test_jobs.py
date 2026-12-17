@@ -908,3 +908,39 @@ def test_routes_by_environment_and_mobile_menu(web, session, installation):
     rows = client.get(url+"/activity", params=dict(ref="main",snapshot=r["snapshot"],env="dev2")).json()
     assert len(rows) == 1 and rows[0]["env"] == "dev2"
     assert {j["target"] for j in jobs["jobs"]} == {"dev","dev2"}
+
+
+def test_common_suite_beats_individual_priority_and_records_selected_gate(web, session, installation):
+    from portal.models import TestResult
+    root = installation / "tests"
+    folder = root / "postman/collections/Orders/api/orders/Pos"
+    folder.mkdir(parents=True)
+    for name in ("A", "B"):
+        (folder / f"{name}.request.yaml").write_text("method: POST\n")
+    (root / "suites/tiny.yaml").write_text("collection: Orders\nitems: [api/orders/Pos/A]\nportal: {order: 1}\n")
+    (root / SUITE).write_text("collection: Orders\ngate: tiny.yaml\nportal: {order: 10}\n")
+    client = user(web, session, "tree", "tester")
+    url = "/api/projects/ACME/cases"
+    tree = client.get(url+"/tree").json()
+    data = dict(ref="main", snapshot=tree["snapshot"], path=tree["items"][0]["tree"])
+    plan = client.post(url+"/plan", json=data).json()
+    assert len(plan["tasks"]) == 1 and plan["tasks"][0]["suite"] == SUITE
+    result = client.post(url+"/launch-group", json=dict(**data, env="dev")).json()
+    assert len(result["jobs"]) == 1 and not result["batch"]
+    job = session.get(Job, result["jobs"][0]["id"])
+    assert set(job.spec["test_ids"]) == {"api/orders/Pos/A","api/orders/Pos/B"}
+    job.run_id = "ACME-20261217-010000-smoke"
+    session.add(Run(id=job.run_id, project="ACME", suite="smoke", path="runs/1", source_hash="a"*64,
+                    passed=1, tests=2, failed=1, stand_name="dev"))
+    session.flush()
+    for pos, name in enumerate(("A","B")):
+        session.add(TestResult(run_id=job.run_id, position=pos, name=name, path="api/orders/Pos/"+name,
+                               gate=name!="B", verdict="failed" if name=="B" else "passed"))
+    session.commit()
+    for i in tree["items"]:
+        args = dict(ref="main",snapshot=tree["snapshot"],identity=i["id"])
+        row, = client.get(url+"/detail",params=args).json()["history"]
+        assert row["gate"] == (i["title"]=="A")
+        assert row["matched_by"]=="id" and row["verdict"]==("passed" if i["title"]=="A" else "failed")
+        assert row["summary"] == dict(tests=2,passed=1,failed=1,errors=0,no_checks=0,skipped=0,gate_failed=False)
+        assert not client.get(url+"/detail",params=dict(**args,env="main")).json()["history"]

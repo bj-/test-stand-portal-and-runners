@@ -276,14 +276,15 @@ def detail(code: str, ref: str, snapshot: str, identity: str, offset: int = Quer
                       func.coalesce(Job.spec["catalog_version"].as_string(), member["version"].as_string()))
                .select_from(TestResult).join(Run, TestResult.run_id == Run.id)
                .outerjoin(Job, (Job.run_id == Run.id) & (Job.project == Run.project) & (Job.kind == "run"))
-               .where(Run.project == code, TestResult.gate.is_(False),
+               .where(Run.project == code,
                       or_((job_key == identity) & (TestResult.path == Job.spec["catalog_result"].as_string()),
                           (job_key == identity) & (func.substr(TestResult.path, 1, func.length(
                               Job.spec["catalog_base"].as_string()) + 1) == Job.spec["catalog_base"].as_string() + "["),
                           (member["id"].as_string() == identity) & (
                               (TestResult.path == base) |
                               (func.substr(TestResult.path, 1, func.length(base)+1) == base + "[")),
-                          job_key.is_(None) & Job.spec["catalog_members"].as_string().is_(None) & legacy))
+                          TestResult.gate.is_(False) & job_key.is_(None) &
+                          Job.spec["catalog_members"].as_string().is_(None) & legacy))
                .order_by(Run.started.desc(), Run.id.desc(), TestResult.position).offset(offset).limit(31))
     if env:
         history = history.where(func.coalesce(Job.spec["env"].as_string(), Run.stand_name) == env)
@@ -292,7 +293,9 @@ def detail(code: str, ref: str, snapshot: str, identity: str, offset: int = Quer
     for run, test, job, saved_id, version in session.execute(history):
         if private(test.path):
             continue
-        visits.append(dict(run=run.id, job=job, verdict=test.verdict, when=run.started, env=run.stand_name,
+        visits.append(dict(run=run.id, job=job, gate=test.gate, verdict=test.verdict, when=run.started, env=run.stand_name,
+                           summary=dict(tests=run.tests, passed=run.passed, failed=run.failed, errors=run.errors,
+                                        skipped=run.skipped, no_checks=run.no_checks, gate_failed=run.gate_failed),
                            build=run.build, branch=run.tests_branch, commit=run.tests_commit, ms=test.time_ms,
                            path=test.path, version=version, matched_by="id" if saved_id else "path",
                            allure=bool(_allure_file(session, run)), bugs=run.bug_ids))
@@ -468,7 +471,7 @@ def launch_group(code: str, data: GroupLaunch, principal: Principal = Depends(ru
         requests.append(request)
     for request in {r.env: r for r in requests}.values():
         project, stand = _run_target(session, project, request)
-    batch, jobs = str(uuid4()), []
+    batch, jobs = str(uuid4()) if len(tasks) > 1 else None, []
     for task, request in zip(tasks, requests):
         job = queue_run(session, project, request.suite, request.env, data.ref, principal.name,
                         test_ids=request.test_ids, stand=stand, destructive=request.destructive,

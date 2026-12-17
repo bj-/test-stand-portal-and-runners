@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { getJson, permits, sendJson, type Job, type Me, type Project } from "./api";
 import { formatDate, Loaded, useLoad, Verdict } from "./common";
 import { StandScreen, type Screen } from "./stand-screen";
+import { RunResult, type RunCounts } from "./pages";
 import "./cases.css";
 
 type Summary = { id: string; kind: string; title: string; selector: string; version: string; documented: boolean };
@@ -12,7 +13,7 @@ type Card = Summary & {
   steps: [string, string][]; variants: Record<string, string[]>; suites: Suite[]; limits: string;
   priority: string | null; source: string; line: number | null; method: string | null; fingerprint: string;
 };
-type Visit = { run: string; job: number | null; verdict: string; when: string | null; env: string | null;
+type Visit = { gate:boolean; summary: RunCounts; run: string; job: number | null; verdict: string; when: string | null; env: string | null;
   build: string | null; branch: string | null; commit: string | null; ms: number | null; path: string;
   version: string | null; matched_by: string; allure: boolean; bugs: string[] };
 type Routes = Record<string,Record<string,string>>;
@@ -275,14 +276,16 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
   }
   function branch(n:Folder):ReactNode{
     const open=expanded.has(n.key);
-    const count=n.ids.reduce((v,key)=>v+Number(running.has(key)),0);
+    const count=n.ids.filter(key=>running.get(key)?.status==="running").length;
+    const queuedCount=n.ids.filter(key=>running.get(key)?.status==="queued").length;
     return <div key={n.key} className="case-branch">
       <div className="case-folder">
         <button aria-label={(open?"Свернуть ":"Раскрыть ")+n.name} aria-expanded={open} onClick={()=>{
           const next=new Set(expanded);open?next.delete(n.key):next.add(n.key);expand(next);
         }}>{open?"−":"+"}</button>
         <button aria-pressed={group===n} onClick={()=>choose(n)}><strong>{n.name}</strong>
-          {!!count && <span className="case-badge" title="В очереди или выполняются">В работе {count}</span>}<span className="sub">{n.ids.length}</span></button>
+          {!!count && <span className="case-badge" data-state="running" title="Выполняются">▶ {count}</span>}
+          {!!queuedCount && <span className="case-badge" data-state="queued" title="В очереди">○ {queuedCount}</span>}<span className="sub">{n.ids.length}</span></button>
       </div>
       {open && <div className="case-children">
         {Array.from(n.children.values()).sort((a,b)=>a.name.localeCompare(b.name,"ru")).map(branch)}
@@ -293,7 +296,7 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
             if(matchMedia("(max-width:810px)").matches)document.getElementById("case-detail")?.scrollIntoView();
           }}>
             {i.documented && <span className="sub">{i.id}</span>}<strong>{i.title}</strong>
-            {j&&<span data-state={j.status} className="case-badge">{status[j.status]} · №{j.id}</span>}
+            {j&&<span data-state={j.status} className="case-badge">{status[j.status]} №{j.id}</span>}
           </button>})}
       </div>}
     </div>;
@@ -334,9 +337,9 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
         {current&&<Frames key={current.id} job={current} close={()=>view(undefined)}/>}
         <div className="case-crumb">{path.map((p,i)=><button key={i} onClick={()=>choose(nodes.get(JSON.stringify(path.slice(0,i+1)))!)}>{p}</button>)}</div>
         <div aria-live="polite">
-          {[...shown,...related.filter(j=>!active(j)).slice(0,2)].map(j=><div className="case-task" data-state={j.status} key={j.id}>
-            <Link to={"/jobs/"+j.id}>№{j.id}</Link> {status[j.status]} · {j.target} · тестов {j.ids.length}
-            {j.score&&<span>Успешно {j.score.passed}/{j.score.total} · ошибок {j.score.failed}</span>}
+          {[...shown,...(group?[]:related.filter(j=>!active(j)).slice(0,2))].map(j=><div className="case-task" data-state={j.status} key={j.id}>
+            <Link to={"/jobs/"+j.id}>Задание №{j.id}</Link> {status[j.status]} · {j.target} · тестов {j.ids.length}
+            {j.score&&<span>Весь прогон · {j.score.passed} из {j.score.total} · с ошибками {j.score.failed}</span>}
             {j.run&&<Link to={"/runs/"+j.run}>Прогон</Link>}
             {active(j)&&page.runner==="pytest"&&watch!==j.id&&<button onClick={()=>view(j.id)}>Смотреть</button>}
           </div>)}
@@ -381,8 +384,11 @@ function GroupView({group,project,page,me,queued,targets}:Context & {group:Folde
           .catch((e:Error)=>fail(e.message)).finally(()=>wait(false));
       }}>
         <div className="sub">К запуску {group.ids.length-plan.skipped.length} · заданий {plan.tasks.length} · {page.commit?.slice(0,12)||"без Git"}</div>
+        {plan.tasks.length>1&&<div className="message">{new Set(plan.tasks.map(t=>t.suite)).size>1?
+          "Общего совместимого набора нет. Тесты разнесены по наборам без повторов.":
+          "Группа разделена на несколько прогонов по лимиту размера задания."}</div>}
         {plan.common.length>0&&<label>Набор<select disabled={pending} value={suite} onChange={e=>{choose(e.target.value);allow(false);confirm(false);done(false)}}>
-          <option value="">Автоматически · без повторов</option>{plan.common.map(s=><option key={s}>{s}</option>)}</select></label>}
+          <option value="">Автоматически · общий набор</option>{plan.common.map(s=><option key={s}>{s}</option>)}</select></label>}
         {plan.tasks.map((t,i)=><details key={i}><summary>{t.name} · {t.items.length}{t.gate?" · обязательные проверки":""}{t.destructive?" · разрушающий":""}</summary>
           <p className="sub">{t.suite}</p>
           {t.items.map(id=><div key={id}>{page.items.find(x=>x.id===id)?.title}</div>)}</details>)}
@@ -427,6 +433,13 @@ function Frames({job,close}:{job:Marker;close:()=>void}){
   </section>;
 }
 
+function VisitResult({visit}:{visit:Visit}) {
+  return <div className="case-verdict">
+    <span>Тест <Verdict value={visit.verdict}/>{visit.gate&&<small>обязательная проверка</small>}</span>
+    <span>Весь прогон <RunResult run={visit.summary}/></span>
+  </div>;
+}
+
 function CardView(ctx: Context & {id:string;finished?:number}) {
   const {me, project, page, id} = ctx;
   const [tab, open] = useState("Сценарий");
@@ -443,7 +456,7 @@ function CardView(ctx: Context & {id:string;finished?:number}) {
     <h2>{c.title}</h2>
     <p className="sub">История · {ctx.targets[module??""]?.name||"все окружения"}</p>
     {c.goal && <p>{c.goal}</p>}
-    {history.length>0 && offset===0 && <div className="case-line"><Verdict value={history[0].verdict}/><span className="sub">Последнее выполнение · {formatDate(history[0].when)} · {history[0].env} · {history[0].path} · {history[0].version?"версия "+history[0].version:"по пути"}</span></div>}
+    {history.length>0 && offset===0 && <div className="case-line"><VisitResult visit={history[0]}/><span className="sub">Последнее выполнение · {formatDate(history[0].when)} · {history[0].env} · {history[0].path} · {history[0].version?"версия "+history[0].version:"по пути"}</span></div>}
     <div className="segments">{["Сценарий","История","Запуск"].map(t=><button key={t} aria-pressed={tab===t} onClick={()=>open(t)}>{t}</button>)}</div>
     {tab==="Сценарий" && <>
       {!c.documented && <p className="message">Карточка собрана из исходников. Подробный сценарий не опубликован. При переименовании теста его автоматический ID изменится.</p>}
@@ -463,7 +476,7 @@ function CardView(ctx: Context & {id:string;finished?:number}) {
         <label className="check"><input type="checkbox" checked={onlyFailures} onChange={e=>failures(e.target.checked)}/> Только ошибки на странице</label>
       </>}
       {history.filter(h=>!onlyFailures||["failed","error"].includes(h.verdict)).map((h,i)=><article key={i} className="case-visit">
-        <div className="case-line"><Verdict value={h.verdict}/><span>{formatDate(h.when)} · {h.ms??"–"} мс</span></div>
+        <div className="case-line"><VisitResult visit={h}/><span>{formatDate(h.when)} · {h.ms??"–"} мс</span></div>
         <p>{h.env} {h.build}</p>
         <div className="sub">{h.path}<br/>{h.branch} {h.commit} · {h.version?"версия "+h.version:"по пути"}</div>
         <div className="case-links"><Link to={"/runs/"+h.run}>Прогон</Link>{h.job && <Link to={"/jobs/"+h.job}>№{h.job}</Link>}

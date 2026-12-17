@@ -23,11 +23,16 @@ function ProjectFilter() {
   );
 }
 
-export function RunResult({ run }: { run: Run }) {
+export type RunCounts = Pick<Run, "tests" | "passed" | "failed" | "errors" | "skipped" | "no_checks" | "gate_failed">;
+
+export function RunResult({ run }: { run: RunCounts }) {
   return (
     <span className="numbers">
       <b>{run.passed}</b> из {run.tests}
-      {run.failed > 0 && <span className="tag critical">✕ {run.failed}</span>}
+      {run.failed > 0 && <span className="tag critical" title="Упало">✕ {run.failed}</span>}
+      {run.errors > 0 && <span className="tag serious">Ошибок {run.errors}</span>}
+      {run.skipped > 0 && <span className="tag muted">Пропущено {run.skipped}</span>}
+      {run.no_checks > 0 && <span className="tag muted">Без проверок {run.no_checks}</span>}
       {run.gate_failed && <span className="tag serious">! smoke</span>}
     </span>
   );

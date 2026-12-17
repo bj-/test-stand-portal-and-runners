@@ -247,3 +247,29 @@ def test_android_worker_lease_ends_on_failure(agent_module, monkeypatch, tmp_pat
     with pytest.raises(RuntimeError, match="lost connection"):
         worker.dispatch(dict(id=41,kind="run",spec=dict(project="MOB", runner="pytest")))
     assert not json.loads(request.read_text())["token"]
+
+
+def test_wake_only_known_stopped_compose_agent():
+    spec = importlib.util.spec_from_file_location("wake", Path(__file__).parents[2]/"agent/wake.py")
+    wake = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(wake)
+    profile = dict(project="portal",service="runner",container="portal-runner-1")
+    agent = dict(id="known",waiting_count=1,running_count=0)
+    config = dict(host="local",agents={"known":profile})
+    hosts = [dict(host_id="remote",agents=[agent]),dict(host_id="local",agents=[
+        agent,dict(agent,id="other"),dict(agent,waiting_count=0),dict(agent,running_count=1)])]
+    assert list(wake.needed(config,dict(hosts=hosts))) == [("known",profile)]
+    container = dict(Id="abcd",Name="/portal-runner-1",State=dict(Status="created"),
+                     Config=dict(Labels={"com.docker.compose.project":"portal","com.docker.compose.service":"runner"}))
+    calls = []
+    def docker(args):
+        calls.append(args)
+        return SimpleNamespace(returncode=0,stdout=json.dumps([container]))
+    assert wake.start(profile,docker)=="started"
+    assert calls[-1]==["start","abcd"]
+    for state in ("running","paused","restarting"):
+        container["State"]["Status"]=state
+        assert wake.start(profile,docker)==state
+    container["State"]["Status"]="exited"
+    assert wake.start(dict(profile,project="other"),docker)=="mismatch"
+    assert sum(c[0]=="start" for c in calls)==1

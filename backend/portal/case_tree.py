@@ -36,30 +36,42 @@ def folders(item, runner, meta):
 
 
 def plan(items, preferred=None):
-    counts = defaultdict(int)
     common = None
     for item in items:
         paths = {s["path"] for s in item["suites"] if not s["hidden"]}
         if paths:
             common = paths if common is None else common & paths
-        for path in paths:
-            counts[path] += 1
     if preferred and preferred not in (common or set()):
         raise ValueError("Набор не содержит все доступные тесты группы.")
 
-    def rank(s):
-        stem = PurePosixPath(s["path"]).stem
-        return (s["destructive"], s["path"] != preferred,
-                s["order"], stem not in ("functional", "security", "full"), -counts[s["path"]], s["path"])
-
-    groups, skipped = defaultdict(list), []
+    # Предпочитаем один набор на всю группу. Если общего нет, каждый раз берем
+    # набор с максимальным числом еще не назначенных тестов.
+    groups, skipped = {}, []
+    remaining = {}
     for item in items:
         choices = [s for s in item["suites"] if not s["hidden"] and (not preferred or s["path"] == preferred)]
         if not choices:
             skipped.append(item["id"])
             continue
-        suite = min(choices, key=rank)
-        groups[suite["path"]].append((item, suite))
+        if any(not s["destructive"] for s in choices):
+            choices = [s for s in choices if not s["destructive"]]
+        remaining[item["id"]] = (item, choices)
+    while remaining:
+        candidates = defaultdict(list)
+        for item, choices in remaining.values():
+            for suite in choices:
+                candidates[suite["path"]].append((item, suite))
+
+        def rank(path):
+            pairs = candidates[path]
+            suite = pairs[0][1]
+            return (-len(pairs), suite["order"], PurePosixPath(path).stem not in (
+                    "functional", "security", "full"), path)
+
+        chosen = min(candidates, key=rank)
+        groups[chosen] = candidates[chosen]
+        for item, _ in groups[chosen]:
+            del remaining[item["id"]]
     tasks = []
     for path, pairs in sorted(groups.items()):
         size = 0
