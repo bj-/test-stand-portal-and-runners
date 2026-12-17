@@ -11,21 +11,31 @@ export const outcomeTypes:Record<string,[string,string]> = {
   "no-checks":["○","Без проверок"],unknown:["?","Неизвестный результат"],none:["○","Нет результата"]
 };
 
-export function useOutcomes(url:string, changed:string) {
+// Два исполнителя могут иметь одинаковые ID. За пределами дерева API получает исходный ID.
+export const scopedId=(project:string,id:string)=>JSON.stringify([project,id]);
+
+export function useOutcomes(scopes:{project:string;outcomesUrl:string}[], changed:string) {
+  const url=JSON.stringify(scopes.map(s=>s.outcomesUrl));
   const [response,update]=useState<{key:string;data:Outcomes}>();
   const [error,fail]=useState(false);
   useEffect(()=>{
     let stopped=false,timer=0;
     async function read(){
       try{
-        const data=await getJson<Outcomes>(url);
+        const results=await Promise.all(scopes.map(s=>getJson<Outcomes>(s.outcomesUrl)));
+        const data:Outcomes={latest:{},bugs:{}};
+        results.forEach((part,i)=>{
+          const project=scopes[i].project;
+          for(const [id,last] of Object.entries(part.latest))data.latest[scopedId(project,id)]=last;
+          for(const [id,bugs] of Object.entries(part.bugs))data.bugs[scopedId(project,id)]=bugs;
+        });
         if(!stopped){update({key:url,data});fail(false)}
       }catch{if(!stopped)fail(true)}
       if(!stopped)timer=window.setTimeout(read,60000);
     }
     read();
     return ()=>{stopped=true;clearTimeout(timer)};
-  },[url,changed]);
+  },[scopes,url,changed]);
   return {data:response?.key===url?response.data:undefined,error};
 }
 

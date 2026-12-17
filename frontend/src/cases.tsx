@@ -5,7 +5,7 @@ import { projectOwner, getJson, permits, sendJson, type Job, type Me, type Proje
 import { formatDate, Loaded, useLoad, Verdict } from "./common";
 import { StandScreen, type Screen } from "./stand-screen";
 import { RunResult, type RunCounts } from "./pages";
-import { useOutcomes, type Outcomes, CaseBugs, LastResult, OutcomeBar, OutcomeFilter, outcomeTypes } from "./case-outcomes";
+import { scopedId, useOutcomes, type Outcomes, CaseBugs, LastResult, OutcomeBar, OutcomeFilter, outcomeTypes } from "./case-outcomes";
 import { Execution, SourceOutline, type Outline } from "./case-evidence";
 import "./cases.css";
 import "./case-card.css";
@@ -78,19 +78,33 @@ export function CasePage({ me }: { me: Me }) {
   useEffect(() => { setInput(q); }, [q]);
   useEffect(() => {
     if (input === q) return;
-    const timer = setTimeout(() => update({q: input, id: "", node:"", offset: ""}, true), 350);
+    const timer = setTimeout(() => update({q: input, id: "", source:"", node:"", offset: ""}, true), 350);
     return () => clearTimeout(timer);
   }, [input, url]);
   const kind = url.get("kind") ?? "";
-  const filter = {id: "", node:"", offset: ""};
+  const filter:Record<string,string> = {id:"", source:"", node:"", offset:"",ref:""};
+  for(const name of url.keys())if(name.startsWith("ref."))filter[name]="";
   const owner=projectOwner(projects.data??[],project);
   const profiles=owner?.profiles;
   const requested=url.get("profile")||((owner && owner.code!==project)?project:"");
-  const auto=(direction:string)=>profiles?.find(v=>v.directions.includes(direction))?.code??project;
-  const scope=profiles?.find(v=>v.code===requested)?.code??auto(kind);
-  const searchAll=profiles && requested==="*";
+  const candidates=profiles?.filter(v=>v.directions.includes(kind))??[];
+  // Старые ссылки с одной веткой относятся к одному репозиторию.
+  const defaultScope=profiles && !url.has("ref") && (!kind||candidates.length!==1)
+    ?"*":candidates[0]?.code??project;
+  const scope=profiles && (requested==="*"||profiles.some(v=>v.code===requested))?requested:defaultScope;
+  const repositories=scope==="*" ? profiles??[] : [{code:scope,title:scope}];
   function chooseProfile(code:string,direction:string){
-    update({...filter,project:owner?.code??project,profile:code,kind:direction,ref:"",verdict:""});
+    update({...filter,project:owner?.code??project,profile:code,kind:direction,verdict:""});
+  }
+  function chooseKind(direction:string){
+    if(!profiles){
+      update({kind:direction,id:"",node:"",source:"",offset:"",verdict:""});
+      return;
+    }
+    const supported=profiles.filter(v=>v.directions.includes(direction));
+    const next=direction && supported.length===1?supported[0].code:"*";
+    if(next===scope)update({kind:direction,id:"",node:"",source:"",offset:"",verdict:"",profile:next});
+    else chooseProfile(next,direction);
   }
   return <div className="case-page">
     <Loaded state={projects}>{list => !list.length ? <p>Нет проектов.</p> : <div className="case-grid">
@@ -108,17 +122,14 @@ export function CasePage({ me }: { me: Me }) {
                 <option value="*">Все проекты</option>
                 {list.map(p => <option key={p.code} value={p.code}>{p.title}{p.title.endsWith(p.code)?"":" · "+p.code}</option>)}
               </select></label>
-              {profiles && <label className="case-ref">Исполнитель тестов<select value={searchAll?"*":scope}
-                onChange={e=>chooseProfile(e.target.value,profiles.find(v=>v.code===e.target.value)?.directions.includes(kind)?kind:"")}>
+              {profiles && <label className="case-ref">Исполнитель тестов<select value={scope}
+                onChange={e=>chooseProfile(e.target.value,e.target.value==="*"||profiles.find(v=>v.code===e.target.value)?.directions.includes(kind)?kind:"")}>
                 {profiles.map(v=><option key={v.code} value={v.code}>{v.title} · {v.runner}</option>)}
-                <option value="*">Поиск по всем исполнителям</option>
+                <option value="*">Все исполнители</option>
               </select></label>}
             </div>
             <div className="segments" role="group" aria-label="Направление">{groups.map(g =>
-              <button key={g} aria-pressed={g===kind} onClick={() => {
-                if(profiles&&!searchAll&&g&&auto(g)!==scope&&profiles.some(v=>v.directions.includes(g)))chooseProfile(auto(g),g);
-                else update({...filter,kind:g,...(profiles&&!searchAll?{profile:scope}:{})});
-              }}>{g === "Other" ? "Прочие" : g || "Все"}</button>)}</div>
+              <button key={g} aria-pressed={g===kind} onClick={()=>chooseKind(g)}>{g === "Other" ? "Прочие" : g || "Все"}</button>)}</div>
             <div ref={setSlot} className="case-fields"/>
           </div>
         </details>
@@ -129,9 +140,9 @@ export function CasePage({ me }: { me: Me }) {
         </label>
       </section>
       <SettingsSlot.Provider value={slot}>
-        {project==="*" || searchAll ?
-          <div className="case-right"><AcrossProjects key={refresh} list={searchAll?[owner!]:list} q={q} kind={kind} /></div> :
-          <Inventory key={scope + ":" + refresh} project={scope} me={me} />}
+        {project==="*" ?
+          <div className="case-right"><AcrossProjects key={refresh} list={list} q={q} kind={kind} /></div> :
+          <Inventory key={JSON.stringify([repositories.map(r=>r.code),refresh])} repositories={repositories} me={me} />}
       </SettingsSlot.Provider>
     </div>}</Loaded>
   </div>;
@@ -177,35 +188,51 @@ function AcrossProjects({list:owners, q, kind}: {list: Project[]; q: string; kin
   </>}</Loaded>;
 }
 
-function Inventory({project, me}: {project: string; me: Me}) {
-  const [url, setUrl] = useSearchParams();
-  const branches = useLoad(() => getJson<Branches>(endpoint(project) + "/branches"), [project]);
-  const ref = url.get("ref") || branches.data?.current || "";
-  const offset = Math.max(0, Number(url.get("offset")) || 0);
-  const args = params({ref, offset: String(offset), q: url.get("q") || ""}) +
-    (url.get("kind") ? "&" + params({kind: url.get("kind")!}) : "");
-  function pick(fields: Record<string,string>) {
-    const next = new URLSearchParams(url);
-    if(!next.has("project"))next.set("project", project);
-    next.set("ref", ref);
-    for (const [key,value] of Object.entries(fields)) value ? next.set(key,value) : next.delete(key);
-    setUrl(next);
-  }
-  return <Loaded state={branches}>{b => b.refs.length === 0 ? <p className="message">Репозиторий тестов еще не подключен.</p> : <>
-    <SettingsFields><label className="case-ref">Ветка тестов<select title={ref} value={ref} onChange={e => pick({ref:e.target.value, id:"", node:"", offset:""})}>
-      {b.refs.map(v => <option key={v} value={v}>{v}</option>)}</select></label></SettingsFields>
-    {b.empty_ref && ref===b.current && <SettingsFields><p className="sub">В ветке {b.empty_ref} нет наборов. Показана последняя ветка с наборами · {b.current}.</p></SettingsFields>}
-    <Results key={args} {...{args, project, me, pick}} id={url.get("id")} />
-  </>}</Loaded>;
+type Repo = {code:string;title:string};
+type Source = {project:string;title:string;page:TreePage};
+function Inventory({repositories,me}:{repositories:Repo[];me:Me}) {
+  const [url,setUrl]=useSearchParams();
+  const multi=repositories.length>1;
+  const branches=useLoad(()=>Promise.all(repositories.map(async r=>({
+    ...r, field:multi?"ref."+r.code:"ref",
+    ...await getJson<Branches>(endpoint(r.code)+"/branches")
+  }))),[JSON.stringify(repositories.map(r=>r.code))]);
+  return <Loaded state={branches}>{list=>{
+    const refs=Object.fromEntries(list.map(b=>[b.field,url.get(b.field)||b.current||""]));
+    const q=url.get("q")||"", kind=url.get("kind")||"";
+    const queries=list.map(b=>({project:b.code,title:b.title,args:params({ref:refs[b.field],q,...(kind?{kind}:{})})}));
+    function pick(fields:Record<string,string>){
+      const next=new URLSearchParams(url);
+      if(!next.has("project"))next.set("project",repositories[0].code);
+      if(multi)next.set("profile","*");
+      for(const [key,value] of Object.entries({...refs,...fields}))value?next.set(key,value):next.delete(key);
+      setUrl(next);
+    }
+    const missing=list.filter(b=>!refs[b.field]);
+    return <>
+      <SettingsFields>{list.map(b=><label key={b.code} className="case-ref">Ветка тестов{multi?" · "+b.title:""}
+        <select title={refs[b.field]} value={refs[b.field]} onChange={e=>pick({[b.field]:e.target.value,id:"",source:"",node:"",offset:""})}>
+          {b.refs.map(v=><option key={v} value={v}>{v}</option>)}
+        </select>
+        {b.empty_ref && refs[b.field]===b.current && <span className="sub">В ветке {b.empty_ref} нет наборов. Показана последняя ветка с наборами · {b.current}.</span>}
+      </label>)}</SettingsFields>
+      {missing.length?<p className="message">Репозиторий тестов еще не подключен · {missing.map(b=>b.title).join(", ")}. Выберите доступного исполнителя.</p>:
+        <Results key={JSON.stringify(queries)} {...{queries,me,pick}}/>}
+    </>;
+  }}</Loaded>;
 }
 
 type Leaf = Summary & {tree:string[];module:string};
 type TreePage = Omit<Page,"items"> & {items:Leaf[]; bindings:Record<string,string[]>; screens:Screen[]; modules:Module[]; owner:string; shared:{name:string;title:string;envs:string[]}[]};
-type Folder = {name:string; path:string[]; key:string; children:Map<string,Folder>; leaves:Leaf[]; ids:string[]};
+type Entry = Leaf & {project:string;identity:string};
+type Folder = {name:string; path:string[]; key:string; children:Map<string,Folder>; leaves:Entry[]; ids:string[]};
 type Marker = {id:number; ids:string[]; target:string; suite:string; env:string; status:string; run:string|null; score?:{total:number;passed:number;failed:number}};
+function scopedJob(project:string,j:Marker){
+  return {...j,project,ids:j.ids.map(id=>scopedId(project,id))};
+}
 const status:Record<string,string> = {queued:"В очереди", running:"Выполняется", done:"Завершено", failed:"Ошибка", cancelled:"Отменено"};
 const active = (j:Marker) => ["queued","running"].includes(j.status);
-function indexTree(items:Leaf[]) {
+function indexTree(items:Entry[]) {
   const nodes = new Map<string,Folder>();
   function folder(name:string,path:string[]):Folder {
     const key=JSON.stringify(path);
@@ -214,7 +241,7 @@ function indexTree(items:Leaf[]) {
     return node;
   }
   const root=folder("Все тесты",[]);
-  for (const leaf of [...items].sort((a,b)=>(a.documented?a.id:a.title).localeCompare(b.documented?b.id:b.title,"ru",{numeric:true}))) {
+  for (const leaf of [...items].sort((a,b)=>(a.documented?a.identity:a.title).localeCompare(b.documented?b.identity:b.title,"ru",{numeric:true}))) {
     let node=root;
     node.ids.push(leaf.id);
     for (const name of leaf.tree) {
@@ -228,46 +255,87 @@ function indexTree(items:Leaf[]) {
 }
 
 type Pick = (s:Record<string,string>)=>void;
-function Results({args, project, me, pick, id}: {args:string; project:string; me:Me; pick:Pick; id:string|null}) {
-  const state = useLoad(() => getJson<TreePage>(endpoint(project) + "/tree?" + args), [args,project]);
-  return <Loaded state={state}>{page => <>
+function Results({queries,me,pick}:{queries:{project:string;title:string;args:string}[];me:Me;pick:Pick}) {
+  const state=useLoad(()=>Promise.all(queries.map(async ({project,title,args})=>{
+    try{
+      const page=await getJson<TreePage>(endpoint(project)+"/tree?"+args);
+      return {project,title,page};
+    }catch(e){throw new Error(title+" · "+(e as Error).message)}
+  })),[JSON.stringify(queries)]);
+  return <Loaded state={state}>{sources=>{
+    const total=sources.reduce((n,s)=>n+s.page.total,0);
+    const size=sources.reduce((n,s)=>n+s.page.size,0);
+    return <>
       <SettingsFields><div className="case-version sub">
-        <span>Найдено {page.total} из {page.size}</span>
-        <span title={page.commit??undefined}>{page.runner} · {page.commit?.slice(0,12)??"без Git"}</span>
+        <span>Найдено {total} из {size}</span>
+        {sources.map(({project,page})=><span key={project} title={page.commit??undefined}>
+          {page.runner} · {page.commit?.slice(0,12)??"без Git"}
+        </span>)}
       </div></SettingsFields>
       <div className="case-alerts">
-      {page.issues.length>0 && <details className="message"><summary>Не удалось разобрать наборы ({page.issues.length})</summary>{page.issues.join(", ")}</details>}
-      {!page.size && <p className="message">В этой ветке нет доступных наборов для исполнителя {page.runner}. Проверьте ветку и папку suites.</p>}
-      {page.size>0 && !page.total && <p className="message">Нет совпадений. Измените поиск или направление.</p>}
+        {sources.map(({project,page})=>page.issues.length>0&&<details className="message" key={project}>
+          <summary>{project} · Не удалось разобрать наборы ({page.issues.length})</summary>{page.issues.join(", ")}
+        </details>)}
+        {!size && <p className="message">Нет доступных наборов. Проверьте ветку и папку suites.</p>}
+        {size>0 && !total && <p className="message">Нет совпадений. Измените поиск или направление.</p>}
       </div>
-      {page.total>0 && <Explorer {...{page,project,me,pick,id}}/>}
-    </>}</Loaded>;
+      {total>0 && <Explorer {...{sources,me,pick}}/>}
+    </>;
+  }}</Loaded>;
 }
 
-function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;pick:Pick;id:string|null}) {
+function Explorer({sources,me,pick}:{sources:Source[];me:Me;pick:Pick}) {
   const [url]=useSearchParams();
+  const multi=sources.length>1;
+  const items=useMemo(()=>sources.flatMap(({project,page})=>page.items.map(i=>({
+    ...i,project,identity:i.id,id:scopedId(project,i.id)
+  }))),[sources]);
+  const byId=useMemo(()=>new Map(items.map(i=>[i.id,i])),[items]);
+  const duplicateIds=useMemo(()=>{
+    const seen=new Set<string>(), duplicates=new Set<string>();
+    for(const i of items){
+      if(seen.has(i.identity))duplicates.add(i.identity);
+      seen.add(i.identity);
+    }
+    return duplicates;
+  },[items]);
+  const sharedStands=sources[0].page.shared;
   const [expanded,expand]=useState(new Set<string>());
-  const [jobs,show]=useState<Marker[]>([]);
+  const [jobs,show]=useState<(Marker & {project:string})[]>([]);
   const [watch,view]=useState<number>();
   const [stale,warn]=useState(false);
   const [revision,refresh]=useState(0);
   const [screen,selectScreen]=useState("");
   const [screenSession,newSession]=useState(0);
-  const memory="test-targets/"+me.name+"/"+project;
-  const standMemory="test-stand/"+me.name+"/"+page.owner;
-  const [shared,share]=useState(()=>page.shared.length?restore(standMemory).stand||"":"");
-  const stand=page.shared.find(s=>s.name===shared);
-  const [saved,store]=useState(()=>restore(memory));
-  const targets:Destinations=Object.fromEntries(page.modules.map(m=>{
-    const options=m.options.filter(t=>stand?.envs.includes(t.key));
-    return [m.prefix,shared?(options.length===1?options[0]:undefined):m.options.find(t=>t.key===saved[m.prefix])];
-  }));
-  function save(next:Record<string,string>,name:string,opening=false){
+  const memory=(project:string)=>"test-targets/"+me.name+"/"+project;
+  const standMemory="test-stand/"+me.name+"/"+sources[0].page.owner;
+  const [shared,share]=useState(()=>sharedStands.length?restore(standMemory).stand||"":"");
+  const [saved,store]=useState(()=>Object.fromEntries(sources.map(s=>[s.project,restore(memory(s.project))])));
+  const [notice,say]=useState("");
+  const scopes=useMemo(()=>sources.map(({project,title,page})=>{
+    const stand=page.shared.find(s=>s.name===shared);
+    const targets:Destinations=Object.fromEntries(page.modules.map(m=>{
+      const options=m.options.filter(t=>stand?.envs.includes(t.key));
+      return [m.prefix,shared?(options.length===1?options[0]:undefined):m.options.find(t=>t.key===saved[project]?.[m.prefix])];
+    }));
+    const filters=new URLSearchParams({ref:page.ref,snapshot:page.snapshot});
+    if(Object.values(targets).some(Boolean)){
+      for(const m of page.modules)for(const t of m.options){
+        if(!targets[m.prefix]||targets[m.prefix]?.key===t.key)filters.append("env",t.key);
+      }
+    }
+    const targetKeys=JSON.stringify(Object.fromEntries(Object.entries(targets)
+      .filter(([,dest])=>dest).map(([prefix,dest])=>[prefix,dest!.key])));
+    const outcomesUrl=endpoint(project)+"/outcomes?"+params({ref:page.ref,snapshot:page.snapshot,targets:targetKeys});
+    const activityUrl=endpoint(project)+"/activity?"+filters;
+    return {project,title,page,targets,targetKeys,outcomesUrl,activityUrl};
+  }),[sources,saved,shared]);
+  function save(next:typeof saved,name:string,opening=false){
     store(next);
     share(name);
     try{
-      localStorage.setItem(memory,JSON.stringify(next));
-      if(page.shared.length)localStorage.setItem(standMemory,JSON.stringify({stand:name}));
+      for(const s of sources)localStorage.setItem(memory(s.project),JSON.stringify(next[s.project]));
+      if(sharedStands.length)localStorage.setItem(standMemory,JSON.stringify({stand:name}));
     }catch{/* Выбор действует до закрытия страницы. */}
     view(undefined);
     if(!opening){
@@ -276,45 +344,36 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
     }
     say("");
   }
-  function remember(prefix:string,key:string,opening=false){
-    const current=Object.fromEntries(page.modules.map(m=>[m.prefix,targets[m.prefix]?.key??""]));
-    save({...current,[prefix]:key},"",opening);
+  function remember(project:string,prefix:string,key:string,opening=false){
+    save({...saved,[project]:{...saved[project],[prefix]:key}},"",opening);
   }
-  const screens=page.screens.filter(s=>shared
-    ?s.environments.some(env=>stand?.envs.includes(env))
-    :!Object.values(targets).some(Boolean)||Object.values(targets).some(t=>t&&s.environments.includes(t.key)));
+  const screens=scopes.filter(s=>s.page.items.some(i=>i.kind==="Web"||i.kind==="E2E"))
+    .flatMap(({project,page,targets})=>page.screens.filter(s=>shared
+    ?s.environments.some(env=>page.shared.find(v=>v.name===shared)?.envs.includes(env))
+    :!Object.values(targets).some(Boolean)||Object.values(targets).some(t=>t&&s.environments.includes(t.key))
+  ).map(s=>({...s,project})));
   const chosen=screens.find(s=>s.url===screen)??screens[0];
   function chooseScreen(s:Screen){
-    const envs=page.modules.flatMap(m=>m.options.filter(t=>s.environments.includes(t.key)).map(t=>[m.prefix,t.key]));
-    if(!shared&&envs.length===1&&targets[envs[0][0]]?.key!==envs[0][1])remember(envs[0][0],envs[0][1],true);
+    const code=screens.find(x=>x.url===s.url)?.project;
+    const scope=scopes.find(v=>v.project===code)!;
+    const envs=scope.page.modules.flatMap(m=>m.options.filter(t=>s.environments.includes(t.key)).map(t=>[m.prefix,t.key]));
+    if(!shared&&envs.length===1&&scope.targets[envs[0][0]]?.key!==envs[0][1])remember(scope.project,envs[0][0],envs[0][1],true);
     selectScreen(s.url);
     say("");
   }
-  const envKey=JSON.stringify(Object.values(targets).map(t=>t?.key));
-  const filters=new URLSearchParams();
-  if(Object.values(targets).some(Boolean)){
-    for(const m of page.modules){
-      for(const t of m.options){
-        if(!targets[m.prefix]||targets[m.prefix]?.key===t.key)filters.append("env",t.key);
-      }
-    }
-  }
-  const envQuery=filters.toString();
-  const [notice,say]=useState("");
-  const selectedTargets=JSON.stringify(Object.fromEntries(Object.entries(targets)
-    .filter(([,dest])=>dest).map(([prefix,dest])=>[prefix,dest!.key])));
-  const outcomes=useOutcomes(endpoint(project)+"/outcomes?"+params({
-    ref:page.ref,snapshot:page.snapshot,targets:selectedTargets
-  }),jobs.filter(j=>j.score).map(j=>j.id).join(","));
+  const outcomes=useOutcomes(scopes,jobs.filter(j=>j.score).map(j=>j.id).join(","));
   const data=outcomes.data;
   const verdictQuery=url.get("verdict")||"";
   const verdicts=useMemo(()=>Object.keys(outcomeTypes).filter(k=>verdictQuery.split(",").includes(k)),[verdictQuery]);
-  const matches=useMemo(()=>!verdicts.length?page.items:!data?[]:page.items.filter(
+  const matches=useMemo(()=>!verdicts.length?items:!data?[]:items.filter(
     i=>verdicts.includes(data.latest[i.id]?.verdict??"none")
-  ),[page,data,verdicts]);
+  ),[items,data,verdicts]);
   const {nodes,root}=useMemo(()=>indexTree(matches),[matches]);
   const group=matches.length?nodes.get(url.get("node")||""):undefined;
-  const leaf=group?undefined:id?matches.find(i=>i.id===id)??(verdicts.length?matches[0]:undefined):matches[0];
+  const id=url.get("id"), source=url.get("source");
+  const overview=multi&&!id&&!group&&!url.get("kind")&&!url.get("q")&&!verdicts.length;
+  const leaf=group||overview?undefined:id?matches.find(i=>i.identity===id&&(!source||source===i.project))
+    ??(verdicts.length?matches[0]:undefined):matches[0];
   const path=group?.path??leaf?.tree??[];
   const selected=JSON.stringify(path);
   useEffect(()=>{
@@ -337,7 +396,8 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
     async function poll(){
       let delay=9000;
       try{
-        const rows=await getJson<Marker[]>(endpoint(project)+"/activity?"+params({ref:page.ref,snapshot:page.snapshot})+"&"+envQuery);
+        const rows=(await Promise.all(scopes.map(async s=>
+          (await getJson<Marker[]>(s.activityUrl)).map(j=>scopedJob(s.project,j))))).flat();
         if(!alive)return;
         if(rows.some(active))delay=1800;
         show(rows);warn(false);
@@ -346,25 +406,28 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
     }
     poll();
     return ()=>{alive=false;clearTimeout(timer)};
-  },[page,revision,envQuery]);
-  function queued(rows:Marker[]) {
-    show(old=>[...rows,...old.filter(x=>!rows.some(r=>r.id===x.id))]);
+  },[scopes,revision]);
+  function queued(s:Source,rows:Marker[]) {
+    show(old=>[...rows.map(j=>scopedJob(s.project,j)),...old.filter(x=>!rows.some(r=>r.id===x.id))]);
     refresh(v=>v+1);
-    if(page.runner==="pytest" && path[0]!=="API")view(rows[0].id);
+    if(s.page.runner==="pytest" && path[0]!=="API")view(rows[0].id);
   }
   const running=new Map<string,Marker>(), latest=new Map<string,Marker>();
-  const visible=jobs.filter(j=>!destination(targets,j.suite)||destination(targets,j.suite)?.key===j.env);
+  const visible=jobs.filter(j=>{
+    const dest=destination(scopes.find(s=>s.project===j.project)!.targets,j.suite);
+    return !dest||dest.key===j.env;
+  });
   for(const j of visible)for(const key of j.ids){
     if(active(j)&&(!running.has(key)||j.status==="running"))running.set(key,j);
     if(!latest.has(key))latest.set(key,j);
   }
   function choose(node:Folder){
     say("");
-    pick({node:node.key,id:""});
+    pick({node:node.key,id:"",source:""});
     expand(old=>new Set(old).add(node.key));
   }
   function locate(token:string){
-    const dest=page.bindings[token];
+    const dest=scopes.find(s=>s.project===chosen?.project)?.page.bindings[token];
     const node=dest && nodes.get(JSON.stringify(dest));
     if(node)choose(node);
     else say(dest?"Нет тестов для «"+dest.join(" › ")+"» в текущей выборке.":"Для элемента пока нет привязки.");
@@ -388,12 +451,12 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
           const j=running.get(i.id)||latest.get(i.id);
           const last=data?.latest[i.id], bugs=data?.bugs[i.id]??[];
           return <button key={i.id} className="case-choice" data-verdict={last?.verdict} aria-pressed={i===leaf} onClick={()=>{
-            say("");pick({id:i.id,node:""});
+            say("");pick({id:i.identity,source:multi?i.project:"",node:""});
             if(matchMedia("(max-width:810px)").matches)document.getElementById("case-detail")?.scrollIntoView();
           }}>
             <span className="case-leaf">
               {data&&<LastResult last={last}/>}
-              <span>{i.documented&&<span className="sub">{i.id} · </span>}<strong>{i.title}</strong></span>
+              <span>{duplicateIds.has(i.identity)&&<span className="sub">{i.project} · </span>}{i.documented&&<span className="sub">{i.identity} · </span>}<strong>{i.title}</strong></span>
               {!!bugs.length&&<span className="case-issue" title={bugs.map(b=>b.id+" · "+b.title).join("\n")}>Баги {bugs.length}</span>}
             </span>
             {j&&j.status!=="done"&&<span data-state={j.status} className="case-badge">{status[j.status]} №{j.id}</span>}
@@ -406,30 +469,36 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
   const shown=related.filter(active);
   const last=related.find(j=>!active(j));
   const current=jobs.find(j=>j.id===watch);
+  const selectedItems=[...ids].map(id=>byId.get(id)!);
+  const selectedScopes=scopes.flatMap(s=>{
+    const localIds=selectedItems.filter(i=>i.project===s.project).map(i=>i.identity);
+    return localIds.length?[{...s,localIds,me,queued:(rows:Marker[])=>queued(s,rows)}]:[];
+  });
+  const selectedScope=selectedScopes[0];
   return <>
     <SettingsFields>
       <div className="case-env">
-        {page.shared.length>0&&<label>Стенд проекта<select value={shared} onChange={e=>save({},e.target.value)}>
+        {sharedStands.length>0&&<label>Стенд проекта<select value={shared} onChange={e=>save(Object.fromEntries(sources.map(s=>[s.project,{}])),e.target.value)}>
           <option value="">По модулям</option>
-          {page.shared.map(s=><option key={s.name} value={s.name}>{s.title}{!s.envs.length?" · нет окружения":""}</option>)}
-          {shared&&!stand&&<option value={shared}>Стенд недоступен</option>}
+          {sharedStands.map(s=><option key={s.name} value={s.name}>{s.title}{!scopes.some(v=>v.page.shared.some(t=>t.name===s.name&&t.envs.length))?" · нет окружения":""}</option>)}
+          {shared&&!sharedStands.some(s=>s.name===shared)&&<option value={shared}>Стенд недоступен</option>}
         </select></label>}
-        {page.modules.map(m=><label data-module="" key={m.prefix}>Окружение · {m.name}
-          <select disabled={!!shared} value={targets[m.prefix]?.key??""} onChange={e=>remember(m.prefix,e.target.value)}>
+        {scopes.map(({project,page,targets})=>page.modules.map(m=><label data-module="" key={scopedId(project,m.prefix)}>Окружение · {m.name}
+          <select disabled={!!shared} value={targets[m.prefix]?.key??""} onChange={e=>remember(project,m.prefix,e.target.value)}>
             <option value="">Все окружения · просмотр</option>
             {m.options.map(t=><option key={t.key} value={t.key}>{t.name}</option>)}
           </select>
           {!m.options.length&&<span className="sub">Нет доступных окружений</span>}
           {shared&&!targets[m.prefix]&&<span className="sub">Нет однозначного окружения. Доступен просмотр истории.</span>}
-          {!shared&&saved[m.prefix]&&!targets[m.prefix]&&<span className="sub">Прежнее окружение недоступно. Уточните выбор.</span>}
-        </label>)}
+          {!shared&&saved[project]?.[m.prefix]&&!targets[m.prefix]&&<span className="sub">Прежнее окружение недоступно. Уточните выбор.</span>}
+        </label>))}
       </div>
     </SettingsFields>
     <div id="case-list">
       <div className="case-key sub">
         <span>Последний прогон каждого теста</span>
-        {data?<OutcomeFilter items={page.items} data={data} values={verdicts}
-          change={values=>pick({verdict:values.join(","),id:""})}/>:!outcomes.error&&"Загрузка…"}
+        {data?<OutcomeFilter items={items} data={data} values={verdicts}
+          change={values=>pick({verdict:values.join(","),id:"",source:""})}/>:!outcomes.error&&"Загрузка…"}
       </div>
       {outcomes.error&&<p role="alert">Не удалось обновить результаты и баги.</p>}
       <div className="case-scroll">{matches.length?branch(root):data?
@@ -447,12 +516,24 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
             <Link to={"/jobs/"+j.id}>Задание №{j.id}</Link> {status[j.status]} · {j.target} · тестов {j.ids.length}
             {j.score&&<span>Весь прогон · {j.score.passed} из {j.score.total} · с ошибками {j.score.failed}</span>}
             {j.run&&(j.score?<Link to={"/runs/"+j.run}>Прогон</Link>:<span>Ожидается импорт отчета</span>)}
-            {active(j)&&page.runner==="pytest"&&watch!==j.id&&<button onClick={()=>view(j.id)}>Смотреть</button>}
+            {active(j)&&scopes.find(s=>s.project===j.project)?.page.runner==="pytest"&&watch!==j.id&&<button onClick={()=>view(j.id)}>Смотреть</button>}
           </div>)}
         </div>
-        {group?<GroupView key={group.key+envKey+JSON.stringify(verdicts.length?group.ids:null)} filtered={!!verdicts.length} {...{page,project,me,queued,group,targets}}/>:
-          leaf?<CardView key={leaf.id} {...{me,page,project,queued,targets}} id={leaf.id} outcomes={data} finished={last&&String(last.id)+"/"+String(last.score?.total)}/>:
-          !matches.length?null:<p>Выбор отсутствует в текущей версии. Выберите группу или тест.</p>}
+        {overview?<div className="case-overview">
+          <h2>Все тесты · {root.ids.length}</h2>
+          {Array.from(root.children.values()).sort((a,b)=>a.name.localeCompare(b.name)).map(node=>
+            <button key={node.key} onClick={()=>choose(node)}>
+              <strong>{node.name}</strong><OutcomeBar ids={node.ids} data={data}/><span>{node.ids.length}</span>
+            </button>)}
+        </div>:group?selectedScopes.map(s=>
+          <div key={JSON.stringify([s.project,group.key,s.targetKeys,verdicts.length?s.localIds:null])}>
+            {multi&&<div className="sub">{s.title} · {s.page.runner} · {s.page.ref}</div>}
+            <GroupView {...s} group={{...group,ids:s.localIds}} filtered={!!verdicts.length}/>
+          </div>):
+          leaf&&selectedScope?<>
+            {multi&&<div className="sub">{selectedScope.title} · {selectedScope.page.runner} · {selectedScope.page.ref}</div>}
+            <CardView key={leaf.id} {...selectedScope} id={leaf.identity} outcomes={data} finished={last&&String(last.id)+"/"+String(last.score?.total)}/>
+          </>:!matches.length?null:<p>Выбор отсутствует в текущей версии. Выберите группу или тест.</p>}
       </section>
     </div>
   </>;
@@ -624,7 +705,7 @@ function CardView(ctx: Context & {id:string;finished?:string;outcomes?:Outcomes}
   }
   return <Loaded state={state}>{({item:c, history, more})=>{
     const current=tab||(history.length?"Результат":"Сценарий");
-    const bugs=ctx.outcomes?.bugs[c.id];
+    const bugs=ctx.outcomes?.bugs[scopedId(project,c.id)];
     const visits=history.filter(h=>!onlyFailures||["failed","error"].includes(h.verdict));
     return <div className="case-card">
       <button className="case-back secondary" onClick={()=>document.getElementById("case-list")?.scrollIntoView()}>К списку</button>

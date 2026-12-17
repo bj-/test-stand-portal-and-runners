@@ -76,6 +76,7 @@ main:has(.case-page) {max-width:none;padding-top:16px}
   .case-tools .segments {display:grid;grid-template-columns:repeat(3,1fr)}
   .case-fields {gap:7px}
   .case-tools .case-fields select {padding-inline:5px}
+  .case-fields:has(.case-ref + .case-ref)>.case-ref {align-content:end}
 }
 @container (max-width:315px) {
   .case-fields {grid-template-columns:minmax(0,1fr)}
@@ -209,3 +210,15 @@ main:has(.case-page) {max-width:none;padding-top:16px}
 .case-http {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px}
 .case-event small {color:var(--ink-2)}
 .case-event>span:last-child {min-width:0}
+
+.case-overview {display:grid;gap:8px}
+.case-overview button {
+  display:flex;align-items:center;gap:16px;
+  background:var(--bg);color:var(--ink);font:inherit;padding:12px 14px;
+  border:1px solid var(--line);border-radius:8px;cursor:pointer
+}
+.case-overview button:hover {border-color:var(--accent)}
+.case-overview strong {flex:1;text-align:left}
+.case-overview .case-bar {flex-basis:36%}
+.case-overview button>span:last-child {min-width:4ch;text-align:right;font-variant-numeric:tabular-nums}
+.case-fields:has(>.case-ref + .case-ref) .case-env label:not([data-module]) + label:last-child {grid-column:auto}
