@@ -415,13 +415,20 @@ def tree(code: str, ref: str = "main", q: str = Query("", max_length=300), kind:
             "id", "kind", "title", "version", "documented", "tree")}))
     screens = []
     for stand in project.stands:
+        if not bindings:
+            break
         for link in stand.links:
             url = link["url"]
             parts = urlsplit(url)
             if (parts.scheme in ("http", "https") and parts.hostname and not parts.username
                     and not parts.query and not parts.fragment and parts.path == "/__portal_picker"):
                 screens.append(dict(name=stand.title, url=url, environments=stand.environments))
-    return dict(**info, snapshot=key, ref=ref, total=len(items), items=items, screens=screens, modules=modules)
+    owner = _project(session, project.owner) if project.owner else project
+    shared = [dict(name=s.name, title=s.title,
+                   envs=next((v.environments for v in project.stands if v.name == s.name), []))
+              for s in owner.stands if s.source == "yaml"] if owner.profiles else []
+    return dict(**info, snapshot=key, ref=ref, total=len(items), items=items, screens=screens,
+                modules=modules, owner=owner.code, shared=shared)
 
 
 class Group(BaseModel):

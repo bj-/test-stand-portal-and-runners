@@ -193,8 +193,10 @@ def lock_key(project: ProjectConfig | None, job: Job) -> str:
     """Что занимает задача: стенд целиком. Прогон занимает стенд своего окружения, без стенда - само окружение."""
     if job.kind in {"stand", "stand-build", "stand-delete", "stand-control"} or (job.kind == "run" and (job.spec or {}).get("stand_target")):
         return f"{job.project}:stand:{job.target}"
-    stand = project.stand_of(job.target) if project else None
-    return f"{job.project}:stand:{stand}" if stand else f"{job.project}:env:{job.target}"
+    view = project.profiles.get(job.project, project) if project else None
+    stand = view.stand_of(job.target) if view else None
+    owner = view.owner if view and view.owner else job.project
+    return f"{owner}:stand:{stand}" if stand else f"{job.project}:env:{job.target}"
 
 
 def locks(job: Job) -> bool:
@@ -214,7 +216,7 @@ def deleting_stands(session: Session, project: str) -> set[str]:
 def _busy(session: Session, project: ProjectConfig, stand: StandConfig, *, include_waiting=False) -> bool:
     key = f"{project.code}:stand:{stand.name}"
     states = ("queued", "running") if include_waiting else ("running",)
-    running = session.scalars(select(Job).where(Job.project == project.code, Job.status.in_(states)))
+    running = session.scalars(select(Job).where(Job.project.in_(project.history_codes), Job.status.in_(states)))
     return any(locks(job) and lock_key(project, job) == key for job in running)
 
 
@@ -362,6 +364,8 @@ def stands(code: str, principal: Principal = Depends(require_read(*READERS)), se
     from .jobs import queue_reasons
 
     project = _project(session, code, observe_revisions=True)
+    if project.owner:
+        return []
     deleting = deleting_stands(session, code)
     histories = {stand.name: _stand_jobs(session, code, stand) for stand in project.stands}
     reasons = queue_reasons(session, [job for history in histories.values() for job in history])
@@ -371,6 +375,12 @@ def stands(code: str, principal: Principal = Depends(require_read(*READERS)), se
 
         info = _info(stand)
         runs = _runs(session, code, stand)
+        environments = list(stand.environments)
+        for profile in project.profiles.values():
+            binding = next((s for s in profile.stands if s.name == stand.name), None)
+            if binding:
+                environments.extend(env for env in binding.environments if env not in environments)
+                runs.extend(_runs(session, profile.code, binding))
         managed = stand.source == "database"
         state = stand.state if managed else legacy_state(stand)
         kind = "stand-control" if managed else "stand"
@@ -389,12 +399,13 @@ def stands(code: str, principal: Principal = Depends(require_read(*READERS)), se
             expires=stand.expires,
             can_run=principal.permits(RUN_CREATE) and stand.name not in deleting
             and state not in ("stopped", "paused") and not power_pending
-            and (project.can_run_stand(stand) or bool(project.legacy_run_environments(stand))),
+            and (project.can_run_stand(stand) or bool(project.legacy_run_environments(stand))
+                 or any(s.name == stand.name for v in project.profiles.values() for s in v.stands)),
             description=stand.description,
             problem=stand.problem,
             seed_info=stand.seed_info if principal.permits(DATA_READ) else "",
             can_view_test_data=principal.permits(DATA_READ),
-            environments=stand.environments,
+            environments=environments,
             links=[LinkOut(**link) for link in stand.links],
             access=_access(stand, principal.role),
             info=info,

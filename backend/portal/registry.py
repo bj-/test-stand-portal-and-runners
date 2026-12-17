@@ -46,7 +46,7 @@ class RegistryError(ValueError):
 class ProjectRegistry:
     projects: dict[str, ProjectConfig]
     errors: dict[str, str]
-    summaries: list[dict[str, str]]
+    summaries: list[dict]
 
     def get(self, code: str) -> ProjectConfig:
         if code in self.errors:
@@ -249,6 +249,81 @@ def load_registry(session: Session, path: str | Path | None = None, *, revision_
             raise RegistryError("registry: database_unavailable") from None
 
 
+def _profiles(projects, errors, summaries, items, db, instances, file):
+    """Один проект для человека. Код профиля остается ключом репозитория, заданий и истории."""
+    owners = {}
+    for code, item in items.items():
+        if not isinstance(item, dict) or not isinstance(item.get("test_profiles"), dict):
+            continue
+        for key in item["test_profiles"]:
+            owners.setdefault(key, set()).add(code)
+    hidden = set()
+    for summary in summaries:
+        code = summary["code"]
+        raw = items.get(code)
+        if code not in projects or not isinstance(raw, dict) or "test_profiles" not in raw:
+            continue
+        primary = projects[code]
+        try:
+            views = {}
+            if not isinstance(raw["test_profiles"], dict):
+                raise ValueError()
+            for key, data in raw["test_profiles"].items():
+                if (not _valid_code(key) or key in items or len(owners[key]) != 1
+                        or key in instances or key in db and db[key].configuration is not None
+                        or not isinstance(data, dict) or set(data) - {
+                            "title", "tests", "tests_url", "results", "results_url", "runner", "capability",
+                            "stand_environments", "case_sections", "case_targets", "directions"}):
+                    raise ValueError()
+                view = _project(key, data, file)
+                mapping = data["stand_environments"]
+                if (view.runner not in ("newman", "pytest") or not view.tests or not mapping
+                        or not isinstance(mapping, dict) or not view.title):
+                    raise ValueError()
+                stands = []
+                allowed = []
+                for name, values in mapping.items():
+                    stand = next((s for s in primary.stands if s.name == name and s.source == "yaml"), None)
+                    envs = _environments(values)
+                    if not stand or not envs:
+                        raise ValueError()
+                    allowed.extend(envs)
+                    # Только привязка прогона. Управление, секреты и команды остаются у владельца.
+                    stands.append(StandConfig(name, stand.title, environments=envs, links=stand.links,
+                                              power_state_file=stand.power_state_file))
+                view = replace(view, owner=code, stands=stands, environments=allowed)
+                views[key] = _merge_stands(view, [])
+
+            def describe(view, title, directions):
+                if (not isinstance(title, str) or not title.strip() or not isinstance(directions, list)
+                        or any(k not in ("Web", "API", "E2E", "Mobile", "Other") for k in directions)):
+                    raise ValueError()
+                return dict(code=view.code, title=title, runner=view.runner, directions=directions,
+                            stands=[dict(name=s.name, title=s.title, environments=envs) for s in view.stands
+                                    if (envs := view.legacy_run_environments(s))])
+
+            profiles = [describe(primary, raw.get("profile_title", primary.runner), raw.get("directions", []))]
+            profiles.extend(describe(v, v.title, raw["test_profiles"][key].get("directions", []))
+                            for key, v in views.items())
+            projects[code] = replace(primary, profiles=views)
+            projects.update(views)
+            hidden.update(views)
+            summary["profiles"] = profiles
+        except (AttributeError, TypeError, ValueError, KeyError, OSError):
+            projects.pop(code, None)
+            errors[code] = f"Проект {code}: проверьте исполнителей и привязки к стендам"
+    return [item for item in summaries if item["code"] not in hidden]
+
+
+def history_codes(session, code):
+    """Код владельца включает все профили. Прямой запрос по старому коду остается точным."""
+    try:
+        project = load_registry(session).projects.get(code)
+    except RegistryError:
+        project = None
+    return project.history_codes if project else (code,)
+
+
 def _registry(file: Path, yaml_projects: dict, db_projects: dict, instances: dict, builds=None, template_titles=None,
               failed_results=None, repository_sources=None, revision_project=None) -> ProjectRegistry:
     projects = {}
@@ -284,4 +359,5 @@ def _registry(file: Path, yaml_projects: dict, db_projects: dict, instances: dic
             errors[code] = f"Проект {code}: {exc}"
         except (TypeError, ValueError, KeyError, AttributeError, OSError):
             errors[code] = f"Проект {code}: {_error('invalid_configuration')}"
+    summaries = _profiles(projects, errors, summaries, yaml_projects, db_projects, instances, file)
     return ProjectRegistry(projects, errors, summaries)

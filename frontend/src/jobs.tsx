@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { getJson, permits, sendJson, type Catalog, type TestCatalog, type Job, type JobDetail, type JobBatch, type JobListItem, type JobProjectFilter, type JobStandFilter, type Me, type Project } from "./api";
+import { projectOwner, getJson, permits, sendJson, type Catalog, type TestCatalog, type Job, type JobDetail, type JobBatch, type JobListItem, type JobProjectFilter, type JobStandFilter, type Me, type Project } from "./api";
 import { Loaded, formatDate, useLoad } from "./common";
 import { ConfirmDialog } from "./confirm";
 import { TestTree } from "./test-tree";
@@ -82,15 +82,24 @@ export function StartPage({ canDestroy }: { canDestroy: boolean }) {
   const projects = useLoad(() => getJson<Project[]>("/api/projects"), []);
   const [project, setProject] = useState({ query, code: requestedProject });
   const code = (project.query === query ? project.code : requestedProject) || projects.data?.[0]?.code || "";
+  const owner=projectOwner(projects.data??[],code);
+  const fromProject=owner?.code===(projectOwner(projects.data??[],requestedProject)?.code??requestedProject);
+  function chooseCode(nextCode:string){
+    setProject({query,code:nextCode});
+    setTarget({key:"",value:""});
+    setSuites([]);setSelected({});setSearch("");
+    setForm({...form,ref:"",destructive:false});
+  }
   // useLoad сохраняет предыдущие данные до запуска эффекта: проверяем их проект.
   const catalogLoad = useLoad(async () => ({ code, data: code ? await getJson<Catalog>(`/api/projects/${encodeURIComponent(code)}/catalog`) : null }), [code]);
   const catalog = { ...catalogLoad, data: catalogLoad.data?.code === code ? catalogLoad.data : null };
   const data = catalog.data?.data;
   const targetKey = JSON.stringify([code, query]);
   const [target, setTarget] = useState<{ key: string; value: string; message?: string }>({ key: "", value: "" });
-  const legacyStandEnvs = code === requestedProject && requestedLegacy !== null && data?.legacy_stands
+  const legacyStandEnvs = fromProject && requestedLegacy !== null && data?.legacy_stands
     && Object.hasOwn(data.legacy_stands, requestedLegacy) ? data.legacy_stands[requestedLegacy] : undefined;
-  const legacyEnvironments = legacyStandEnvs ?? data?.legacy_environments ?? data?.environments ?? [];
+  const legacyEnvironments = legacyStandEnvs ?? (fromProject&&owner?.profiles&&requestedLegacy ? [] :
+    data?.legacy_environments ?? data?.environments ?? []);
   const runStands = legacyStandEnvs ? [] : data?.run_stands ?? [];
   const legacyValue = (env: string) => JSON.stringify(["legacy", env]);
   const managedValue = (stand: string, binding: string) => JSON.stringify(["managed", stand, binding]);
@@ -98,7 +107,7 @@ export function StartPage({ canDestroy }: { canDestroy: boolean }) {
   const selectedStand = runStands.find((stand) => stand.bindings.some((binding) => managedValue(stand.id, binding.id) === targetValue));
   const selectedBinding = selectedStand?.bindings.find((binding) => managedValue(selectedStand.id, binding.id) === targetValue);
   const selectedEnv = legacyEnvironments.find((env) => legacyValue(env) === targetValue);
-  const validTarget = !!data && (!!selectedBinding || selectedEnv !== undefined);
+  const validTarget = !!data && !(fromProject && requestedLegacy && !legacyStandEnvs && owner?.profiles) && (!!selectedBinding || selectedEnv !== undefined);
   useEffect(() => {
     if (!data || target.key === targetKey) return;
     const stand = code === requestedProject && requestedStand !== null ? data.run_stands?.find((item) => item.id === requestedStand) : undefined;
@@ -106,7 +115,7 @@ export function StartPage({ canDestroy }: { canDestroy: boolean }) {
     setTarget({ key: targetKey, value: stand && binding ? managedValue(stand.id, binding.id)
         : legacyStandEnvs?.length === 1 ? legacyValue(legacyStandEnvs[0]) : "",
       ...(legacyStandEnvs && legacyStandEnvs.length > 1 ? { message: "Выберите окружение этого стенда." }
-        : code === requestedProject && ((requestedStand !== null && !binding) || (requestedLegacy !== null && !legacyStandEnvs))
+        : fromProject && ((requestedStand !== null && !binding) || (requestedLegacy !== null && !legacyStandEnvs))
           ? { message: "Стенд из ссылки недоступен для запуска. Выберите окружение или стенд вручную." } : {}) });
   }, [data, target.key, targetKey, code, requestedProject, requestedStand, requestedLegacy, legacyStandEnvs]);
   const [form, setForm] = useState({ ref: "", tags: "", groups: "", destructive: false });
@@ -116,16 +125,20 @@ export function StartPage({ canDestroy }: { canDestroy: boolean }) {
     setBranches({ code });
     setForm((previous) => ({ ...previous, ref: "" }));
     if (code) {
-      getJson<string[]>(`/api/projects/${encodeURIComponent(code)}/catalog/branches`)
-        .then((data) => {
+      Promise.all([
+        getJson<string[]>(`/api/projects/${encodeURIComponent(code)}/catalog/branches`),
+        owner?.profiles && code!==owner.code ?
+          getJson<{current:string|null}>(`/api/projects/${encodeURIComponent(code)}/cases/branches`).catch(()=>null) : null
+      ])
+        .then(([data,defaults]) => {
           if (!alive) return;
           setBranches({ code, data });
-          setForm((previous) => ({ ...previous, ref: data.includes("main") ? "main" : "" }));
+          setForm((previous) => ({ ...previous, ref: defaults?.current??(data.includes("main") ? "main" : "") }));
         })
         .catch((e: Error) => { if (alive) setBranches({ code, error: e.message }); });
     }
     return () => { alive = false; };
-  }, [code]);
+  }, [code,owner]);
   const currentBranches = branches.code === code ? branches.data : undefined;
   const branchesError = branches.code === code ? branches.error : undefined;
   const [suites, setSuites] = useState<string[]>([]);
@@ -177,7 +190,7 @@ export function StartPage({ canDestroy }: { canDestroy: boolean }) {
     if (blocked) return;
     setError(null); setSubmitting(true);
     const entries = suites.map((suite) => ({ suite, ...(mode === "exact" ? { test_ids: selected[suite], tests_commit: currentCatalog?.[suite]?.commit } : mode === "filter" ? { tests: filterDraft.split(/\r?\n/).map((x) => x.trim()).filter(Boolean) } : {}) }));
-    const common = { project: code, env: selectedBinding?.id ?? selectedEnv!, ...(selectedStand ? { stand_id: selectedStand.id } : {}), ref: form.ref, tags: words(form.tags), groups: words(form.groups), destructive: form.destructive };
+    const common = { project: owner?.code??code, ...(owner?.profiles?{profile:code}:{}), env: selectedBinding?.id ?? selectedEnv!, ...(selectedStand ? { stand_id: selectedStand.id } : {}), ref: form.ref, tags: words(form.tags), groups: words(form.groups), destructive: form.destructive };
     const request = entries.length === 1
       ? sendJson<Job>("/api/jobs", "POST", { ...common, ...entries[0] }).then((job) => navigate(`/jobs/${job.id}`))
       : sendJson<JobBatch>("/api/job-batches", "POST", { ...common, suites: entries }).then((batch) => navigate(`/batches/${batch.id}`));
@@ -185,7 +198,16 @@ export function StartPage({ canDestroy }: { canDestroy: boolean }) {
   };
   return <>
     <header className="page-head"><h1>Запуск прогона</h1><Link to={`/tests?project=${encodeURIComponent(code)}`}>Каталог тестов</Link></header>
-    {(projects.data?.length ?? 0) > 0 && <label>Проект<select value={code} onChange={(e) => { const nextCode = e.target.value; setProject({ query, code: nextCode }); setTarget({ key: JSON.stringify([nextCode, query]), value: "" }); setSuites([]); setSelected({}); setSearch(""); setForm({ ...form, ref: "", destructive: false }); }}>{!projects.data?.some((p) => p.code === code) && <option value={code}>Проект из ссылки недоступен</option>}{projects.data?.map((p) => <option key={p.code} value={p.code}>{p.title}</option>)}</select></label>}
+    {!!projects.data?.length&&<label>Проект<select value={owner?.code??code} onChange={e=>chooseCode(e.target.value)}>
+      {!owner&&<option value={code}>Проект из ссылки недоступен</option>}
+      {projects.data.map(p=><option key={p.code} value={p.code}>{p.title}</option>)}
+    </select></label>}
+    {owner?.profiles&&<label>Исполнитель тестов<select value={code} onChange={e=>chooseCode(e.target.value)}>
+      {owner.profiles.map(p=><option key={p.code} value={p.code}
+        disabled={!!(fromProject && requestedLegacy && !p.stands.some(s=>s.name===requestedLegacy))}>
+        {p.title} · {p.runner}
+      </option>)}
+    </select></label>}
     <Loaded state={catalog}>{({ data }) => !data ? <p className="message">Проектов нет</p> : <form className="card form" onSubmit={submit}>
       <fieldset className="test-picker"><legend>Наборы (выбрано {suites.length} из 20)</legend>
         <p className="sub">Каждый набор запускается отдельной задачей с собственным отчётом. Общий тест в двух наборах выполнится дважды.</p>

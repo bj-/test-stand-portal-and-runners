@@ -319,7 +319,7 @@ def create_project(body: ProjectIn, principal: Principal = Depends(admins), sess
     _mutation_lock(session)
     try:
         registry = load_registry(session)
-        if any(item["code"] == body.code for item in registry.summaries) or session.get(Project, body.code):
+        if body.code in registry.projects or body.code in registry.errors or session.get(Project, body.code):
             raise HTTPException(409, "проект уже существует")
         session.add(row)
         session.flush()

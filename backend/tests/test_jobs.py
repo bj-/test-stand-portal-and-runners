@@ -1052,3 +1052,91 @@ def test_catalog_execution_and_filtered_group(web, session, installation):
     record.results[0].groups = ["sg-restricted"]
     session.commit()
     assert client.get(url+"/execution",params=params).status_code == 404
+
+
+def multi_profile(folder):
+    file = folder / "projects.yaml"
+    config = yaml.safe_load(file.read_text(encoding="utf8"))
+    root = config["projects"]["ACME"]
+    stand = root["stands"]["dev"]
+    stand["power_state_file"] = str(folder / "power.json")
+    stand["commands"].update(stop="./stand.sh stop", pause="./stand.sh pause")
+    root.update(profile_title="API", directions=["API"], test_profiles={"ACME-WEB": dict(
+        title="Web", tests="mobile", results="results-web", runner="pytest", capability="ui-test",
+        tests_url="https://git/web.git", results_url="https://git/results-web.git",
+        directions=["Web","E2E"], stand_environments={"dev":["browser"]})})
+    file.write_text(yaml.safe_dump(config), encoding="utf8")
+    return config
+
+
+def test_profiles_share_one_stand_and_keep_old_jobs(web, session, installation):
+    from portal.registry import load_registry
+    from portal.stands import lock_key
+    multi_profile(installation)
+    session.add(Project(code="ACME-WEB",title="Previously separate"))
+    session.flush()
+    session.add(Run(id="ACME-WEB-20260101-114500-demo",project="ACME-WEB",suite="android",path="runs/old",
+                    source_hash="abc",stand_name="browser",started=datetime(2026,1,1,11,45)))
+    session.commit()
+    client = user(web, session, "qa", "tester")
+    def power(state):
+        (installation/"power.json").write_text(json.dumps(dict(state=state,observed_at=datetime.now(UTC).isoformat())))
+    def browser_claim():
+        return worker.post("/api/agent/claim",json={"capabilities":["ui-test"]})
+    setup = {x["code"]:x for x in client.get("/api/projects").json()}
+    assert set(setup)=={"ACME","MOB"}
+    assert [v["runner"] for v in setup["ACME"]["profiles"]] == ["newman","pytest"]
+    assert client.get("/api/projects/ACME-WEB/stands").json()==[]
+    power("stopped")
+    payload=run_request(profile="ACME-WEB",env="browser",suite="suites/android.yaml")
+    assert client.post("/api/jobs",json=payload).status_code==409
+    power("ready")
+    for bad in [dict(profile="MOB"),dict(env="dev"),dict(profile="ACME")]:
+        assert client.post("/api/jobs",json=dict(payload,**bad)).status_code==422
+    run=client.post("/api/jobs",json=payload)
+    assert run.status_code==201, run.text
+    profile_job=session.get(Job,run.json()["id"])
+    assert profile_job.spec["project"]=="ACME-WEB" and profile_job.spec["stand"]=="dev"
+    assert profile_job.spec["runner"]=="pytest" and profile_job.spec["tests_url"]=="https://git/web.git"
+    api=agent(web,session,"api-agent")
+    worker=agent(web,session,"web-agent")
+    assert claim(api) is None
+    assert browser_claim().json()["id"]==profile_job.id
+    assert client.post("/api/projects/ACME/stands/dev/stop",json={"confirm":True}).status_code==409
+    card=dev_stand(client)
+    assert card["busy"] and card["environments"]==["dev","browser"] and card["runs"][0]["env"]=="browser"
+    assert client.get("/api/runs?project=ACME").json()["total"]==1
+    other=client.post("/api/jobs",json=run_request()).json()
+    assert claim(api) is None
+    assert client.get("/api/jobs?project=ACME&stand=dev").json()["total"]==2
+    assert "ACME-WEB" not in {p["code"] for p in client.get("/api/jobs/filters").json()}
+    finish(worker,run.json())
+    assert claim(api)["id"]==other["id"]
+    finish(api,other)
+    assert not dev_stand(client)["busy"]
+    registry=load_registry(session)
+    assert lock_key(registry.get("ACME-WEB"),profile_job)=="ACME:stand:dev"
+    assert client.post("/api/projects/ACME/stands/dev/pause",json={}).status_code==201
+    assert client.post("/api/jobs",json=payload).status_code==409
+    assert client.post("/api/jobs",json={k:v for k,v in dict(payload,project="ACME-WEB").items() if k!="profile"}).status_code==409
+
+
+@pytest.mark.parametrize("case", ["collision","missing","ambiguous","override","unknown"])
+def test_invalid_profile_cannot_replace_another_project(session, installation, case):
+    from portal.registry import load_registry
+    config=multi_profile(installation)
+    profiles=config["projects"]["ACME"]["test_profiles"]
+    data=profiles["ACME-WEB"]
+    if case=="collision":
+        profiles["MOB"]=profiles.pop("ACME-WEB")
+    elif case=="missing":
+        data["stand_environments"]={"other":["browser"]}
+    elif case=="ambiguous":
+        data["stand_environments"]["dev"]=["browser","browser"]
+    elif case=="override":
+        data["stands"]={"dev":{}}
+    else:
+        data["runner"]="missing"
+    (installation/"projects.yaml").write_text(yaml.safe_dump(config))
+    registry=load_registry(session)
+    assert "ACME" in registry.errors and set(registry.projects)=={"MOB"}

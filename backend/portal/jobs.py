@@ -18,7 +18,7 @@ from .config import ProjectConfig, StandConfig, artifacts_dir
 from .db import get_session
 from .models import ApiToken, Job, JobLog, Project, StandBuild, StandInstance
 from .permissions import JOB_CANCEL_ANY, JOB_CANCEL_OWN, RUN_CREATE, RUN_DESTRUCTIVE
-from .registry import RegistryError, load_registry
+from .registry import RegistryError, history_codes, load_registry
 from .stand_contract import DATA_CAPABILITY, INPUTS_CAPABILITY, LIVENESS_CAPABILITY, LIVENESS_STAGE
 from .stand_power_state import (LEGACY_POWER_CAPABILITY, PAUSE_ACTIONS, PAUSE_CAPABILITY, POWER_ACTIONS,
                                 POWER_CAPABILITY, POWER_FROM, POWER_UPGRADE_REQUIRED, latest_power_job, legacy_state)
@@ -86,6 +86,7 @@ class CatalogOut(BaseModel):
 
 class RunOptions(BaseModel):
     project: str
+    profile: str | None = None
     env: str
     stand_id: str | None = Field(default=None, min_length=1, max_length=128)
     ref: str = "main"
@@ -396,11 +397,17 @@ def _run_target(session: Session, project: ProjectConfig, data: RunOptions) -> t
 
     _mutation_lock(session)
     _claim_lock(session)
-    project = _project(session, project.code)
+    current = _project(session, project.code)
+    if (current.owner != project.owner or current.runner != project.runner
+            or current.run_capability != project.run_capability
+            or data.stand_id is None and (data.env not in current.environments
+                                        or current.stand_of(data.env) != project.stand_of(data.env))):
+        raise HTTPException(409, "Настройки исполнителя изменились. Обновите выбор.")
+    project = current
     if data.stand_id is None:
         legacy = next((stand for stand in project.stands if data.env in stand.environments), None)
         if legacy is not None and legacy.power_state_file:
-            power = latest_power_job(session, project.code, legacy.name, "stand")
+            power = latest_power_job(session, project.owner or project.code, legacy.name, "stand")
             if legacy_state(legacy) in ("paused", "stopped") or power and power.status in ("queued", "running"):
                 raise HTTPException(409, "запуск прогона недоступен в текущем состоянии стенда")
         return project, None
@@ -414,9 +421,18 @@ def _run_target(session: Session, project: ProjectConfig, data: RunOptions) -> t
     return project, stand
 
 
+def _run_profile(session, data):
+    project = _project(session, data.project)
+    if not data.profile or data.profile == project.code:
+        return project
+    if data.profile not in project.profiles:
+        raise HTTPException(422, "Исполнитель не подключен к проекту.")
+    return project.profiles[data.profile]
+
+
 @router.post("/jobs", response_model=JobOut, status_code=201)
 def create_job(data: JobIn, principal: Principal = Depends(runners), session: Session = Depends(get_session)):
-    project = _project(session, data.project)
+    project = _run_profile(session, data)
     tests = validate_run(project, data, principal)
     project, stand = _run_target(session, project, data)
 
@@ -447,7 +463,7 @@ def _batch_out(batch_id: str, members: list[Job], reasons: dict[int, str] | None
 
 @router.post("/job-batches", response_model=JobBatchOut, status_code=201)
 def create_job_batch(data: JobBatchIn, principal: Principal = Depends(runners), session: Session = Depends(get_session)):
-    project = _project(session, data.project)
+    project = _run_profile(session, data)
     options = data.model_dump(exclude={"suites"})
     selections = [JobIn(**options, **suite.model_dump()) for suite in data.suites]
     # Валидация ВСЕГО пакета завершается до первого add/flush; commit общий для всех задач.
@@ -496,6 +512,7 @@ def queue_run(session: Session, project: ProjectConfig, suite: str, env: str, re
         cancel_requested=False,
         spec={
             "project": project.code,
+            **({"owner": project.owner} if project.owner else {}),
             "stand": stand.name if stand else project.stand_of(env),
             "tests_url": project.tests_url,
             "results_url": project.results_url,
@@ -549,7 +566,7 @@ def jobs(project: str | None = None, stand: str | None = None, kind: str | None 
          session: Session = Depends(get_session)):
     filters = []
     if project:
-        filters.append(Job.project == project)
+        filters.append(Job.project.in_(history_codes(session, project)))
     if stand:
         filters.append(JOB_STAND == stand)
     if kind:
@@ -567,8 +584,10 @@ def jobs(project: str | None = None, stand: str | None = None, kind: str | None 
 @router.get("/jobs/filters", response_model=list[JobProjectFilter], dependencies=[people])
 def job_filters(session: Session = Depends(get_session)):
     """Имена из каталога и истории. Действующие стенды доступны даже без задач."""
+    owners = {}
     try:
         registry = load_registry(session)
+        owners = {k:v.owner for k,v in registry.projects.items() if v.owner}
         projects = {item["code"]: item["title"] for item in registry.summaries}
         stands = {code: {stand.name: JobStandFilter(id=stand.name, title=stand.title) for stand in project.stands}
                   for code, project in registry.projects.items()}
@@ -580,6 +599,7 @@ def job_filters(session: Session = Depends(get_session)):
         StandInstance, (StandInstance.project == history.c.project) & (StandInstance.id == history.c.stand),
     ).where(history.c.stand.is_not(None), history.c.stand != "")
     for code, stand_id, title in session.execute(query):
+        code = owners.get(code, code)
         projects.setdefault(code, code)
         stands.setdefault(code, {}).setdefault(
             stand_id, JobStandFilter(id=stand_id, title=title or stand_id, historical=True),

@@ -66,6 +66,13 @@ class ProjectConfig:
     case_targets: dict[str, dict[str, str]] = field(default_factory=dict)
     case_sections: dict[str, list[str]] = field(default_factory=dict)
 
+    owner: str = ""
+    profiles: dict[str, "ProjectConfig"] = field(default_factory=dict)
+
+    @property
+    def history_codes(self):
+        return (self.code, *self.profiles)
+
     @property
     def run_capability(self) -> str:
         return self.capability or self.runner

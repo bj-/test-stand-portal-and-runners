@@ -25,7 +25,7 @@ from .live_steps import router as live_steps_router
 from .project_summaries import router as project_summaries_router
 from .infrastructure import router as infrastructure_router
 from .scheduler import router as scheduler_router
-from .registry import RegistryError, load_registry
+from .registry import RegistryError, history_codes, load_registry
 from .version_info import get_version_info
 
 
@@ -69,6 +69,7 @@ class ProjectOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     code: str
     title: str
+    profiles: list[dict] | None = None
 
 
 class RunOut(BaseModel):
@@ -240,7 +241,10 @@ def openapi() -> dict:
 @api.post("/sync", dependencies=[Depends(require_permission(RESULT_SYNC))])
 def sync(project: str | None = None, session: Session = Depends(get_session)) -> dict:
     registry = load_registry(session)
-    selected = [stands._project(session, project)] if project else registry.projects.values()
+    selected = registry.projects.values()
+    if project:
+        owner = stands._project(session, project)
+        selected = [owner, *owner.profiles.values()]
     result = {code: {"error": error} for code, error in registry.errors.items()} if not project else {}
     for item in selected:
         if item.results is None:
@@ -250,7 +254,7 @@ def sync(project: str | None = None, session: Session = Depends(get_session)) ->
     return result
 
 
-@api.get("/projects", response_model=list[ProjectOut])
+@api.get("/projects", response_model=list[ProjectOut], response_model_exclude_none=True)
 def projects(session: Session = Depends(get_session)):
     return load_registry(session).summaries
 
@@ -266,7 +270,7 @@ def runs(
 ):
     query = select(Run)
     if project:
-        query = query.where(Run.project == project)
+        query = query.where(Run.project.in_(history_codes(session, project)))
     if suite:
         query = query.where(Run.suite == suite)
     if stand:
@@ -334,7 +338,7 @@ def bugs(
 ):
     query = select(Bug)
     if project:
-        query = query.where(Bug.project == project)
+        query = query.where(Bug.project.in_(history_codes(session, project)))
     if severity:
         query = query.where(Bug.severity == severity)
     if status:
@@ -360,15 +364,17 @@ def bug_detail(bug_id: str, session: Session = Depends(get_session)):
 @api.get("/stats", response_model=Stats)
 def stats(project: str | None = None, last: int = Query(30, ge=2, le=200), session: Session = Depends(get_session)):
     query = _main_stands(select(Run))
+    codes = history_codes(session, project) if project else ()
     if project:
-        query = query.where(Run.project == project)
+        query = query.where(Run.project.in_(codes))
     recent = session.scalars(query.order_by(Run.started.desc().nulls_last()).limit(last)).all()
     recent.reverse()
 
     history: dict[str, list[str]] = defaultdict(list)
     for run in recent:
         for result in run.results:
-            history[result.path].append(result.verdict)
+            key = f"{run.project} / {result.path}" if len(codes) > 1 else result.path
+            history[key].append(result.verdict)
 
     def failing(path: str, verdicts: list[str]) -> FailingTest:
         return FailingTest(path=path, failed=verdicts.count("failed"), runs=len(verdicts))
@@ -383,7 +389,7 @@ def stats(project: str | None = None, last: int = Query(30, ge=2, le=200), sessi
 
     bug_query = select(Bug)
     if project:
-        bug_query = bug_query.where(Bug.project == project)
+        bug_query = bug_query.where(Bug.project.in_(codes))
     all_bugs = session.scalars(bug_query).all()
     passed = sum(r.passed for r in recent)
     executed = sum(r.passed + r.failed + r.errors for r in recent)

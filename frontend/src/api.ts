@@ -78,7 +78,15 @@ export type Stats = {
   unstable: FailingTest[];
 };
 
-export type Project = { code: string; title: string };
+export type TestProfile = {
+  code:string; title:string; runner:string; directions:string[];
+  stands:{name:string; title:string; environments:string[]}[];
+};
+export type Project = { code: string; title: string; profiles?: TestProfile[] };
+
+export function projectOwner(projects:Project[], code:string) {
+  return projects.find(p=>p.code===code || p.profiles?.some(v=>v.code===code));
+}
 
 export type Me = { name: string; role: string; permissions: string[]; is_guest: boolean; must_change_password: boolean; password_change_suggested: boolean; theme?: string };
 export const permits = (me: Me, permission: string) => !me.is_guest && (me.permissions?.includes(permission) ?? false);

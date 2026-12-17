@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { getJson, permits, sendJson, type Job, type Me, type Project } from "./api";
+import { projectOwner, getJson, permits, sendJson, type Job, type Me, type Project } from "./api";
 import { formatDate, Loaded, useLoad, Verdict } from "./common";
 import { StandScreen, type Screen } from "./stand-screen";
 import { RunResult, type RunCounts } from "./pages";
@@ -67,12 +67,21 @@ export function CasePage({ me }: { me: Me }) {
   }, [input, url]);
   const kind = url.get("kind") ?? "";
   const filter = {id: "", node:"", offset: ""};
+  const owner=projectOwner(projects.data??[],project);
+  const profiles=owner?.profiles;
+  const requested=url.get("profile")||((owner && owner.code!==project)?project:"");
+  const auto=(direction:string)=>profiles?.find(v=>v.directions.includes(direction))?.code??project;
+  const scope=profiles?.find(v=>v.code===requested)?.code??auto(kind);
+  const searchAll=profiles && requested==="*";
+  function chooseProfile(code:string,direction:string){
+    update({...filter,project:owner?.code??project,profile:code,kind:direction,ref:"",verdict:""});
+  }
   return <div className="case-page">
     <header className="page-head"><div><h1>Тесты</h1><div className="sub">Сценарии, результаты и точечный запуск</div></div>
       <button onClick={() => reload(refresh + 1)}>Обновить</button></header>
     <Loaded state={projects}>{list => !list.length ? <p>Нет проектов.</p> : <>
       <div className="case-tools">
-        <label>Проект<select value={project} onChange={e => update({...filter, project: e.target.value, ref: "", verdict:""})}>
+        <label>Проект<select value={owner?.code??project} onChange={e => update({...filter, project: e.target.value, profile:"", ref: "", verdict:""})}>
           <option value="*">Все проекты</option>
           {list.map(p => <option key={p.code} value={p.code}>{p.title} · {p.code}</option>)}
         </select></label>
@@ -80,14 +89,25 @@ export function CasePage({ me }: { me: Me }) {
           <input type="search" placeholder="Например, история или GET" maxLength={300} value={input} onChange={e => setInput(e.target.value)}/>
         </label>
       </div>
+      {profiles && <label className="case-ref">Исполнитель тестов<select value={searchAll?"*":scope}
+        onChange={e=>chooseProfile(e.target.value,profiles.find(v=>v.code===e.target.value)?.directions.includes(kind)?kind:"")}>
+        {profiles.map(v=><option key={v.code} value={v.code}>{v.title} · {v.runner}</option>)}
+        <option value="*">Поиск по всем исполнителям</option>
+      </select></label>}
       <div className="segments" aria-label="Направление">{groups.map(g =>
-        <button key={g} aria-pressed={g===kind} onClick={() => update({...filter, kind:g})}>{g === "Other" ? "Прочие" : g || "Все"}</button>)}</div>
-      {project==="*" ? <AcrossProjects key={refresh} list={list} q={q} kind={kind} /> : <Inventory key={project + ":" + refresh} project={project} me={me} />}
+        <button key={g} aria-pressed={g===kind} onClick={() => {
+          if(profiles&&!searchAll&&g&&auto(g)!==scope&&profiles.some(v=>v.directions.includes(g)))chooseProfile(auto(g),g);
+          else update({...filter,kind:g,...(profiles&&!searchAll?{profile:scope}:{})});
+        }}>{g === "Other" ? "Прочие" : g || "Все"}</button>)}</div>
+      {project==="*" || searchAll ?
+        <AcrossProjects key={refresh} list={searchAll?[owner!]:list} q={q} kind={kind} /> :
+        <Inventory key={scope + ":" + refresh} project={scope} me={me} />}
     </>}</Loaded>
   </div>;
 }
 
-function AcrossProjects({list, q, kind}: {list: Project[]; q: string; kind: string}) {
+function AcrossProjects({list:owners, q, kind}: {list: Project[]; q: string; kind: string}) {
+  const list = useMemo(()=>owners.flatMap(p=>p.profiles?.map(v=>({code:v.code,title:p.title+" · "+v.title}))??[p]),[owners]);
   const search = useLoad(async () => {
     const sections: {project: Project; page?: Page; error?: string}[] = [];
     let next = 0;
@@ -135,7 +155,7 @@ function Inventory({project, me}: {project: string; me: Me}) {
     (url.get("kind") ? "&" + params({kind: url.get("kind")!}) : "");
   function pick(fields: Record<string,string>) {
     const next = new URLSearchParams(url);
-    next.set("project", project);
+    if(!next.has("project"))next.set("project", project);
     next.set("ref", ref);
     for (const [key,value] of Object.entries(fields)) value ? next.set(key,value) : next.delete(key);
     setUrl(next);
@@ -149,7 +169,7 @@ function Inventory({project, me}: {project: string; me: Me}) {
 }
 
 type Leaf = Summary & {tree:string[];module:string};
-type TreePage = Omit<Page,"items"> & {items:Leaf[]; bindings:Record<string,string[]>; screens:Screen[]; modules:Module[]};
+type TreePage = Omit<Page,"items"> & {items:Leaf[]; bindings:Record<string,string[]>; screens:Screen[]; modules:Module[]; owner:string; shared:{name:string;title:string;envs:string[]}[]};
 type Folder = {name:string; path:string[]; key:string; children:Map<string,Folder>; leaves:Leaf[]; ids:string[]};
 type Marker = {id:number; ids:string[]; target:string; suite:string; env:string; status:string; run:string|null; score?:{total:number;passed:number;failed:number}};
 const status:Record<string,string> = {queued:"В очереди", running:"Выполняется", done:"Завершено", failed:"Ошибка", cancelled:"Отменено"};
@@ -198,15 +218,28 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
   const [revision,refresh]=useState(0);
   const [screen,selectScreen]=useState("");
   const memory="test-targets/"+me.name+"/"+project;
+  const standMemory="test-stand/"+me.name+"/"+page.owner;
+  const [shared,share]=useState(()=>page.shared.length?restore(standMemory).stand||"":"");
+  const stand=page.shared.find(s=>s.name===shared);
   const [saved,store]=useState(()=>restore(memory));
-  const targets:Destinations=Object.fromEntries(page.modules.map(m=>[m.prefix,m.options.find(t=>t.key===saved[m.prefix])]));
-  function remember(prefix:string,key:string){
-    const next={...saved,[prefix]:key};
+  const targets:Destinations=Object.fromEntries(page.modules.map(m=>{
+    const options=m.options.filter(t=>stand?.envs.includes(t.key));
+    return [m.prefix,shared?(options.length===1?options[0]:undefined):m.options.find(t=>t.key===saved[m.prefix])];
+  }));
+  function save(next:Record<string,string>,name:string){
     store(next);
-    try{localStorage.setItem(memory,JSON.stringify(next))}catch{/* Выбор действует до закрытия страницы. */}
+    share(name);
+    try{
+      localStorage.setItem(memory,JSON.stringify(next));
+      if(page.shared.length)localStorage.setItem(standMemory,JSON.stringify({stand:name}));
+    }catch{/* Выбор действует до закрытия страницы. */}
     view(undefined);
     selectScreen("");
     say("");
+  }
+  function remember(prefix:string,key:string){
+    const current=Object.fromEntries(page.modules.map(m=>[m.prefix,targets[m.prefix]?.key??""]));
+    save({...current,[prefix]:key},"");
   }
   const chosen=page.screens.find(s=>s.url===screen);
   const envKey=JSON.stringify(Object.values(targets).map(t=>t?.key));
@@ -327,19 +360,25 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
   const current=jobs.find(j=>j.id===watch);
   return <>
     <div className="case-env">
+      {page.shared.length>0&&<label>Стенд проекта<select value={shared} onChange={e=>save({},e.target.value)}>
+        <option value="">По модулям</option>
+        {page.shared.map(s=><option key={s.name} value={s.name}>{s.title}{!s.envs.length?" · нет окружения":""}</option>)}
+        {shared&&!stand&&<option value={shared}>Стенд недоступен</option>}
+      </select></label>}
       {page.modules.map(m=><label key={m.prefix}>Окружение · {m.name}
-        <select value={targets[m.prefix]?.key??""} onChange={e=>remember(m.prefix,e.target.value)}>
+        <select disabled={!!shared} value={targets[m.prefix]?.key??""} onChange={e=>remember(m.prefix,e.target.value)}>
           <option value="">Все окружения · просмотр</option>
           {m.options.map(t=><option key={t.key} value={t.key}>{t.name}</option>)}
         </select>
         {!m.options.length&&<span className="sub">Нет доступных окружений</span>}
-        {saved[m.prefix]&&!targets[m.prefix]&&<span className="sub">Прежнее окружение недоступно. Уточните выбор.</span>}
+        {shared&&!targets[m.prefix]&&<span className="sub">Нет однозначного окружения. Доступен просмотр истории.</span>}
+        {!shared&&saved[m.prefix]&&!targets[m.prefix]&&<span className="sub">Прежнее окружение недоступно. Уточните выбор.</span>}
       </label>)}
-      {page.screens.length>0 && <label>Интерфейс стенда<select value={screen} onChange={e=>{
+      {page.screens.length>0 && (!shared||page.screens.some(s=>s.environments.some(env=>stand?.envs.includes(env)))) && <label>Интерфейс стенда<select value={screen} onChange={e=>{
         const s=page.screens.find(v=>v.url===e.target.value);
         if(s){
           const envs=page.modules.flatMap(m=>m.options.filter(t=>s.environments.includes(t.key)).map(t=>[m.prefix,t.key]));
-          if(envs.length===1)remember(envs[0][0],envs[0][1]);
+          if(!shared&&envs.length===1)remember(envs[0][0],envs[0][1]);
         }
         selectScreen(e.target.value);say("");
       }}>
