@@ -913,8 +913,9 @@ def _index_local_run(session, job):
     if any(p.is_symlink() or not p.is_file() for p in files):
         return
     manifest = yaml.safe_load(files[0].read_bytes())
-    if (manifest.get("project"), manifest.get("id"), (manifest.get("trigger") or {}).get("job")) != (
-            job.project, job.run_id, job.id):
+    # Newman сохраняет номер задания строкой, pytest - числом.
+    if (manifest.get("project"), manifest.get("id"), str((manifest.get("trigger") or {}).get("job"))) != (
+            job.project, job.run_id, str(job.id)):
         return
     pinned = job.spec.get("tests_commit")
     actual = str((manifest.get("tests") or {}).get("commit") or "")

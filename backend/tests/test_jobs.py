@@ -328,8 +328,8 @@ def test_destructive_rules(web, session):
     assert session.get(Job, created.json()["id"]).spec["destructive"] is True
 
 
-@pytest.mark.parametrize("own", [True, False])
-def test_local_result_on_finish(web, session, installation, own):
+@pytest.mark.parametrize("own,number", [(True, int), (True, str), (False, int), (False, str)])
+def test_local_result_on_finish(web, session, installation, own, number):
     tester = user(web, session, "ann", "tester")
     worker = agent(web, session)
     job_id = tester.post("/api/jobs", json=run_request()).json()["id"]
@@ -338,7 +338,7 @@ def test_local_result_on_finish(web, session, installation, own):
     root = installation / "results" / "runs" / "2026" / "12" / run_id
     root.mkdir(parents=True)
     (root / "run.yaml").write_text(json.dumps({"id": run_id, "project": "ACME",
-        "trigger": {"job": job_id if own else job_id + 1}, "summary": {"tests": 1}}))
+        "trigger": {"job": number(job_id if own else job_id + 1)}, "summary": {"tests": 1}}))
     (root / "report.md").write_text("fixture")
     (root / "results.json").write_text(json.dumps({"executions": [{"path": "api/example", "verdict": "passed"}]}))
     done = worker.post(f"/api/agent/jobs/{job_id}/finish", json={"status": "done", "run_id": run_id})
