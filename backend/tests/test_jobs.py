@@ -818,3 +818,65 @@ def test_mobile_branch_selection_without_checkout(web, session, installation):
     assert client.get(url + "?ref=checks&kind=Mobile").json()["total"] == 1
     assert client.get(url + "?ref=main").json()["total"] == 0
     assert git("branch", "--show-current") == "main"
+
+
+def test_tree_group_filter_and_activity(web, session, installation):
+    folder = installation / "tests/postman/collections/Orders/api/orders/POST"
+    for group in ("Pos", "Neg", "Data"):
+        (folder / group).mkdir(parents=True)
+        (folder / group / "test.request.yaml").write_text("method: POST\n")
+    (installation / "tests/suites/again.yaml").write_text("collection: Orders\n")
+    client = user(web, session, "tree", "tester")
+    url = "/api/projects/ACME/cases"
+    tree = client.get(url+"/tree").json()
+    path = ["API", "Orders", "orders", "/api/orders", "POST"]
+    assert sorted(i["tree"] for i in tree["items"]) == [path+[g] for g in ("Data", "Neg", "Pos")]
+    body = dict(ref="main", snapshot=tree["snapshot"], path=path, q="neg")
+    plan = client.post(url+"/plan", json=body).json()
+    assert len(plan["tasks"]) == len(plan["tasks"][0]["items"]) == 1
+    assert len(plan["common"]) == 2
+    body.update(env="dev", suite=SUITE)
+    assert client.post(url+"/launch-group", json={**body, "path": ["oops"]}).status_code == 422
+    assert client.post(url+"/launch-group", json={**body, "env": "prod"}).status_code == 422
+    assert session.scalar(select(func.count()).select_from(Job)) == 0
+    result = client.post(url+"/launch-group", json=body)
+    assert result.status_code == 201, result.text
+    jobs = result.json()["jobs"]
+    assert session.get(Job, jobs[0]["id"]).spec["test_ids"] == ["api/orders/POST/Neg/test"]
+    assert client.get(url+"/activity", params=dict(ref="main", snapshot=body["snapshot"])).json() == jobs
+    (folder/"Pos"/"next.request.yaml").write_text("method: POST\n")
+    assert client.post(url+"/launch-group", json=body).status_code == 409
+
+
+def test_tree_special_and_frames(web, session, installation):
+    folder = installation / "mobile"
+    (folder / "tests/app").mkdir(parents=True)
+    (folder / "tests/app/test_view.py").write_text("def test_view(): pass\n")
+    (folder / "tests/other").mkdir()
+    (folder / "tests/other/test_view.py").write_text("def test_extra(): pass\n")
+    (folder / "suites/hidden.yaml").write_text("paths: [tests/other]\nportal: false\n")
+    url = "/api/projects/MOB/cases"
+    client = user(web, session, "tree", "tester")
+    tree = client.get(url+"/tree").json()
+    assert all(i["tree"][0] == "Mobile" for i in tree["items"])
+    body = dict(ref="main", snapshot=tree["snapshot"], path=[], env="dev")
+    assert client.post(url+"/launch-group", json=body).status_code == 422
+    result = client.post(url+"/launch-group", json={**body, "allow_partial": True}).json()
+    assert len(result["skipped"]) == 1
+    phone = agent(web, session, "phone")
+    j = phone.post("/api/agent/claim", json={"capabilities": ["appium-android"]}).json()
+    target = f'/api/agent/jobs/{j["id"]}/frame/1'
+    view = f'/api/jobs/{j["id"]}/frame'
+    frame = b"\x89PNG\r\n\x1a\nIEND\xaeB\x60\x82"
+    assert agent(web, session, "other").put(target, content=frame).status_code == 409
+    assert phone.put(target, content=b"bad").status_code == 422
+    assert phone.put(target, content=frame).status_code == 204
+    assert client.get(view).json()["number"] == 1
+    assert client.get(view+"?after=1").json()["number"] is None
+
+
+def test_tree_large_group():
+    from portal.case_tree import plan
+    suite = dict(order=1, destructive=False, gate=True, path=SUITE, name="test", hidden=False)
+    tasks, skipped, _ = plan([dict(selector=str(i), id=str(i), suites=[suite]) for i in range(501)])
+    assert [len(task["items"]) for task in tasks] == [500, 1] and not skipped

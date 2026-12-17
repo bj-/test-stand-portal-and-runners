@@ -489,7 +489,7 @@ def queue_run(session: Session, project: ProjectConfig, suite: str, env: str, re
         project=project.code,
         kind="run",
         target=stand.name if stand else env,
-        title=title[:300] if stand else title,
+        title=title[:300],
         created_by=requested_by,
         created=now(),
         status="queued",

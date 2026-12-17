@@ -6,6 +6,10 @@ import subprocess
 from pathlib import PurePosixPath
 from threading import Lock
 from typing import Literal
+from uuid import uuid4
+from urllib.parse import urlsplit
+
+from .case_tree import folders, plan
 
 import yaml
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -39,6 +43,7 @@ class Card(BaseModel):
     resources: list[str] = []
     limits: str = ""
     tags: list[str] = []
+    tree: list[str] = Field(default_factory=list, max_length=12)
     variants: dict[str, list[str]] = {}
 
 
@@ -48,15 +53,20 @@ def digest(value):
 
 def read_cards(repo):
     if MANIFEST not in repo.files:
-        return {}
+        return {}, {}
     raw = repo.read(MANIFEST)
     if private(raw):
         raise ValueError("закрытый манифест")
     manifest = json.loads(raw)
     if manifest["schema"] != 1:
         raise ValueError("версия манифеста")
+    bindings = manifest.get("bindings", {})
+    if not isinstance(bindings, dict) or any(
+            not re.fullmatch("[a-z0-9.-]{1,64}", k) or not isinstance(v, list) or not v
+            or any(not isinstance(label, str) or not label for label in v) for k, v in bindings.items()):
+        raise ValueError("привязки экрана")
     return {key: Card.model_validate_json(json.dumps(item)).model_dump(mode="json")
-            for key, item in manifest["tests"].items()}
+            for key, item in manifest["tests"].items()}, bindings
 
 
 def direction(runner, suite, path):
@@ -83,17 +93,19 @@ def describe(repo, runner, path, selector, cards, suite):
         title, result, source = selector.split("/")[-1], selector, path
     item = dict(id="auto-" + digest(source)[:24], title=title, kind=direction(runner, suite, path),
                 version=version[:12], tags=meta.get("tags", []), requirements=[], resources=[], steps=[],
-                prerequisites=[], goal="", limits="", variants={})
+                prerequisites=[], goal="", limits="", variants={}, tree=[])
     item.update(cards.get(source, {}))
     if "sg-restricted" in item["tags"]:
         raise ValueError("закрытая карточка")
-    return dict(**item, selector=selector, source=source, result=result, line=meta.get("line"),
-                fingerprint=version, priority=meta.get("priority"), method=meta.get("method"),
+    item.update(selector=selector, source=source, method=meta.get("method"))
+    item["tree"] = folders(item, runner, meta)
+    return dict(**item, result=result, line=meta.get("line"),
+                fingerprint=version, priority=meta.get("priority"),
                 suites=[], documented=source in cards)
 
 
 def collect(repo, runner, capability):
-    cards = read_cards(repo)
+    cards, bindings = read_cards(repo)
     suites = sorted(f for f in repo.files if f.startswith("suites/") and f.endswith(".yaml") and not private(f))
     repo.prefetch(suites)
     items, issues = {}, []
@@ -123,17 +135,19 @@ def collect(repo, runner, capability):
             item = items[source]
             if not item["documented"] and item["kind"] == "Other" and re.search(
                     r"(^|[-_.])(appium|android|ios|mobile)([-_.]|$)", capability, re.I):
-                item["kind"] = "Mobile"
+                item["kind"] = item["tree"][0] = "Mobile"
             variants = item["variants"].get(path, [])
             if variants and (runner != "pytest" or len(set(variants)) != len(variants)
                              or any(not re.fullmatch(r"[^\[\]\r\n\x00]{1,160}", x) for x in variants)):
                 raise ValueError("варианты")
             destructive = suite.get("only") == "destructive" or repo.requests.get(file, {}).get("destructive", False)
             item["suites"].append(dict(path=path, name=name, gate=bool(suite.get("gate")),
-                                       hidden=display is False, destructive=destructive))
+                                       hidden=display is False, destructive=destructive,
+                                       order=display["order"] if isinstance(display, dict) and
+                                       type(display.get("order")) is int else 100000))
     if len({x["id"] for x in items.values()}) != len(items):
         raise ValueError("дубли ID")
-    return list(items.values()), issues
+    return list(items.values()), issues, bindings
 
 
 def inventory(session, project, ref):
@@ -141,7 +155,7 @@ def inventory(session, project, ref):
         raise HTTPException(422, "Проверьте ветку и доступность репозитория тестов.")
     try:
         repo = Repository(project.tests, ref, lazy=True)
-        base = f"v2:{project.code}:{project.runner}:{project.run_capability}:{repo.root}:"
+        base = f"v3:{project.code}:{project.runner}:{project.run_capability}:{repo.root}:"
         key = digest(base + (repo.commit or ref))
         with locks[int(key[:4], 16) % len(locks)]:
             if session.get_bind().dialect.name == "postgresql":
@@ -149,16 +163,16 @@ def inventory(session, project, ref):
             if repo.commit and (row := session.get(CatalogCase, (key, ""))):
                 return key, row.payload
             repo.list_files()
-            items, issues = collect(repo, project.runner, project.run_capability)
+            items, issues, bindings = collect(repo, project.runner, project.run_capability)
             if not repo.commit:
-                key = digest(base + json.dumps([items, issues], sort_keys=True))
+                key = digest(base + json.dumps([items, issues, bindings], sort_keys=True))
                 if row := session.get(CatalogCase, (key, "")):
                     return key, row.payload
-            info = dict(commit=repo.commit, runner=project.runner, issues=issues, size=len(items))
+            info = dict(commit=repo.commit, runner=project.runner, issues=issues, size=len(items), bindings=bindings)
             rows = [dict(snapshot=key, identity="", kind="", search="", payload=info)]
             for item in items:
                 searchable = [item[k] for k in ("id", "title", "source", "goal", "tags", "requirements", "method",
-                                                  "priority", "resources", "steps", "suites")]
+                                                  "priority", "resources", "steps", "suites", "tree")]
                 rows.append(dict(snapshot=key, identity=item["id"], kind=item["kind"],
                                  search=json.dumps(searchable, ensure_ascii=False).casefold(), payload=item))
             session.execute(insert(CatalogCase), rows)
@@ -205,17 +219,22 @@ def browse(code: str, ref: str = "main", q: str = Query("", max_length=300), kin
            offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200),
            session: Session = Depends(get_session)):
     key, info = inventory(session, _project(session, code), ref)
-    where = [CatalogCase.snapshot == key, CatalogCase.identity != ""]
-    if kind:
-        where.append(CatalogCase.kind == kind)
-    for word in q.casefold().split()[:20]:
-        where.append(CatalogCase.search.contains(word, autoescape=True))
+    where = matching(key, kind, q)
     total = session.scalar(select(func.count()).select_from(CatalogCase).where(*where))
     rows = session.scalars(select(CatalogCase.payload).where(*where)
                            .order_by(CatalogCase.identity).limit(limit).offset(offset))
     return dict(**info, ref=ref, snapshot=key, total=total, offset=offset,
                 items=[{k: item[k] for k in ("id", "kind", "title", "selector", "version", "documented")}
                        for item in rows])
+
+
+def matching(key, kind, q):
+    where = [CatalogCase.snapshot == key, CatalogCase.identity != ""]
+    if kind:
+        where.append(CatalogCase.kind == kind)
+    for word in q.casefold().split()[:20]:
+        where.append(CatalogCase.search.contains(word, autoescape=True))
+    return where
 
 
 def get_case(session, project, ref, snapshot, identity):
@@ -241,14 +260,20 @@ def detail(code: str, ref: str, snapshot: str, identity: str, offset: int = Quer
     else:
         legacy = legacy & Run.suite.in_([PurePosixPath(x["path"]).stem for x in item["suites"]])
     job_key = Job.spec["catalog_id"].as_string()
-    history = (select(Run, TestResult, Job.id, job_key, Job.spec["catalog_version"].as_string())
+    member = Job.spec["catalog_members"][identity]
+    base = member["base"].as_string()
+    history = (select(Run, TestResult, Job.id, func.coalesce(job_key, member["id"].as_string()),
+                      func.coalesce(Job.spec["catalog_version"].as_string(), member["version"].as_string()))
                .select_from(TestResult).join(Run, TestResult.run_id == Run.id)
                .outerjoin(Job, (Job.run_id == Run.id) & (Job.project == Run.project) & (Job.kind == "run"))
                .where(Run.project == code, TestResult.gate.is_(False),
                       or_((job_key == identity) & (TestResult.path == Job.spec["catalog_result"].as_string()),
                           (job_key == identity) & (func.substr(TestResult.path, 1, func.length(
                               Job.spec["catalog_base"].as_string()) + 1) == Job.spec["catalog_base"].as_string() + "["),
-                          job_key.is_(None) & legacy))
+                          (member["id"].as_string() == identity) & (
+                              (TestResult.path == base) |
+                              (func.substr(TestResult.path, 1, func.length(base)+1) == base + "[")),
+                          job_key.is_(None) & Job.spec["catalog_members"].as_string().is_(None) & legacy))
                .order_by(Run.started.desc(), Run.id.desc(), TestResult.position).offset(offset).limit(31))
     visits = []
     from .main import _allure_file
@@ -295,5 +320,111 @@ def launch(code: str, data: Launch, principal: Principal = Depends(runners), ses
     job.spec = {**job.spec, "tests_commit": info["commit"], "catalog_id": item["id"],
                 "catalog_version": item["version"], "catalog_result": item["result"] + suffix,
                 "catalog_base": item["result"]}
+    job.spec = {**job.spec, "catalog_snapshot": data.snapshot}
     session.commit()
     return job_out(job, queue_reasons(session, [job]))
+
+def selected(session, key, kind, q):
+    return session.scalars(select(CatalogCase.payload).where(*matching(key, kind, q))
+                           .order_by(CatalogCase.identity))
+
+
+@router.get("/tree")
+def tree(code: str, ref: str = "main", q: str = Query("", max_length=300), kind: Kind | None = None,
+         session: Session = Depends(get_session)):
+    project = _project(session, code)
+    key, info = inventory(session, project, ref)
+    items = [{k: item[k] for k in ("id", "kind", "title", "version", "documented", "tree")}
+             for item in selected(session, key, kind, q)]
+    screens = []
+    for stand in project.stands:
+        for link in stand.links:
+            url = link["url"]
+            parts = urlsplit(url)
+            if (parts.scheme in ("http", "https") and parts.hostname and not parts.username
+                    and not parts.query and not parts.fragment and parts.path == "/__portal_picker"):
+                screens.append(dict(name=stand.title, url=url, environments=stand.environments))
+    return dict(**info, snapshot=key, ref=ref, total=len(items), items=items, screens=screens)
+
+
+class Group(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ref: str
+    snapshot: str = Field(pattern=r"^[a-f0-9]{64}$")
+    path: list[str] = Field(max_length=64)
+    kind: Kind | None = None
+    q: str = Field("", max_length=300)
+    suite: str | None = None
+
+
+class GroupLaunch(Group):
+    env: str
+    stand_id: str | None = None
+    destructive: bool = False
+    allow_partial: bool = False
+
+
+def selection(session, project, data):
+    key, info = inventory(session, project, data.ref)
+    if key != data.snapshot:
+        raise HTTPException(409, "Ветка изменилась. Обновите каталог и проверьте выбор.")
+    items = [i for i in selected(session, key, data.kind, data.q) if i["tree"][:len(data.path)] == data.path]
+    if not items:
+        raise HTTPException(422, "В группе нет подходящих тестов.")
+    try:
+        tasks, skipped, common = plan(items, data.suite)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return info, tasks, skipped, common
+
+
+@router.post("/plan")
+def preview(code: str, data: Group, session: Session = Depends(get_session)):
+    _, tasks, skipped, common = selection(session, _project(session, code), data)
+    return dict(skipped=skipped, common=common, tasks=[
+        {**task, "items": [i["id"] for i in task["items"]]} for task in tasks])
+
+
+def marker(job):
+    spec = job.spec
+    return dict(id=job.id, status=job.status, target=job.target, run=job.run_id,
+                ids=[spec["catalog_id"]] if spec.get("catalog_id") else list(spec["catalog_members"]))
+
+
+@router.post("/launch-group", status_code=201)
+def launch_group(code: str, data: GroupLaunch, principal: Principal = Depends(runners),
+                 session: Session = Depends(get_session)):
+    project = _project(session, code)
+    info, tasks, skipped, _ = selection(session, project, data)
+    if not tasks or skipped and not data.allow_partial:
+        raise HTTPException(422, "В группе есть тесты со специальным исполнителем. Проверьте состав запуска.")
+    requests = []
+    for task in tasks:
+        if task["destructive"] and not data.destructive:
+            raise HTTPException(422, "Подтвердите разрушающий запуск.")
+        request = JobIn(project=code, suite=task["suite"], env=data.env, stand_id=data.stand_id,
+                        ref=data.ref, tests_commit=info["commit"], destructive=task["destructive"],
+                        test_ids=[item["selector"] for item in task["items"]])
+        validate_run(project, request, principal)
+        requests.append(request)
+    project, stand = _run_target(session, project, requests[0])
+    batch, jobs = str(uuid4()), []
+    for task, request in zip(tasks, requests):
+        job = queue_run(session, project, request.suite, data.env, data.ref, principal.name,
+                        test_ids=request.test_ids, stand=stand, destructive=request.destructive,
+                        tests_commit=info["commit"], batch_id=batch)
+        job.spec = {**job.spec, "catalog_snapshot": data.snapshot, "catalog_members": {
+            i["id"]: dict(id=i["id"], version=i["version"], base=i["result"]) for i in task["items"]}}
+        jobs.append(job)
+    session.commit()
+    return dict(batch=batch, jobs=[marker(job) for job in jobs], skipped=skipped)
+
+
+@router.get("/activity")
+def activity(code: str, ref: str, snapshot: str, session: Session = Depends(get_session)):
+    _project(session, code)
+    query = select(Job).where(Job.project == code, Job.kind == "run", Job.spec["ref"].as_string() == ref,
+                              Job.spec["catalog_snapshot"].as_string() == snapshot).order_by(Job.id.desc())
+    active = Job.status.in_(("queued", "running"))
+    return [marker(j) for j in session.scalars(query.where(active))] + [
+        marker(j) for j in session.scalars(query.where(~active).limit(20))]

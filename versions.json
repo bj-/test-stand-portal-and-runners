@@ -1,10 +1,10 @@
 {
   "release": "0.16.0",
   "modules": {
-    "portal-api": "0.15.0",
-    "portal-ui": "0.16.0",
+    "portal-api": "0.16.0",
+    "portal-ui": "0.17.0",
     "scheduler": "0.3.1",
-    "agent": "0.6.0",
+    "agent": "0.7.0",
     "runner-newman": "0.4.0",
     "stands": "0.9.1",
     "monitoring": "0.3.1",

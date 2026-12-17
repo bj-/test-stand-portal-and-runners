@@ -701,6 +701,29 @@ def allure_single_file(log: Log, allure: Path, out: Path, name: str) -> Path | N
     return report
 
 
+def send_frames(folder, job_id, stop):
+    # Агент публикует только файлы, подготовленные адаптером проекта. Без передачи токена тестам.
+    number = 0
+    while True:
+        final = stop.wait(0.15)
+        for file in sorted(folder.glob("*.png")):
+            if not re.fullmatch(r"[0-9]{16,20}", file.stem) or file.is_symlink():
+                continue
+            try:
+                with file.open("rb") as src:
+                    content = src.read(512 * 1024 + 1)
+                file.unlink()
+                if len(content) <= 512 * 1024:
+                    number += 1
+                    api("PUT", f"/api/agent/jobs/{job_id}/frame/{number}", raw=content, timeout=2)
+            except (OSError, ValueError):
+                # Недоступность показа не влияет на вердикт pytest.
+                if stop.is_set():
+                    return
+        if final:
+            return
+
+
 def run_pytest(log: Log, job_id: int, spec: dict, tests: Path, results: Path) -> tuple[int, str | None]:
     validate_selection(spec)
     python = pytest_venv(log, spec["project"], tests)
@@ -741,8 +764,18 @@ def run_pytest(log: Log, job_id: int, spec: dict, tests: Path, results: Path) ->
             command += ["-p", "portal_exact_selection"]
         log.write("== прогон: " + " ".join(command[1:]) + "\n")
         started = datetime.now().astimezone()
-        code = stream(log, command, lambda process: os.killpg(process.pid, signal.SIGTERM),
-                      cwd=tests, env=env, start_new_session=True)
+        frames = out / "frames"
+        frames.mkdir()
+        env["AUTOTEST_STEP_FRAMES"] = str(frames)
+        stop = threading.Event()
+        monitor = threading.Thread(target=send_frames, args=(frames, job_id, stop), daemon=True)
+        monitor.start()
+        try:
+            code = stream(log, command, lambda process: os.killpg(process.pid, signal.SIGTERM),
+                          cwd=tests, env=env, start_new_session=True)
+        finally:
+            stop.set()
+            monitor.join(timeout=3)
         finished = datetime.now().astimezone()
         if log.cancel:
             return code, None
@@ -965,7 +998,7 @@ def main() -> None:
     print(f"агент: {URL}, возможности: {CAPABILITIES}", flush=True)
     while True:
         try:
-            claim = {"capabilities": CAPABILITIES, "version": "0.6.0"}
+            claim = {"capabilities": CAPABILITIES, "version": "0.7.0"}
             if MANAGED_STAND_HOST:
                 claim["host_id"] = MANAGED_STAND_HOST
             job = api("POST", "/api/agent/claim", claim)

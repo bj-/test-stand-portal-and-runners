@@ -32,8 +32,8 @@ def test_managed_claim_is_opt_in(agent_module, monkeypatch, host):
     spec.loader.exec_module(module)
     def claim(method, path, body):
         assert (method, path) == ("POST", "/api/agent/claim")
-        assert body == ({"capabilities": ["newman", "fixture", "test-revision-v1", "managed-newman-v1"], "host_id": host, "version": "0.6.0"}
-                        if host else {"capabilities": ["newman", "fixture", "test-revision-v1"], "version": "0.6.0"})
+        assert body == ({"capabilities": ["newman", "fixture", "test-revision-v1", "managed-newman-v1"], "host_id": host, "version": "0.7.0"}
+                        if host else {"capabilities": ["newman", "fixture", "test-revision-v1"], "version": "0.7.0"})
         raise RuntimeError("stop fixture")
     monkeypatch.setattr(module, "api", claim)
     with pytest.raises(RuntimeError, match="stop fixture"):

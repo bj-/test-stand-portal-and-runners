@@ -176,13 +176,18 @@ def definitions(path, raw):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or not node.name.startswith("test"):
             return
         title = ""
+        sections = {}
         for deco in node.decorator_list:
             if (isinstance(deco, ast.Call) and isinstance(deco.func, ast.Attribute)
-                    and deco.func.attr == "title" and deco.args and isinstance(deco.args[0], ast.Constant)
+                    and deco.func.attr in {"title", "feature", "story"} and deco.args and isinstance(deco.args[0], ast.Constant)
                     and isinstance(deco.args[0].value, str)):
-                title = deco.args[0].value
+                if deco.func.attr == "title":
+                    title = deco.args[0].value
+                else:
+                    sections[deco.func.attr] = deco.args[0].value[:160]
         ident = f"{path}::{prefix}{node.name}"
         found[ident] = {"title": title[:320], "line": node.lineno,
+                        "sections": [sections[k] for k in ("feature", "story") if k in sections],
                         "hash": hashlib.sha256(ast.dump(node).encode()).hexdigest()}
 
     for node in ast.parse(raw, filename=path).body:
