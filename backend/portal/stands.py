@@ -143,6 +143,7 @@ class StandOut(BaseModel):
     actions: list[ActionOut]
     busy: bool  # выполняется прогон или действие, занимающее стенд
     jobs: list[StandJob]
+    energy: dict | None = None
     power_job_id: int | None = None
     power_status: str | None = None
     power_action: str | None = None
@@ -384,10 +385,18 @@ def stands(code: str, principal: Principal = Depends(require_read(*READERS)), se
         managed = stand.source == "database"
         state = stand.state if managed else legacy_state(stand)
         kind = "stand-control" if managed else "stand"
-        power = power_fields(session, latest_power_job(session, code, stand.name, kind))
+        power_job = latest_power_job(session, code, stand.name, kind)
+        power = power_fields(session, power_job)
         power_pending = power["power_status"] in ("queued", "running")
         legacy_blocked = not managed and _busy(session, project, stand, include_waiting=True)
+        from .stand_energy import describe
+
+        energy = describe(session, project, stand, state, power_job, principal, legacy_blocked)
+        auto_run = energy and (energy["phase"] == "waking" or
+                               energy["phase"] in ("asleep", "sleeping") and energy["wake_run"])
         health = _health(stand, info, runs)
+        if energy and energy["phase"] in ("asleep", "sleeping", "waking"):
+            health = health.model_copy(update={"state": "unknown", "checks": [], "reasons": []})
         if not managed and stand.power_state_file and state is None:
             health = health.model_copy(update={"state": "unknown"})
         result.append(StandOut(
@@ -398,7 +407,7 @@ def stands(code: str, principal: Principal = Depends(require_read(*READERS)), se
             mode=stand.mode,
             expires=stand.expires,
             can_run=principal.permits(RUN_CREATE) and stand.name not in deleting
-            and state not in ("stopped", "paused") and not power_pending
+            and (bool(auto_run) or state not in ("stopped", "paused") and not power_pending)
             and (project.can_run_stand(stand) or bool(project.legacy_run_environments(stand))
                  or any(s.name == stand.name for v in project.profiles.values() for s in v.stands)),
             description=stand.description,
@@ -422,6 +431,7 @@ def stands(code: str, principal: Principal = Depends(require_read(*READERS)), se
             jobs=[StandJob.model_validate(job, from_attributes=True).model_copy(update={
                 "wait_reason": reasons.get(job.id) if job.status == "queued" else None,
             }) for job in histories[stand.name]],
+            energy=energy,
             **power,
         ))
     return result

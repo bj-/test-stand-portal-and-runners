@@ -409,7 +409,12 @@ def _run_target(session: Session, project: ProjectConfig, data: RunOptions) -> t
         legacy = next((stand for stand in project.stands if data.env in stand.environments), None)
         if legacy is not None and legacy.power_state_file:
             power = latest_power_job(session, project.owner or project.code, legacy.name, "stand")
-            if legacy_state(legacy) in ("paused", "stopped") or power and power.status in ("queued", "running"):
+            from .stand_energy import before_run
+
+            if legacy.sleep_key_sha256 and before_run(session, project, legacy, power):
+                return project, None
+            if (legacy_state(legacy) in ("paused", "stopped") or power and power.status in ("queued", "running")
+                    or legacy.sleep_key_sha256 and legacy_state(legacy) != "ready"):
                 raise HTTPException(409, "запуск прогона недоступен в текущем состоянии стенда")
         return project, None
     if data.stand_id in deleting_stands(session, project.code):
@@ -803,6 +808,15 @@ def _claim(data, response, principal, session, parent_id=None):
                 job.message = "конфигурация стенда недоступна; задача ожидает настройки"
                 continue
             if stand is not None and stand.power_state_file and (job.kind == "run" or job.kind == "stand" and locks(job)):
+                if stand.sleep_key_sha256 or job.spec.get("energy"):
+                    from .stand_energy import dependency
+
+                    gate = dependency(session, job, stand, project)
+                    if gate == "waiting":
+                        continue
+                    if gate == "failed":
+                        job.status, job.finished, job.message = "failed", now(), "Истек срок операции или стенд не подтвердил готовность"
+                        continue
                 state = legacy_state(stand)
                 action = (job.spec or {}).get("action") if job.kind == "stand" else None
                 unavailable = (state not in POWER_FROM[action] if action in POWER_ACTIONS

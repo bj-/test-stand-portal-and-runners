@@ -215,6 +215,21 @@ class ApiToken(Base):
     agent_version: Mapped[str | None] = mapped_column(String(32))
 
 
+class StandEnergy(Base):
+    __tablename__ = "stand_energy"
+    project: Mapped[str] = mapped_column(String(32), primary_key=True)
+    stand: Mapped[str] = mapped_column(String(200), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(default=False)
+    minutes: Mapped[int] = mapped_column(default=60)
+    wake_http: Mapped[bool] = mapped_column(default=True)
+    wake_run: Mapped[bool] = mapped_column(default=True)
+    activity: Mapped[datetime] = mapped_column(DateTime)
+    heartbeat: Mapped[datetime | None] = mapped_column(DateTime)
+    pinned: Mapped[datetime | None] = mapped_column(DateTime)
+    requested: Mapped[datetime | None] = mapped_column(DateTime)
+    connected: Mapped[bool] = mapped_column(default=False)
+
+
 class Job(Base):
     __tablename__ = "jobs"
 

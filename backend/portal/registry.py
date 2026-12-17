@@ -290,7 +290,7 @@ def _profiles(projects, errors, summaries, items, db, instances, file):
                     allowed.extend(envs)
                     # Только привязка прогона. Управление, секреты и команды остаются у владельца.
                     stands.append(StandConfig(name, stand.title, environments=envs, links=stand.links,
-                                              power_state_file=stand.power_state_file))
+                                              power_state_file=stand.power_state_file, sleep_key_sha256=stand.sleep_key_sha256))
                 view = replace(view, owner=code, stands=stands, environments=allowed)
                 views[key] = _merge_stands(view, [])
 

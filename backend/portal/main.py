@@ -423,6 +423,8 @@ app.include_router(managed_stands.router)
 app.include_router(git_servers.router)
 app.include_router(stand_execution.router)
 app.include_router(test_data.router)
+from . import stand_energy
+app.include_router(stand_energy.router)
 app.include_router(stands.router)
 app.include_router(help.router)
 app.include_router(test_system.router)
