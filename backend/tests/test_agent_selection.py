@@ -32,8 +32,8 @@ def test_managed_claim_is_opt_in(agent_module, monkeypatch, host):
     spec.loader.exec_module(module)
     def claim(method, path, body):
         assert (method, path) == ("POST", "/api/agent/claim")
-        assert body == ({"capabilities": ["newman", "fixture", "test-revision-v1", "managed-newman-v1"], "host_id": host, "version": "0.7.0"}
-                        if host else {"capabilities": ["newman", "fixture", "test-revision-v1"], "version": "0.7.0"})
+        assert body == ({"capabilities": ["newman", "fixture", "test-revision-v1", "managed-newman-v1"], "host_id": host, "version": "0.8.0"}
+                        if host else {"capabilities": ["newman", "fixture", "test-revision-v1"], "version": "0.8.0"})
         raise RuntimeError("stop fixture")
     monkeypatch.setattr(module, "api", claim)
     with pytest.raises(RuntimeError, match="stop fixture"):
@@ -201,3 +201,49 @@ def test_pytest_exact_after_markers(agent_module, tmp_path, selected, marker, su
     result = subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, text=True)
     assert (result.returncode == 0) is success, result.stdout + result.stderr
     assert len(list(tmp_path.glob("ran-*"))) == (2 if success else 0)
+
+
+def test_android_idle_and_stale_requests(tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("android_host", Path(__file__).parents[2]/"agent/android/host.py")
+    host = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(host)
+    idle = host.Idle(3600)
+    assert not idle.expired(True, 0)
+    assert not idle.expired(True, 7200)
+    assert not idle.expired(False, 7201)
+    assert not idle.expired(False, 10800)
+    assert not idle.expired(True, 10801)
+    assert not idle.expired(False, 10900)
+    assert not idle.expired(False, 14499)
+    assert idle.expired(False, 14500)
+    request = tmp_path / "request.json"
+    token = "a" * 32
+    assert host.demand(request, 123) == ("", 0)
+    host.write(request, dict(token=token, job=1, at=100))
+    assert host.demand(request, 123) == (token, 1)
+    assert host.demand(request, 161) == ("", 0)
+    assert host.demand(request, 1) == ("", 0)
+    host.write(request, dict(token="bad", job=2, at=100))
+    assert host.demand(request, 102) == ("", 0)
+
+
+def test_android_worker_lease_ends_on_failure(agent_module, monkeypatch, tmp_path):
+    monkeypatch.setitem(sys.modules, "agent", agent_module)
+    monkeypatch.setenv("ANDROID_PROJECT","MOB")
+    spec = importlib.util.spec_from_file_location("android_worker", Path(__file__).parents[2]/"agent/android/worker.py")
+    worker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(worker)
+    worker.IPC = tmp_path
+    request = tmp_path / "request.json"
+    def acquire(job, token):
+        data = json.loads(request.read_text())
+        assert job == data["job"] == 41 and token == data["token"]
+        return True
+    def fail(job):
+        raise RuntimeError("lost connection")
+    monkeypatch.setattr(agent_module, "execute", fail)
+    worker.acquire = acquire
+    with pytest.raises(RuntimeError, match="lost connection"):
+        worker.dispatch(dict(id=41,kind="run",spec=dict(project="MOB", runner="pytest")))
+    assert not json.loads(request.read_text())["token"]

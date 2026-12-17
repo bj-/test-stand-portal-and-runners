@@ -1,3 +1,4 @@
+main:has(.case-page) {max-width:none}
 .case-tools,.case-grid {display:grid;gap:18px;grid-template-columns:minmax(280px,38%) minmax(0,1fr)}
 .case-page label:not(.check) {display:grid;gap:6px;min-width:0;font-size:14px}
 .case-page input:not([type=checkbox]),.case-page select {width:100%;min-width:0;max-width:100%}
@@ -22,7 +23,8 @@
 .case-result span {flex:0 0 110px}
 .case-back {display:none}
 @media(max-width:810px){
-  .case-tools,.case-grid {grid-template-columns:minmax(0,1fr);gap:12px}
+  main:has(.case-page) {max-width:none}
+.case-tools,.case-grid {grid-template-columns:minmax(0,1fr);gap:12px}
   .case-scroll {max-height:36vh}
   .case-back {display:block;margin-bottom:14px}
   #case-detail {padding:14px;scroll-margin-top:12px}

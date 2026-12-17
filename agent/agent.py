@@ -994,17 +994,17 @@ def execute(job: dict) -> None:
         subprocess.run(AFTER_JOB, shell=True, check=False)
 
 
-def main() -> None:
+def main(dispatch=execute) -> None:
     print(f"агент: {URL}, возможности: {CAPABILITIES}", flush=True)
     while True:
         try:
-            claim = {"capabilities": CAPABILITIES, "version": "0.7.0"}
+            claim = {"capabilities": CAPABILITIES, "version": "0.8.0"}
             if MANAGED_STAND_HOST:
                 claim["host_id"] = MANAGED_STAND_HOST
             job = api("POST", "/api/agent/claim", claim)
             if job:
                 print(f"задача {job['id']}", flush=True)
-                execute(job)
+                dispatch(job)
                 continue
         except (urllib.error.URLError, OSError) as error:
             print(f"портал недоступен: {error}", flush=True)
