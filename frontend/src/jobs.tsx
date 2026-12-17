@@ -184,7 +184,7 @@ export function StartPage({ canDestroy }: { canDestroy: boolean }) {
     request.catch((e: Error) => setError(e.message)).finally(() => setSubmitting(false));
   };
   return <>
-    <header className="page-head"><h1>Запуск прогона</h1></header>
+    <header className="page-head"><h1>Запуск прогона</h1><Link to={`/tests?project=${encodeURIComponent(code)}`}>Каталог тестов</Link></header>
     {(projects.data?.length ?? 0) > 0 && <label>Проект<select value={code} onChange={(e) => { const nextCode = e.target.value; setProject({ query, code: nextCode }); setTarget({ key: JSON.stringify([nextCode, query]), value: "" }); setSuites([]); setSelected({}); setSearch(""); setForm({ ...form, ref: "", destructive: false }); }}>{!projects.data?.some((p) => p.code === code) && <option value={code}>Проект из ссылки недоступен</option>}{projects.data?.map((p) => <option key={p.code} value={p.code}>{p.title}</option>)}</select></label>}
     <Loaded state={catalog}>{({ data }) => !data ? <p className="message">Проектов нет</p> : <form className="card form" onSubmit={submit}>
       <fieldset className="test-picker"><legend>Наборы (выбрано {suites.length} из 20)</legend>

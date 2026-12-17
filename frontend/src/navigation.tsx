@@ -20,6 +20,7 @@ export function PortalHeader({ me, hasSettings, signOut }: { me: Me; hasSettings
       <NavLink to="/" end className="brand" title="Обзор">Test Portal</NavLink>
       <nav className="top-sections" aria-label="Основные разделы">
         {canReadProjects(me) && <NavLink to="/projects">Проекты</NavLink>}
+        {canReadProjects(me) && <NavLink to="/tests">Тесты</NavLink>}
         <NavLink to="/runs">Прогоны</NavLink>
         <NavLink to="/summaries">Сводки</NavLink>
         <NavLink to="/stands">Стенды</NavLink>

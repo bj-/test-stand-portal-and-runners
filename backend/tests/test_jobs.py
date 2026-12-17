@@ -722,3 +722,57 @@ def test_llm_sees_stands_without_access_but_not_jobs(web, session):
     assert stands[0]["access"] is None and not any(a["allowed"] for a in stands[0]["actions"])
     assert client.get("/api/jobs").status_code == 403
     assert client.post("/api/projects/ACME/stands/dev/status", json={}).status_code == 403
+
+
+def test_case_inventory_git_and_queue(web, session, installation):
+    import subprocess
+    folder = installation / "mobile"
+    (folder / "tests/app").mkdir(parents=True)
+    script = folder / "tests/app/test_view.py"
+    script.write_text('raise RuntimeError("must not import")\ndef test_view(): pass\n', encoding="utf-8")
+    (folder / "catalog").mkdir()
+    suite = "suites/android.yaml"
+    identifier = "tests/app/test_view.py::test_view"
+    card = dict(title="Новая история", kind="Mobile", version="2", id="ST.01", steps=[["Открыть", "Видна"]],
+                requirements=["ПМИ-42"], variants={suite: ["a", "b"]})
+    (folder / "catalog/tests.json").write_text(json.dumps({"schema": 1, "tests": {identifier: card}}))
+
+    def git(*args):
+        return subprocess.check_output(["git", "-c", "user.name=QA", "-c", "user.email=qa@example.invalid",
+                                        *args], cwd=folder, text=True).strip()
+    git("init", "-b", "main")
+    git("add", ".")
+    git("commit", "-m", "first")
+    client = user(web, session, "ann", "tester")
+    url = "/api/projects/MOB/cases"
+    listing = client.get(url, params={"kind": "Mobile", "q": "пми-42 исто"}).json()
+    assert listing["total"] == 1 and listing["items"][0]["id"] == "ST.01"
+    assert client.get(url, params={"kind": "API"}).json()["total"] == 0
+    args = dict(ref="main", snapshot=listing["snapshot"], identity="ST.01")
+    assert client.get(url + "/detail", params=args).json()["item"]["steps"] == card["steps"]
+    body = dict(**args, suite=suite, env="dev", variant="b")
+    assert client.post(url + "/launch", json={**body, "variant": "unknown"}).status_code == 422
+    assert user(web, session, "observer", "viewer").post(url + "/launch", json=body).status_code == 403
+    launched = client.post(url + "/launch", json=body)
+    assert launched.status_code == 201, launched.text
+    spec = session.get(Job, launched.json()["id"]).spec
+    assert spec["test_ids"] == [identifier + "[b]"] and spec["tests_commit"] == git("rev-parse", "HEAD")
+    script.write_text("def test_view(): return 2\n")
+    git("commit", "-am", "next")
+    assert client.post(url + "/launch", json=body).status_code == 409
+    assert client.get(url).json()["snapshot"] != args["snapshot"]
+
+
+def test_case_inventory_collections(web, session, installation):
+    folder = installation / "tests/postman/collections/Orders/api"
+    folder.mkdir(parents=True)
+    (folder / "P01.request.yaml").write_text("method: GET\n", encoding="utf-8")
+    (folder / "draft.request.yaml").write_text("description: '[DRAFT]'\n", encoding="utf-8")
+    (installation / "tests/suites/again.yaml").write_text("collection: Orders\n")
+    client = user(web, session, "vvv", "viewer")
+    url = "/api/projects/ACME/cases"
+    data = client.get(url, params={"q": "get"}).json()
+    assert data["size"] == 1 and data["total"] == 1
+    card = client.get(url + "/detail", params={"snapshot": data["snapshot"], "ref": "main",
+                                               "identity": data["items"][0]["id"]}).json()["item"]
+    assert len(card["suites"]) == 2 and card["kind"] == "API"

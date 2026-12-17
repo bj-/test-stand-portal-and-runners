@@ -100,7 +100,7 @@ class SuiteSelection(BaseModel):
 
 
 class JobIn(RunOptions, SuiteSelection):
-    pass
+    tests_commit: str | None = Field(default=None, pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 
 
 class JobBatchIn(RunOptions):
@@ -375,6 +375,9 @@ def validate_run(project: ProjectConfig, data: JobIn, principal: Principal) -> l
     if data.test_ids is not None:
         if not set(data.test_ids) <= {item["id"] for item in metadata["items"]}:
             raise HTTPException(422, "выбранные тесты отсутствуют в каталоге набора и ветки")
+    if data.tests_commit and data.tests_commit != metadata.get("commit"):
+        raise HTTPException(409, "Ветка тестов изменилась. Повторите выбор.")
+    data.tests_commit = metadata.get("commit")
     if (data.destructive or metadata["destructive"]) and not principal.permits(RUN_DESTRUCTIVE):
         raise HTTPException(403, "нет права запускать разрушающие тесты")
     if metadata["destructive"] and not data.destructive:
@@ -748,6 +751,8 @@ def _claim(data, response, principal, session, parent_id=None):
             job.message = registry.errors.get(job.project, "конфигурация проекта недоступна; задача ожидает настройки")
             continue
         run_target = (job.spec or {}).get("stand_target") if job.kind == "run" else None
+        if (job.spec or {}).get("tests_commit") and "test-revision-v1" not in data.capabilities:
+            continue
         if run_target:
             capability = MANAGED_PYTEST_CAPABILITY if (job.spec or {}).get("runner") == "pytest" else MANAGED_RUN_CAPABILITY
             if not bound_host or bound_host != run_target["host_id"] or capability not in data.capabilities:

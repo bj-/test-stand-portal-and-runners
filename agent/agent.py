@@ -43,6 +43,7 @@ from pathlib import Path
 URL = os.environ["PORTAL_URL"].rstrip("/")
 TOKEN = os.environ["AGENT_TOKEN"]
 CAPABILITIES = os.environ.get("AGENT_CAPABILITIES", "newman").split(",")
+CAPABILITIES.append("test-revision-v1")
 MANAGED_STAND_HOST = os.environ.get("AGENT_MANAGED_STAND_HOST", "").strip()
 MANAGED_STAND_LOOPBACK_HOST = os.environ.get("AGENT_MANAGED_STAND_LOOPBACK_HOST", "").strip()
 if MANAGED_STAND_HOST and "managed-newman-v1" not in CAPABILITIES:
@@ -229,7 +230,12 @@ def prepare(log: Log, spec: dict) -> tuple[Path, Path]:
     tests, results = base / "tests", base / "results"
     log.write(f"== подготовка: тесты {spec['ref']}\n")
     clone_or_update(log, spec["tests_url"], tests)
-    git(log, "checkout", "-q", "-f", "--detach", f"origin/{spec['ref']}", cwd=tests)
+    revision = spec.get("tests_commit")
+    if revision and not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", revision):
+        raise ValueError("неверная версия тестов")
+    git(log, "checkout", "-q", "-f", "--detach", revision or f"origin/{spec['ref']}", cwd=tests)
+    if revision and git(log, "rev-parse", "HEAD", cwd=tests).strip() != revision:
+        raise ValueError("версия тестов не совпадает с каталогом")
     git(log, "clean", "-qfdx", cwd=tests)
     git(log, "config", "user.name", spec["requested_by"], cwd=tests)
     if GIT_MODE == "local-results":

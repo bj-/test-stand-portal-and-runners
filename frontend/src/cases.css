@@ -1,0 +1,26 @@
+.case-tools,.case-grid {display:grid;gap:18px;grid-template-columns:minmax(280px,38%) minmax(0,1fr)}
+.case-page label:not(.check) {display:grid;gap:6px;min-width:0;font-size:14px}
+.case-page input:not([type=checkbox]),.case-page select {width:100%;min-width:0;max-width:100%}
+.case-line,.case-links {display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;margin:12px 0}
+.case-links {justify-content:flex-start}
+.case-scroll,#case-detail {border:1px solid var(--line);border-radius:10px;background:var(--surface);overflow-wrap:anywhere}
+.case-scroll {overflow:auto;max-height:72vh}
+.case-choice {display:grid;gap:6px;width:100%;padding:14px 16px;white-space:normal;text-align:left;background:transparent;color:var(--ink);border:0;border-bottom:1px solid var(--line);border-radius:0}
+.case-choice strong,.case-choice .sub {overflow-wrap:anywhere;white-space:normal;min-width:0}
+.case-choice:hover,.case-choice[aria-pressed=true] {background:color-mix(in srgb,var(--accent) 12%,var(--surface))}
+.case-choice[aria-pressed=true] {box-shadow:inset 4px 0 var(--accent)}
+#case-detail {padding:20px;align-self:start}
+#case-detail h2 {margin:8px 0 14px;font-size:21px}
+#case-detail li {margin-bottom:10px}
+#case-detail li div {margin-top:4px}
+#case-detail dt {font-size:13px;color:var(--ink-2)}
+#case-detail dd {margin:0 0 10px}
+.case-visit {border-top:1px solid var(--line);padding:6px 0}
+.case-launch {display:grid;gap:12px}
+.case-back {display:none}
+@media(max-width:810px){
+  .case-tools,.case-grid {grid-template-columns:minmax(0,1fr);gap:12px}
+  .case-scroll {max-height:36vh}
+  .case-back {display:block;margin-bottom:14px}
+  #case-detail {padding:14px;scroll-margin-top:12px}
+}

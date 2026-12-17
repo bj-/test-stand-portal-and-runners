@@ -12,6 +12,16 @@ class Base(DeclarativeBase):
     pass
 
 
+class CatalogCase(Base):
+    __tablename__ = "case_catalog"
+
+    snapshot: Mapped[str] = mapped_column(String(64), primary_key=True)
+    identity: Mapped[str] = mapped_column(String(160), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    search: Mapped[str] = mapped_column(Text)
+    payload: Mapped[dict] = mapped_column(Json)
+
+
 class Project(Base):
     __tablename__ = "projects"
 

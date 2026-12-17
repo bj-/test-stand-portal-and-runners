@@ -5,6 +5,7 @@ import { ApiError, canReadProjects, getJson, permits, sendJson, type Me } from "
 import { ChangePassword, LoginPage, PasswordSuggestion, ProfilePage, UserCardPage, UsersPage } from "./access";
 import { DashboardPage, HelpPageView } from "./dashboard";
 import { HelpCenter } from "./helpcenter";
+import { CasePage } from "./cases";
 import { BatchPage, JobPage, JobsPage, StartPage } from "./jobs";
 import { LegacyStandPage, SeedPage, StandsPage } from "./stands";
 import { StandCreatePage } from "./stand-create";
@@ -97,6 +98,7 @@ function App() {
           <Route path="/register" element={me.is_guest ? <RegisterPage /> : <Navigate to="/" replace />} />
           <Route path="/" element={<DashboardPage key={me.is_guest ? "guest" : me.name} canRun={canRun} infrastructureAdmin={!me.is_guest && me.role === "admin"} />} />
           <Route path="/infrastructure" element={!me.is_guest && me.role === "admin" ? <InfrastructurePage /> : denied} />
+          <Route path="/tests" element={canReadProjects(me) ? <CasePage key={me.name} me={me} /> : denied} />
           <Route path="/runs" element={<RunsPage />} />
           <Route path="/runs/:id" element={<RunPage />} />
           <Route path="/summaries" element={<ProjectSummariesPage />} />

@@ -35,6 +35,8 @@ def _requirements(project, job):
 
     spec = job.spec or {}
     required = {required_capability(project, job)}
+    if spec.get("tests_commit"):
+        required.add("test-revision-v1")
     host = spec.get("target_host") if job.kind in WORKSPACE_JOBS else None
     target = spec.get("stand_target") if job.kind == "run" else None
     if target:

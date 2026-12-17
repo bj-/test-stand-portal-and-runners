@@ -20,6 +20,7 @@ from .db import get_session
 from .importer import sync_project
 from .models import Bug, Run, TestResult
 from .permissions import RESULT_SYNC
+from .cases import router as cases_router
 from .project_summaries import router as project_summaries_router
 from .infrastructure import router as infrastructure_router
 from .scheduler import router as scheduler_router
@@ -401,6 +402,7 @@ app.include_router(users.router)
 app.include_router(registration.router)
 app.include_router(role_settings.router)
 app.include_router(updates.router)
+app.include_router(cases_router)
 app.include_router(jobs.router)
 app.include_router(managed_stands.router)
 app.include_router(git_servers.router)

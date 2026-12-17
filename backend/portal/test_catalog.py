@@ -1,6 +1,9 @@
 """Статический каталог: YAML и AST, без импорта кода репозитория тестов."""
 import ast
 import fnmatch
+from collections import OrderedDict
+from threading import Lock
+import hashlib
 import re
 import subprocess
 from pathlib import Path, PurePosixPath
@@ -9,11 +12,14 @@ import yaml
 
 
 class Repository:
-    def __init__(self, root: Path, ref: str, *, batch=True):
+    def __init__(self, root: Path, ref: str, *, batch=True, lazy=False):
         self.root = root.resolve()
         self.batch = batch
         self.commit = None
-        self.cache = None
+        self.cache = {}
+        self.requests = {}
+        self.functions = {}
+        self.sources = {}
         if (root / ".git").exists():
             for name in (f"refs/remotes/origin/{ref}", f"refs/heads/{ref}", f"refs/tags/{ref}"):
                 result = self.git("rev-parse", "--verify", f"{name}^{{commit}}", check=False)
@@ -22,14 +28,20 @@ class Repository:
                     break
             if not self.commit:
                 raise ValueError("ветка каталога отсутствует в локальном зеркале")
-            listing = self.git("ls-tree", "-rz", "--full-tree", self.commit).stdout
-            self.files = {line.split("\t", 1)[1] for line in listing.split("\0")
-                          if line.startswith("100")}
+            if not lazy:
+                self.list_files()
         else:
             if ref != "main":
                 raise ValueError("каталог без git доступен только для main")
             self.files = {p.relative_to(root).as_posix() for p in root.rglob("*")
                           if p.is_file() and p.resolve().is_relative_to(self.root)}
+
+    def list_files(self):
+        if self.commit:
+            listing = self.git("ls-tree", "-rz", "--full-tree", self.commit).stdout
+            self.oids = {line.split("\t", 1)[1]: line.split("\t", 1)[0].split()[2]
+                         for line in listing.split("\0") if line.startswith("100")}
+            self.files = set(self.oids)
 
     def git(self, *args, check=True, binary=False, input=None):
         return subprocess.run(["git", "-c", f"safe.directory={self.root}", "-c", "core.quotePath=false", "-C", str(self.root), *args],
@@ -42,27 +54,32 @@ class Repository:
             raise ValueError(f"файл отсутствует в репозитории: {path}")
         if not self.commit:
             return (self.root / path).read_text(encoding="utf-8")
-        if not self.batch:
-            return self.git("cat-file", "blob", f"{self.commit}:{path}").stdout
-        if self.cache is None:
-            # Один процесс на каталог, а не git show для каждого из тысяч запросов.
-            paths = sorted(p for p in self.files if p.endswith((".yaml", ".py")) and not any(c in p for c in "\r\n"))
-            payload = "".join(f"{self.commit}:{p}\n" for p in paths).encode("utf-8")
-            output = self.git("cat-file", "--batch", binary=True, input=payload).stdout
-            self.cache = {}
-            offset = 0
-            for name in paths:
-                end = output.index(b"\n", offset)
-                size = int(output[offset:end].rsplit(b" ", 1)[1])
-                offset = end + 1
-                self.cache[name] = output[offset:offset + size].decode("utf-8")
-                offset += size + 1
         if path not in self.cache:
-            raise ValueError("неподдерживаемый файл каталога")
+            self.prefetch([path])
         return self.cache[path]
 
+    def prefetch(self, paths):
+        if not self.commit:
+            return
+        # ls-tree уже отдал blob ID. Git не должен заново искать каждый путь от корня.
+        paths = sorted(set(paths) - self.cache.keys())
+        for i in range(0, len(paths), 512):
+            chunk = paths[i:i + 512]
+            ids = [self.oids[name] for name in chunk]
+            output = self.git("cat-file", "--batch", binary=True,
+                              input=("\n".join(ids) + "\n").encode()).stdout
+            offset = 0
+            for name, oid in zip(chunk, ids):
+                end = output.index(b"\n", offset)
+                ident, kind, length = output[offset:end].decode().split()
+                if ident != oid or kind != "blob":
+                    raise ValueError("неожиданный объект каталога")
+                offset = end + 1
+                self.cache[name] = output[offset:offset + int(length)].decode("utf-8")
+                offset += int(length) + 1
+
     def yaml(self, path):
-        return yaml.safe_load(self.read(path)) or {}
+        return yaml.load(self.read(path), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
 
 
 def metadata(description):
@@ -76,27 +93,63 @@ def metadata(description):
             "tags": field("метки"), "priority": (field("приоритет") or [None])[0]}
 
 
-def newman_ids(repo, suite):
+def private(path):
+    return any(x in path.lower() for x in ("restricted/", "ai-restricted:", "[draft]"))
+
+
+def candidates(repo, root, suite):
+    items = suite.get("items")
+    for path in sorted(repo.files):
+        if not path.startswith(root + "/") or not path.endswith(".request.yaml"):
+            continue
+        ident = path[len(root) + 1:-len(".request.yaml")]
+        if items not in (None, "all") and not any(ident == x or (x.endswith("/") and ident.startswith(x)) for x in items):
+            continue
+        if any(ident == x or ident.startswith(x.rstrip("/") + "/") for x in suite.get("exclude") or []):
+            continue
+        yield path, ident
+
+
+_metadata = OrderedDict()
+_cache_lock = Lock()
+
+
+def request_info(digest, raw):
+    with _cache_lock:
+        if digest in _metadata:
+            return _metadata[digest]
+    data = yaml.load(raw, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
+    meta = metadata(data.get("description"))
+    flags = " ".join(s.get("code", "") for s in data.get("scripts") or []
+                     if s.get("type") in ("beforeRequest", "http:beforeRequest"))
+    info = {**meta, "method": str(data.get("method") or "")[:12],
+            "destructive": bool(re.search(r'needFlag\(\s*"allowDestructive"', flags))}
+
+    with _cache_lock:
+        _metadata[digest] = info
+        if len(_metadata) > 16000:
+            _metadata.popitem(last=False)
+    return info
+
+
+def newman_ids(repo, suite, *, public=False):
     config = repo.yaml("autotest.yaml") if "autotest.yaml" in repo.files else {}
     root = str(PurePosixPath(config.get("collections", "postman/collections")) / suite["collection"])
     if PurePosixPath(root).is_absolute() or ".." in PurePosixPath(root).parts:
         raise ValueError("каталог коллекций должен находиться внутри репозитория")
     out = []
-    for path in sorted(repo.files):
-        if not path.startswith(root + "/") or not path.endswith(".request.yaml"):
+    selected = [(p, ident) for p, ident in candidates(repo, root, suite) if not public or not private(p)]
+    repo.prefetch(p for p, _ in selected)
+    for path, ident in selected:
+        if path not in repo.requests:
+            raw = repo.read(path)
+            repo.requests[path] = None if public and private(raw) else request_info(
+                hashlib.sha256(raw.encode()).digest(), raw)
+        meta = repo.requests[path]
+        if meta is None or (public and "sg-restricted" in meta["tags"]):
             continue
-        ident = path[len(root) + 1:-len(".request.yaml")]
-        data = repo.yaml(path)
-        meta = metadata(data.get("description"))
-        flags = " ".join(s.get("code", "") for s in data.get("scripts") or []
-                         if s.get("type") in ("beforeRequest", "http:beforeRequest"))
-        destructive = bool(re.search(r'needFlag\(\s*"allowDestructive"', flags))
+        destructive = meta["destructive"]
         groups = {t for t in meta["tags"] if t.startswith("sg-")}
-        items = suite.get("items")
-        if items not in (None, "all") and not any(ident == x or (x.endswith("/") and ident.startswith(x)) for x in items):
-            continue
-        if any(ident == x or ident.startswith(x.rstrip("/") + "/") for x in suite.get("exclude") or []):
-            continue
         only = suite.get("only")
         if only not in (None, "destructive", "security", "functional"):
             raise ValueError("неизвестное ограничение only")
@@ -111,11 +164,37 @@ def newman_ids(repo, suite):
             continue
         if suite.get("tags") and not set(suite["tags"]) & set(meta["tags"]):
             continue
+        repo.sources[ident] = path
         out.append(ident)
     return out
 
 
-def pytest_ids(repo, suite):
+def definitions(path, raw):
+    found = {}
+
+    def collect(node, prefix=""):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or not node.name.startswith("test"):
+            return
+        title = ""
+        for deco in node.decorator_list:
+            if (isinstance(deco, ast.Call) and isinstance(deco.func, ast.Attribute)
+                    and deco.func.attr == "title" and deco.args and isinstance(deco.args[0], ast.Constant)
+                    and isinstance(deco.args[0].value, str)):
+                title = deco.args[0].value
+        ident = f"{path}::{prefix}{node.name}"
+        found[ident] = {"title": title[:320], "line": node.lineno,
+                        "hash": hashlib.sha256(ast.dump(node).encode()).hexdigest()}
+
+    for node in ast.parse(raw, filename=path).body:
+        if isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+            for method in node.body:
+                collect(method, node.name + "::")
+        else:
+            collect(node)
+    return found
+
+
+def pytest_ids(repo, suite, *, public=False):
     out = set()
     for target in suite.get("paths") or ["."]:
         target = str(target).replace("\\", "/").rstrip("/")
@@ -126,14 +205,12 @@ def pytest_ids(repo, suite):
                 continue
             if path != target and not any(fnmatch.fnmatch(PurePosixPath(path).name, pattern) for pattern in ("test_*.py", "*_test.py")):
                 continue
-            tree = ast.parse(repo.read(path), filename=path)
-            for node in tree.body:
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
-                    out.add(f"{path}::{node.name}")
-                if isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
-                    for method in node.body:
-                        if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)) and method.name.startswith("test"):
-                            out.add(f"{path}::{node.name}::{method.name}")
+            if public and private(path):
+                continue
+            if path not in repo.functions:
+                raw = repo.read(path)
+                repo.functions[path] = {} if public and private(raw) else definitions(path, raw)
+            out.update(repo.functions[path])
     return sorted(out)
 
 
@@ -150,7 +227,7 @@ def suite_metadata(root, suite_path, ref):
     """Проверка набора в выбранном ref без discovery/AST полного каталога тестов."""
     repo = Repository(root, ref, batch=False)
     suite = _suite(repo, suite_path)
-    return {"destructive": suite.get("only") == "destructive"}
+    return {"destructive": suite.get("only") == "destructive", "commit": repo.commit}
 
 
 def test_catalog(root, runner, suite_path, ref):
