@@ -304,6 +304,7 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
   const ids=new Set(group?.ids??(leaf?[leaf.id]:[]));
   const related=visible.filter(j=>j.ids.some(key=>ids.has(key)));
   const shown=related.filter(active);
+  const last=related.find(j=>!active(j));
   const current=jobs.find(j=>j.id===watch);
   return <>
     <div className="case-env">
@@ -340,12 +341,12 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
           {[...shown,...(group?[]:related.filter(j=>!active(j)).slice(0,2))].map(j=><div className="case-task" data-state={j.status} key={j.id}>
             <Link to={"/jobs/"+j.id}>Задание №{j.id}</Link> {status[j.status]} · {j.target} · тестов {j.ids.length}
             {j.score&&<span>Весь прогон · {j.score.passed} из {j.score.total} · с ошибками {j.score.failed}</span>}
-            {j.run&&<Link to={"/runs/"+j.run}>Прогон</Link>}
+            {j.run&&(j.score?<Link to={"/runs/"+j.run}>Прогон</Link>:<span>Ожидается импорт отчета</span>)}
             {active(j)&&page.runner==="pytest"&&watch!==j.id&&<button onClick={()=>view(j.id)}>Смотреть</button>}
           </div>)}
         </div>
         {group?<GroupView key={group.key+envKey} {...{page,project,me,queued,group,targets}}/>:
-          leaf?<CardView key={leaf.id+screen} {...{me,page,project,queued,targets}} id={leaf.id} finished={related.find(j=>!active(j))?.id}/>:
+          leaf?<CardView key={leaf.id+screen} {...{me,page,project,queued,targets}} id={leaf.id} finished={last&&String(last.id)+"/"+String(last.score?.total)}/>:
           <p>Выбор отсутствует в текущей версии. Выберите группу или тест.</p>}
       </section>
     </div>
@@ -440,7 +441,7 @@ function VisitResult({visit}:{visit:Visit}) {
   </div>;
 }
 
-function CardView(ctx: Context & {id:string;finished?:number}) {
+function CardView(ctx: Context & {id:string;finished?:string}) {
   const {me, project, page, id} = ctx;
   const [tab, open] = useState("Сценарий");
   const [onlyFailures, failures] = useState(false);
