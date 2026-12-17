@@ -168,6 +168,7 @@ class JobProjectFilter(BaseModel):
     code: str
     title: str
     stands: list[JobStandFilter]
+    profiles: list[dict] | None = None
 
 
 class JobBatchOut(BaseModel):
@@ -581,12 +582,13 @@ def jobs(project: str | None = None, stand: str | None = None, kind: str | None 
     ])
 
 
-@router.get("/jobs/filters", response_model=list[JobProjectFilter], dependencies=[people])
+@router.get("/jobs/filters", response_model=list[JobProjectFilter], response_model_exclude_none=True, dependencies=[people])
 def job_filters(session: Session = Depends(get_session)):
     """Имена из каталога и истории. Действующие стенды доступны даже без задач."""
-    owners = {}
+    owners, profiles = {}, {}
     try:
         registry = load_registry(session)
+        profiles = {s["code"]: s.get("profiles") for s in registry.summaries}
         owners = {k:v.owner for k,v in registry.projects.items() if v.owner}
         projects = {item["code"]: item["title"] for item in registry.summaries}
         stands = {code: {stand.name: JobStandFilter(id=stand.name, title=stand.title) for stand in project.stands}
@@ -605,7 +607,7 @@ def job_filters(session: Session = Depends(get_session)):
             stand_id, JobStandFilter(id=stand_id, title=title or stand_id, historical=True),
         )
     return [JobProjectFilter(
-        code=code, title=title,
+        code=code, title=title, profiles=profiles.get(code),
         stands=sorted(stands.get(code, {}).values(), key=lambda item: (item.historical, item.title.casefold(), item.id)),
     ) for code, title in sorted(projects.items(), key=lambda item: (item[1].casefold(), item[0]))]
 

@@ -39,7 +39,7 @@ function destination(targets:Destinations,suite:string){
 }
 function Destination({targets}:{targets:(Target|undefined)[]}){
   return targets.length&&targets.every(Boolean)?<div className="case-dest">Запуск · {[...new Set(targets.map(t=>t!.name))].join(" + ")}</div>:
-    <button type="button" onClick={()=>{const select=document.querySelector<HTMLSelectElement>(".case-env select:has(option:checked[value=''])");select?.focus();select?.scrollIntoView({block:"center"})}}>Выберите окружение в шапке</button>;
+    <button type="button" onClick={()=>{const select=document.querySelector<HTMLSelectElement>(".case-env select:enabled:has(option:checked[value=''])")??document.querySelector<HTMLSelectElement>(".case-env select:enabled");select?.focus();select?.scrollIntoView({block:"center"})}}>Выберите окружение в шапке</button>;
 }
 
 type Context = { project: string; page: TreePage; me: Me; queued:(jobs:Marker[])=>void; targets:Destinations };

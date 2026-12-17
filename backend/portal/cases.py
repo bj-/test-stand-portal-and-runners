@@ -414,9 +414,7 @@ def tree(code: str, ref: str = "main", q: str = Query("", max_length=300), kind:
         items.append(dict(module=module, **{k: item[k] for k in (
             "id", "kind", "title", "version", "documented", "tree")}))
     screens = []
-    for stand in project.stands:
-        if not bindings:
-            break
+    for stand in (project.stands if info["bindings"] or not project.profiles else []):
         for link in stand.links:
             url = link["url"]
             parts = urlsplit(url)

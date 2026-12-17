@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { getJson, permits, sendJson, type Me, type Project, type Stand, type StandAction, type StandInfo, type StandRun } from "./api";
+import { projectOwner, getJson, permits, sendJson, type Me, type Project, type Stand, type StandAction, type StandInfo, type StandRun } from "./api";
 import { StandPower, StandState, POWER_ACTIONS } from "./stand-power";
 import { Loaded, Markdown, formatDate, useLoad } from "./common";
 import { ConfirmDialog, type Consequences } from "./confirm";
@@ -119,7 +119,9 @@ function StandCard({ project, stand, storageScope, me, disabled, onRefresh }: { 
 
 export function LegacyStandPage({ me }: { me: Me }) {
   const { project = "", name = "" } = useParams();
-  return <LegacyStandDetail key={`${project}/${name}`} me={me} project={project} name={name} />;
+  const projects=useLoad(()=>getJson<Project[]>("/api/projects"),[]);
+  const owner=projectOwner(projects.data??[],project)?.code??project;
+  return <LegacyStandDetail key={`${owner}/${name}`} me={me} project={owner} name={name} />;
 }
 
 function LegacyStandDetail({ me, project, name }: { me: Me; project: string; name: string }) {

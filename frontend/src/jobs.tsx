@@ -344,6 +344,9 @@ function JobsTable({ url, query, filtered, page, offset, projects }: {
 }) {
   const state = usePolling<{ total: number; items: JobListItem[] }>(url, (data) => !data.items.some((job) => active(job.status)));
   const projectByCode = new Map(projects.map((item) => [item.code, item]));
+  for(const project of projects)for(const profile of project.profiles??[]){
+    projectByCode.set(profile.code,{...project,title:project.title+" · "+profile.title});
+  }
   function pageUrl(target: number) {
     const next = new URLSearchParams(query);
     if (target > 1) next.set("page", String(target));
