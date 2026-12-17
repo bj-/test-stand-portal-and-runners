@@ -27,3 +27,39 @@
   .case-back {display:block;margin-bottom:14px}
   #case-detail {padding:14px;scroll-margin-top:12px}
 }
+
+.case-grid {align-items:start}
+#case-list {position:sticky;top:12px;min-width:0}
+.case-scroll {max-height:80vh;overscroll-behavior:contain;scrollbar-gutter:stable}
+.case-folder {display:flex;align-items:stretch;border-bottom:1px solid var(--line)}
+.case-folder button,.case-crumb button {border:0;background:transparent;color:var(--ink);padding:8px;min-width:0;white-space:normal;overflow-wrap:anywhere;text-align:left}
+.case-folder button:first-child {min-width:32px;text-align:center;color:var(--ink-2)}
+.case-folder button:last-child {display:flex;flex:1;gap:6px;align-items:center;justify-content:space-between}
+.case-folder button:hover,.case-crumb button:hover,.case-folder button[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 13%,var(--surface))}
+.case-folder strong {flex:1;font-size:14px;font-weight:600}
+.case-children {margin-left:10px;border-left:1px solid var(--line)}
+.case-children .case-choice {padding:9px 12px;gap:3px}
+.case-choice strong {font-weight:500;font-size:14px}
+.case-crumb {display:flex;flex-wrap:wrap;align-items:center}
+.case-crumb button {font-size:13px;padding:4px;color:var(--accent)}
+.case-crumb button+button:before {content:"›";margin-right:7px;color:var(--ink-2)}
+.case-badge,.case-task {border-radius:6px;font-size:12px;padding:4px 7px;color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,var(--surface));justify-self:start}
+.case-task {display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0;font-size:14px;padding:8px}
+.case-task button {padding:4px 10px}
+.case-page [data-state=failed]{color:var(--critical,#b4383f)}
+.case-page [data-state=queued],.case-page [data-state=running]{border-left:3px solid var(--accent)}
+.case-frames img,.case-screen iframe {width:100%;border:1px solid var(--line);border-radius:8px}
+.case-screen iframe {height:60vh;min-height:420px}
+.case-frames img {max-height:55vh;object-fit:contain}
+.case-frames,.case-screen {margin-bottom:16px}
+.case-wide {grid-template-columns:minmax(210px,26%) minmax(0,1fr)}
+.case-page details summary {cursor:pointer}
+.case-launch details div {padding:5px 0}
+.case-launch select {text-overflow:ellipsis}
+@media(max-width:810px) {
+  #case-list {position:static}
+  .case-scroll {max-height:38vh}
+  .case-wide {grid-template-columns:minmax(0,1fr)}
+  .case-children {margin-left:6px}
+  .case-page .segments {flex-wrap:wrap}
+}

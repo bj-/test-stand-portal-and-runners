@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useEffect, useState, useMemo, type ReactNode } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { getJson, permits, sendJson, type Catalog, type Job, type Me, type Project } from "./api";
 import { formatDate, Loaded, useLoad, Verdict } from "./common";
+import { StandScreen, type Screen } from "./stand-screen";
 import "./cases.css";
 
 type Summary = { id: string; kind: string; title: string; selector: string; version: string; documented: boolean };
@@ -18,7 +19,7 @@ type Detail = { item: Card; history: Visit[]; more: boolean };
 type Branches = { empty_ref?: string; refs: string[]; current: string | null };
 type Page = { items: Summary[]; snapshot: string; total: number; size: number; issues: string[];
   runner: string; commit: string | null; ref: string; offset: number };
-type Context = { project: string; page: Page; me: Me };
+type Context = { project: string; page: TreePage; me: Me; queued:(jobs:Marker[])=>void; chosen?:Screen };
 const groups = ["", "Web", "E2E", "API", "Mobile", "Other"];
 const endpoint = (code: string) => "/api/projects/" + encodeURIComponent(code) + "/cases";
 const params = (values: Record<string, string>) => new URLSearchParams(values).toString();
@@ -38,11 +39,11 @@ export function CasePage({ me }: { me: Me }) {
   useEffect(() => { setInput(q); }, [q]);
   useEffect(() => {
     if (input === q) return;
-    const timer = setTimeout(() => update({q: input, id: "", offset: ""}, true), 350);
+    const timer = setTimeout(() => update({q: input, id: "", node:"", offset: ""}, true), 350);
     return () => clearTimeout(timer);
   }, [input, url]);
   const kind = url.get("kind") ?? "";
-  const filter = {id: "", offset: ""};
+  const filter = {id: "", node:"", offset: ""};
   return <div className="case-page">
     <header className="page-head"><div><h1>Тесты</h1><div className="sub">Сценарии, результаты и точечный запуск</div></div>
       <button onClick={() => reload(refresh + 1)}>Обновить</button></header>
@@ -117,51 +118,276 @@ function Inventory({project, me}: {project: string; me: Me}) {
     setUrl(next);
   }
   return <Loaded state={branches}>{b => b.refs.length === 0 ? <p className="message">Репозиторий тестов еще не подключен.</p> : <>
-    <label className="case-ref">Ветка тестов<select value={ref} onChange={e => pick({ref:e.target.value, id:"", offset:""})}>
+    <label className="case-ref">Ветка тестов<select value={ref} onChange={e => pick({ref:e.target.value, id:"", node:"", offset:""})}>
       {b.refs.map(v => <option key={v} value={v}>{v}</option>)}</select></label>
     {b.empty_ref && ref===b.current && <p className="sub">В ветке {b.empty_ref} нет наборов. Показана последняя ветка с наборами · {b.current}.</p>}
     <Results key={args} {...{args, project, me, pick}} id={url.get("id")} />
   </>}</Loaded>;
 }
 
-function Results({args, project, me, pick, id}: {args:string; project:string; me:Me; pick:(s:Record<string,string>)=>void; id:string|null}) {
-  const state = useLoad(() => getJson<Page>(endpoint(project) + "?" + args), [args,project]);
-  return <Loaded state={state}>{page => {
-    const current = id || page.items[0]?.id;
-    return <>
+type Leaf = Summary & {tree:string[]};
+type TreePage = Omit<Page,"items"> & {items:Leaf[]; bindings:Record<string,string[]>; screens:Screen[]};
+type Folder = {name:string; path:string[]; key:string; children:Map<string,Folder>; leaves:Leaf[]; ids:string[]};
+type Marker = {id:number; ids:string[]; target:string; status:string; run:string|null};
+const status:Record<string,string> = {queued:"В очереди", running:"Выполняется", done:"Завершено", failed:"Ошибка", cancelled:"Отменено"};
+const active = (j:Marker) => ["queued","running"].includes(j.status);
+function indexTree(items:Leaf[]) {
+  const nodes = new Map<string,Folder>();
+  function folder(name:string,path:string[]):Folder {
+    const key=JSON.stringify(path);
+    const node:Folder={name,path,key,children:new Map(),leaves:[],ids:[]};
+    nodes.set(key,node);
+    return node;
+  }
+  const root=folder("Все тесты",[]);
+  for (const leaf of [...items].sort((a,b)=>(a.documented?a.id:a.title).localeCompare(b.documented?b.id:b.title,"ru",{numeric:true}))) {
+    let node=root;
+    node.ids.push(leaf.id);
+    for (const name of leaf.tree) {
+      if (!node.children.has(name)) node.children.set(name,folder(name,[...node.path,name]));
+      node=node.children.get(name)!;
+      node.ids.push(leaf.id);
+    }
+    node.leaves.push(leaf);
+  }
+  return {nodes,root};
+}
+
+type Pick = (s:Record<string,string>)=>void;
+function Results({args, project, me, pick, id}: {args:string; project:string; me:Me; pick:Pick; id:string|null}) {
+  const state = useLoad(() => getJson<TreePage>(endpoint(project) + "/tree?" + args), [args,project]);
+  return <Loaded state={state}>{page => <>
       <div className="case-line sub"><span>Найдено {page.total} из {page.size} · {page.runner}</span>
         <span>{page.commit ? "Версия тестов " + page.commit.slice(0,12) : "Рабочая копия без Git"}</span></div>
       {page.issues.length>0 && <details className="message"><summary>Не удалось разобрать наборы ({page.issues.length})</summary>{page.issues.join(", ")}</details>}
       {!page.size && <p className="message">В этой ветке нет доступных наборов для исполнителя {page.runner}. Проверьте ветку и папку suites.</p>}
       {page.size>0 && !page.total && <p className="message">Нет совпадений. Измените поиск или направление.</p>}
-      {page.total>0 && <div className="case-grid">
-        <div id="case-list"><div className="case-scroll">
-          {page.items.map(s => <button key={s.id} className="case-choice" aria-pressed={current===s.id} onClick={()=>{
-            pick({id:s.id});
-            if (window.matchMedia("(max-width: 810px)").matches) document.getElementById("case-detail")?.scrollIntoView();
-          }}>
-            <span className="sub">{s.kind} · {s.documented?s.id:s.selector}</span>
-            <strong>{s.title}</strong>
-          </button>)}
-        </div>
-        {page.total>50 && <div className="case-line">
-          <button disabled={page.offset===0} onClick={()=>pick({id:"",offset:String(page.offset-50)})}>Назад</button>
-          {page.offset+1}–{page.offset+page.items.length}
-          <button disabled={page.offset+50>=page.total} onClick={()=>pick({id:"",offset:String(page.offset+50)})}>Далее</button>
-        </div>}</div>
-        <section id="case-detail">{current && <CardView key={current} {...{me,page,project}} id={current}/>}</section>
-      </div>}
-    </>;
-  }}</Loaded>;
+      {page.total>0 && <Explorer {...{page,project,me,pick,id}}/>}
+    </>}</Loaded>;
 }
 
-function CardView(ctx: Context & {id:string}) {
+function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;pick:Pick;id:string|null}) {
+  const [url]=useSearchParams();
+  const {nodes,root}=useMemo(()=>indexTree(page.items),[page]);
+  const group=nodes.get(url.get("node")||"");
+  const leaf=group?undefined:id?page.items.find(i=>i.id===id):page.items[0];
+  const path=group?.path??leaf?.tree??[];
+  const selected=JSON.stringify(path);
+  const [expanded,expand]=useState(new Set<string>());
+  const [jobs,show]=useState<Marker[]>([]);
+  const [watch,view]=useState<number>();
+  const [stale,warn]=useState(false);
+  const [revision,refresh]=useState(0);
+  const [screen,selectScreen]=useState("");
+  const chosen=page.screens.find(s=>s.url===screen);
+  const [notice,say]=useState("");
+  const [wide,widen]=useState(false);
+  useEffect(()=>{
+    expand(old=>{
+      const next=new Set(old);
+      for(let i=0;i<=path.length;i++) next.add(JSON.stringify(path.slice(0,i)));
+      return next;
+    });
+  },[selected,leaf?.id]);
+  useEffect(()=>{
+    const list=document.querySelector(".case-scroll");
+    const target=list?.querySelector('[aria-pressed="true"]');
+    if(list && target){
+      const dy=target.getBoundingClientRect().top-list.getBoundingClientRect().top;
+      if(dy<0||dy+target.clientHeight>list.clientHeight)list.scrollTop+=dy-list.clientHeight/3;
+    }
+  },[expanded,selected,leaf?.id]);
+  useEffect(()=>{
+    let alive=true, timer=0;
+    async function poll(){
+      let delay=9000;
+      try{
+        const rows=await getJson<Marker[]>(endpoint(project)+"/activity?"+params({ref:page.ref,snapshot:page.snapshot}));
+        if(!alive)return;
+        if(rows.some(active))delay=1800;
+        show(rows);warn(false);
+      }catch{if(alive)warn(true)}
+      if(alive)timer=window.setTimeout(poll,delay);
+    }
+    poll();
+    return ()=>{alive=false;clearTimeout(timer)};
+  },[page,revision]);
+  function queued(rows:Marker[]) {
+    show(old=>[...rows,...old.filter(x=>!rows.some(r=>r.id===x.id))]);
+    refresh(v=>v+1);
+    if(page.runner==="pytest" && path[0]!=="API")view(rows[0].id);
+  }
+  const running=new Map<string,Marker>(), latest=new Map<string,Marker>();
+  for(const j of jobs)for(const key of j.ids){
+    if(active(j)&&(!running.has(key)||j.status==="running"))running.set(key,j);
+    if(!latest.has(key))latest.set(key,j);
+  }
+  function choose(node:Folder){
+    say("");
+    pick({node:node.key,id:""});
+    expand(old=>new Set(old).add(node.key));
+  }
+  function locate(token:string){
+    const dest=page.bindings[token];
+    const node=dest && nodes.get(JSON.stringify(dest));
+    if(node)choose(node);
+    else say(dest?"Нет тестов для «"+dest.join(" › ")+"» в текущей выборке.":"Для элемента пока нет привязки.");
+  }
+  function branch(n:Folder):ReactNode{
+    const open=expanded.has(n.key);
+    const count=n.ids.reduce((v,key)=>v+Number(running.has(key)),0);
+    return <div key={n.key} className="case-branch">
+      <div className="case-folder">
+        <button aria-label={(open?"Свернуть ":"Раскрыть ")+n.name} aria-expanded={open} onClick={()=>{
+          const next=new Set(expanded);open?next.delete(n.key):next.add(n.key);expand(next);
+        }}>{open?"▾":"▸"}</button>
+        <button aria-pressed={group===n} onClick={()=>choose(n)}><strong>{n.name}</strong>
+          {!!count && <span className="case-badge" title="В очереди или выполняются">▶ {count}</span>}<span className="sub">{n.ids.length}</span></button>
+      </div>
+      {open && <div className="case-children">
+        {Array.from(n.children.values()).sort((a,b)=>a.name.localeCompare(b.name,"ru")).map(branch)}
+        {n.leaves.map(i=>{
+          const j=running.get(i.id)||latest.get(i.id);
+          return <button key={i.id} className="case-choice" aria-pressed={i===leaf} onClick={()=>{
+            say("");pick({id:i.id,node:""});
+            if(matchMedia("(max-width:810px)").matches)document.getElementById("case-detail")?.scrollIntoView();
+          }}>
+            {i.documented && <span className="sub">{i.id}</span>}<strong>{i.title}</strong>
+            {j&&<span data-state={j.status} className="case-badge">{status[j.status]} · №{j.id}</span>}
+          </button>})}
+      </div>}
+    </div>;
+  }
+  const ids=new Set(group?.ids??(leaf?[leaf.id]:[]));
+  const related=jobs.filter(j=>j.ids.some(key=>ids.has(key)));
+  const shown=related.filter(active);
+  const current=jobs.find(j=>j.id===watch);
+  return <>
+    {page.screens.length>0 && <div className="case-line">
+      <label>Интерфейс стенда<select value={screen} onChange={e=>{selectScreen(e.target.value);widen(false);say("")}}>
+        <option value="">Без просмотра</option>
+        {page.screens.map(s=><option key={s.url} value={s.url}>{s.name}</option>)}</select></label>
+      {chosen&&<button onClick={()=>widen(!wide)}>{wide?"Обычная ширина":"Расширить экран"}</button>}
+    </div>}
+    <div className={"case-grid"+(wide?" case-wide":"")}>
+      <div id="case-list"><div className="case-scroll">{branch(root)}</div>
+        {stale && <p role="alert">Статусы временно не обновляются.</p>}
+      </div>
+      <section id="case-detail">
+        {chosen&&<StandScreen key={screen} screen={chosen} locate={locate}/>}
+        {notice&&<p role="status" className="message">{notice}</p>}
+        {current&&<Frames key={current.id} job={current} close={()=>view(undefined)}/>}
+        <div className="case-crumb">{path.map((p,i)=><button key={i} onClick={()=>choose(nodes.get(JSON.stringify(path.slice(0,i+1)))!)}>{p}</button>)}</div>
+        <div aria-live="polite">
+          {[...shown,...related.filter(j=>!active(j)).slice(0,2)].map(j=><div className="case-task" data-state={j.status} key={j.id}>
+            <Link to={"/jobs/"+j.id}>№{j.id}</Link> {status[j.status]} · {j.target} · {j.ids.length} тест.
+            {j.run&&<Link to={"/runs/"+j.run}>Прогон</Link>}
+            {active(j)&&page.runner==="pytest"&&watch!==j.id&&<button onClick={()=>view(j.id)}>Смотреть</button>}
+          </div>)}
+        </div>
+        {group?<GroupView key={group.key+screen} {...{page,project,me,queued,group,chosen}}/>:
+          leaf?<CardView key={leaf.id+screen} {...{me,page,project,queued,chosen}} id={leaf.id} finished={related.find(j=>!active(j))?.id}/>:
+          <p>Выбор отсутствует в текущей версии. Выберите группу или тест.</p>}
+      </section>
+    </div>
+  </>;
+}
+
+type Plan = {common:string[]; skipped:string[]; tasks:{suite:string; name:string; items:string[]; destructive:boolean; gate:boolean}[]};
+function targetsFor(catalog:Catalog, chosen?:Screen) {
+  return [...(catalog.legacy_environments??catalog.environments)
+    .filter(env=>!chosen||chosen.environments.includes(env)).map(env=>({env,stand_id:null,name:env})),
+    ...(chosen?[]:(catalog.run_stands??[]).flatMap(s=>s.bindings.map(b=>({env:b.id,stand_id:s.id,name:s.name+" · "+b.title}))))];
+}
+
+function GroupView({group,project,page,me,queued,chosen}:Context & {group:Folder}) {
+  const [url]=useSearchParams();
+  const [suite,choose]=useState("");
+  const [target,setTarget]=useState("");
+  const [partial,allow]=useState(false);
+  const [confirmed,confirm]=useState(false);
+  const [error,fail]=useState("");
+  const [pending,wait]=useState(false);
+  const [sent,done]=useState(false);
+  const body={path:group.path,ref:page.ref,snapshot:page.snapshot,suite:suite||null,q:url.get("q")||"",kind:url.get("kind")||null};
+  const can=permits(me,"run.create");
+  const state=useLoad(async()=>({
+    plan:await sendJson<Plan>(endpoint(project)+"/plan","POST",body),
+    catalog:can?await getJson<Catalog>("/api/projects/"+encodeURIComponent(project)+"/catalog"):null
+  }),[suite,can]);
+  return <>
+    <h2>{group.name} · {group.ids.length}</h2>
+    {body.q&&<p className="message">Выполнятся только совпадения поиска «{body.q}».</p>}
+    <Loaded state={state}>{({plan,catalog})=>{
+      const targets=catalog?targetsFor(catalog,chosen):[];
+      const dest=targets.find((_,i)=>String(i)===target);
+      const danger=plan.tasks.some(t=>t.destructive);
+      const blocked=danger&&!permits(me,"run.destructive");
+      const disabled=pending||!dest||blocked||(danger&&!confirmed)|| (!!plan.skipped.length&&!partial)||!plan.tasks.length;
+      return <form className="case-launch" onSubmit={e=>{
+        e.preventDefault();
+        if(disabled||!dest)return;
+        wait(true);fail("");
+        sendJson<{jobs:Marker[]}>(endpoint(project)+"/launch-group","POST",{...body,env:dest.env,stand_id:dest.stand_id,
+          destructive:confirmed,allow_partial:partial}).then(r=>{queued(r.jobs);done(true)})
+          .catch((e:Error)=>fail(e.message)).finally(()=>wait(false));
+      }}>
+        <div className="sub">К запуску {group.ids.length-plan.skipped.length} · заданий {plan.tasks.length} · {page.commit?.slice(0,12)||"без Git"}</div>
+        {plan.common.length>0&&<label>Набор<select disabled={pending} value={suite} onChange={e=>{choose(e.target.value);allow(false);confirm(false);done(false)}}>
+          <option value="">Автоматически · без повторов</option>{plan.common.map(s=><option key={s}>{s}</option>)}</select></label>}
+        {plan.tasks.map((t,i)=><details key={i}><summary>{t.name} · {t.items.length}{t.gate?" · обязательные проверки":""}{t.destructive?" · разрушающий":""}</summary>
+          <p className="sub">{t.suite}</p>
+          {t.items.map(id=><div key={id}>{page.items.find(x=>x.id===id)?.title}</div>)}</details>)}
+        {!!plan.skipped.length&&<div className="message">Нужен специальный исполнитель · {plan.skipped.join(", ")}
+          {!!plan.tasks.length&&can&&<label className="check"><input type="checkbox" checked={partial} onChange={e=>allow(e.target.checked)}/> Запустить только доступные тесты</label>}</div>}
+        {page.runner==="pytest"&&<span className="sub">Выполнятся все параметры выбранных функций в указанных наборах.</span>}
+        {!can?<p>Запуск недоступен для текущей роли.</p>:!!plan.tasks.length&&<>
+          <label>Стенд или окружение<select disabled={pending} required value={target} onChange={e=>{setTarget(e.target.value);confirm(false);done(false)}}>
+            <option value="">Выберите окружение</option>{targets.map((t,i)=><option key={i} value={String(i)}>{t.name}</option>)}</select></label>
+          {!targets.length&&<p>Нет доступных окружений. <Link to="/stands">Стенды</Link></p>}
+          {blocked?<p>Нет права на разрушающие тесты.</p>:danger&&<label className="check"><input type="checkbox" checked={confirmed} onChange={e=>confirm(e.target.checked)}/> Разрешаю разрушающий запуск</label>}
+          {error&&<p role="alert" className="message error">{error}</p>}
+          <button className="primary" disabled={disabled}>{pending?"Отправка…":sent?"Запустить повторно":"Запустить группу"}</button>
+        </>}
+      </form>;
+    }}</Loaded>
+  </>;
+}
+
+function Frames({job,close}:{job:Marker;close:()=>void}){
+  const [frame,set]=useState<{number:number;png:string}>();
+  const [info,say]=useState("Ожидание кадров от исполнителя");
+  useEffect(()=>{
+    let alive=true,timer=0,after=0;
+    async function read(){
+      let delay=650;
+      try{
+        const data=await getJson<{number:number;png:string;status:string}>("/api/jobs/"+job.id+"/frame?after="+after);
+        if(!alive)return;
+        if(data.number){
+          after=data.number;set(data);say("Шаг "+after);delay=420;
+        }else if(!["queued","running"].includes(data.status)){
+          say(after?"Показ завершен · последний кадр "+after:"Кадры не поступили. Проверьте отчет и поддержку показа в адаптере.");return;
+        }else if(!after)say(data.status==="queued"?"В очереди":"Ожидание первого кадра от адаптера");
+      }catch{if(alive)say("Показ временно недоступен");delay=2500}
+      if(alive)timer=window.setTimeout(read,delay);
+    }
+    read();return()=>{alive=false;clearTimeout(timer)};
+  },[job.id]);
+  return <section className="case-frames">
+    <div className="case-line"><strong>Ход задания №{job.id}</strong><button onClick={close}>Закрыть показ</button></div>
+    <p className="sub">{info}</p>
+    {frame&&<img src={"data:image/png;base64,"+frame.png} alt={"Кадр "+frame.number}/>}
+  </section>;
+}
+
+function CardView(ctx: Context & {id:string;finished?:number}) {
   const {me, project, page, id} = ctx;
   const [tab, open] = useState("Сценарий");
   const [onlyFailures, failures] = useState(false);
   const [offset, paginate] = useState(0);
   const url = endpoint(project) + "/detail?" + params({ref:page.ref, identity:id, snapshot:page.snapshot, offset:String(offset)});
-  const state = useLoad(()=>getJson<Detail>(url),[url]);
+  const state = useLoad(()=>getJson<Detail>(url),[url,ctx.finished]);
   return <Loaded state={state}>{({item:c, history, more})=><>
     <button className="case-back" onClick={()=>document.getElementById("case-list")?.scrollIntoView()}>К списку</button>
     <div className="sub">{c.kind} · {c.id} · версия {c.version}</div>
@@ -200,8 +426,7 @@ function CardView(ctx: Context & {id:string}) {
   </>}</Loaded>;
 }
 
-function Launch({item, page, me, project}:Context & {item:Card}) {
-  const navigate = useNavigate();
+function Launch({item, page, me, project, queued, chosen}:Context & {item:Card}) {
   const catalog = useLoad(()=>getJson<Catalog>("/api/projects/"+encodeURIComponent(project)+"/catalog"),[project]);
   const [suite, choose] = useState(item.suites.find(s=>!s.hidden && !s.destructive) ?? item.suites.find(s=>!s.hidden));
   const [variant, select] = useState("");
@@ -213,8 +438,7 @@ function Launch({item, page, me, project}:Context & {item:Card}) {
   const variants = item.variants[suite.path] || [];
   const blocked = suite.destructive && !permits(me,"run.destructive");
   return <Loaded state={catalog}>{catalog=>{
-    const targets = [...(catalog.legacy_environments??catalog.environments).map(env=>({env,stand_id:null,name:env})),
-      ...(catalog.run_stands??[]).flatMap(s=>s.bindings.map(b=>({env:b.id,stand_id:s.id,name:s.name+" · "+b.title})))];
+    const targets = targetsFor(catalog,chosen);
     const dest = targets.find((_,i)=>String(i)===target);
     return <form className="case-launch" onSubmit={e=>{
       e.preventDefault();
@@ -222,12 +446,12 @@ function Launch({item, page, me, project}:Context & {item:Card}) {
       wait(true); fail("");
       sendJson<Job>(endpoint(project)+"/launch","POST",{ref:page.ref, snapshot:page.snapshot, identity:item.id,
         suite:suite.path, env:dest.env, stand_id:dest.stand_id, destructive:confirmed, variant:variant||null})
-        .then(j=>navigate("/jobs/"+j.id)).catch((err:Error)=>{fail(err.message);wait(false)});
+        .then(j=>queued([{...j,run:j.run_id,ids:[item.id]}])).catch((err:Error)=>fail(err.message)).finally(()=>wait(false));
     }}>
       <label>Набор<select disabled={pending} value={suite.path} onChange={e=>{
         choose(item.suites.find(s=>s.path===e.target.value));select("");confirm(false);fail("");
       }}>{item.suites.map(s=><option key={s.path} disabled={s.hidden} value={s.path}>{s.name}{s.hidden?" · специальный запуск":""}</option>)}</select></label>
-      <label>Стенд или окружение<select disabled={pending} required value={target} onChange={e=>setTarget(e.target.value)}>
+      <label>Стенд или окружение<select disabled={pending} required value={target} onChange={e=>{setTarget(e.target.value);confirm(false)}}>
         <option value="">Выберите окружение</option>{targets.map((t,i)=><option value={String(i)} key={i}>{t.name}</option>)}</select></label>
       {!targets.length && <p>Нет доступных окружений. <Link to="/stands">Стенды</Link></p>}
       {variants.length>0 && <label>Вариант<select disabled={pending} value={variant} onChange={e=>select(e.target.value)}>
