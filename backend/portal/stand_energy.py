@@ -63,7 +63,7 @@ def phase(state, job):
             return "waking" if job.spec["action"] == "start" else "sleeping"
         if job.status == "done" and job.spec["action"] == "stop" and state == "stopped":
             return "asleep"
-        if job.status == "failed":
+        if job.status == "failed" and (state != "ready" or job.spec["action"] == "start"):
             return "error"
     return state or "unknown"
 
@@ -181,16 +181,16 @@ def pulse(code: str, name: str, data: Pulse, x_stand_key: str = Header(default="
 
     if len(x_stand_key) < 32:
         raise HTTPException(403)
-    project, stand, row = _context(session, code, name)
-    if not compare_digest(sha256(x_stand_key.encode()).hexdigest(), stand.sleep_key_sha256):
+    target = _stand(_project(session, code), name)
+    if not compare_digest(sha256(x_stand_key.encode()).hexdigest(), target.sleep_key_sha256):
         raise HTTPException(403)
+    project, stand, row = _context(session, code, name)
     job = latest_power_job(session, code, name, "stand")
     state = legacy_state(stand)
     current = phase(state, job)
     busy = _busy(session, project, stand, include_waiting=True)
     stamp = now()
-    if (busy or data.active or data.touched or data.wake or row.connected or not _online(row)
-            or state != "ready"):
+    if busy or data.active or data.touched or data.wake or row.connected or not _online(row):
         row.activity = stamp
     row.heartbeat, row.connected = stamp, data.active
     requested = row.requested and stamp - row.requested < TTL

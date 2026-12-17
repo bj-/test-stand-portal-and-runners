@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import (ai_guard, git_servers, help, jobs, managed_stands, project_scripts, project_workspace, registration, role_settings,
+from . import (stand_energy, ai_guard, git_servers, help, jobs, managed_stands, project_scripts, project_workspace, registration, role_settings,
                stand_execution, stand_expiry, stands, test_data, test_system, updates, users)
 from .auth import COOKIE, LLM, READERS, USER_ROLES, Principal, require_permission, require_read
 from .config import artifacts_dir, static_dir
@@ -423,7 +423,6 @@ app.include_router(managed_stands.router)
 app.include_router(git_servers.router)
 app.include_router(stand_execution.router)
 app.include_router(test_data.router)
-from . import stand_energy
 app.include_router(stand_energy.router)
 app.include_router(stands.router)
 app.include_router(help.router)

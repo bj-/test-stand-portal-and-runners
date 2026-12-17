@@ -93,6 +93,11 @@ export function StandPower({ project, stand, me, disabled = false, onRefresh, on
 }
 
 export function StandState({ stand }: { stand: Stand }) {
+  const phase = stand.energy?.phase;
+  if (phase === "asleep") return <span className="tag info">☾ Спит</span>;
+  if (phase === "sleeping") return <span className="tag warning">Засыпает</span>;
+  if (phase === "waking") return <span className="tag warning">Пробуждается</span>;
+  if (phase === "error") return <span className="tag critical">Ошибка {stand.power_action === "start" ? "запуска" : "остановки"}</span>;
   if (stand.state === "paused") return <span className="tag muted">На паузе</span>;
   if (stand.state === "stopped") return <span className="tag muted">Остановлен</span>;
   const health = ({ ok: ["good", "✓ работает"], limited: ["warning", "⚠ Работает с ограничениями"], broken: ["critical", "✕ не работает"], unknown: ["muted", "? не проверен"] } as Record<string, string[]>)[stand.health.state];

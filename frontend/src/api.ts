@@ -175,6 +175,7 @@ export type StandRun = {
   gate_failed: boolean;
 };
 export type Stand = {
+  energy?: import('./stand-energy').Energy | null;
   name: string;
   title: string;
   source?: "yaml" | "database";

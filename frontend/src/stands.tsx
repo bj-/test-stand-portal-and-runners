@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { projectOwner, getJson, permits, sendJson, type Me, type Project, type Stand, type StandAction, type StandInfo, type StandRun } from "./api";
+import { StandEnergy } from "./stand-energy";
 import { StandPower, StandState, POWER_ACTIONS } from "./stand-power";
 import { Loaded, Markdown, formatDate, useLoad } from "./common";
 import { ConfirmDialog, type Consequences } from "./confirm";
@@ -112,7 +113,7 @@ function StandCard({ project, stand, storageScope, me, disabled, onRefresh }: { 
         <StandPower project={project} stand={stand} me={me} disabled={disabled} onRefresh={onRefresh} />
         <StandState stand={stand} />
       </summary>
-      <StandContents project={project} stand={stand} me={me} />
+      <StandContents project={project} stand={stand} me={me} refresh={onRefresh} />
     </details>
   );
 }
@@ -140,13 +141,13 @@ function LegacyStandDetail({ me, project, name }: { me: Me; project: string; nam
         <button className="link" onClick={() => setReload((value) => value + 1)}>Обновить</button>
       </header>
       <section className="card stand">
-        <StandContents project={project} stand={stand} me={me} detailsPage />
+        <StandContents project={project} stand={stand} me={me} detailsPage refresh={() => setReload(value => value + 1)} />
       </section>
     </> : !state.loading && <p className="message">Стенд не найден в конфигурации проекта.</p>}
   </>;
 }
 
-function StandContents({ project, stand, me, detailsPage = false }: { project: string; stand: Stand; me: Me; detailsPage?: boolean }) {
+function StandContents({ project, stand, me, refresh, detailsPage = false }: { refresh: () => void; project: string; stand: Stand; me: Me; detailsPage?: boolean }) {
   const limited = stand.health.state === "limited";
   const broken = stand.health.state === "broken";
   const reasons = stand.health.reasons.filter((reason) => reason !== "известная проблема");
@@ -161,6 +162,7 @@ function StandContents({ project, stand, me, detailsPage = false }: { project: s
           <Link to={standJobsUrl(project, stand.name)}>Задачи стенда</Link>
         </p>
 
+        {stand.energy && <StandEnergy project={project} stand={stand} energy={stand.energy} refresh={refresh} />}
         {(limited || broken) && (
           <div className={`alert ${limited ? "stand-health-limited" : ""}`}>
             {broken && <strong>Стенд не готов к работе</strong>}
@@ -170,7 +172,7 @@ function StandContents({ project, stand, me, detailsPage = false }: { project: s
             )}
           </div>
         )}
-        {stand.health.state === "unknown" && stand.state !== "stopped" && (
+        {stand.health.state === "unknown" && !stand.energy && stand.state !== "stopped" && (
           <p className="sub">Нет проверки или прогона после последнего развёртывания.</p>
         )}
 
