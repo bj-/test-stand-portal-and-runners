@@ -38,6 +38,7 @@ def test_static_python_catalog_rejects_escape(tmp_path):
 def test_git_catalog_reads_requested_ref_in_one_batch(tmp_path, monkeypatch):
     (tmp_path / ".git").mkdir()
     paths = {"custom/тест.request.yaml": "method: GET\n", "suites/x.yaml": "collection: Заказы\n"}
+    oids = {p: str(i + 1) * 40 for i, p in enumerate(paths)}
     calls = []
     def fake_git(command, **options):
         calls.append(command)
@@ -47,16 +48,17 @@ def test_git_catalog_reads_requested_ref_in_one_batch(tmp_path, monkeypatch):
             assert command[-1] == "refs/remotes/origin/feature^{commit}"
             return SimpleNamespace(returncode=0, stdout="a" * 40 + "\n")
         if "ls-tree" in command:
-            return SimpleNamespace(stdout="".join(f"100644 blob {'b' * 40}\t{p}\0" for p in paths))
+            return SimpleNamespace(stdout="".join(f"100644 blob {oids[p]}\t{p}\0" for p in paths))
         assert command[-2:] == ["cat-file", "--batch"]
-        assert options["input"].decode().splitlines() == ["a" * 40 + ":" + p for p in sorted(paths)]
+        assert options["input"].decode().splitlines() == [oids[p] for p in sorted(paths)]
         data = b""
         for name in sorted(paths):
             content = paths[name].encode()
-            data += f"{'b' * 40} blob {len(content)}\n".encode() + content + b"\n"
+            data += f"{oids[name]} blob {len(content)}\n".encode() + content + b"\n"
         return SimpleNamespace(stdout=data)
     monkeypatch.setattr("portal.test_catalog.subprocess.run", fake_git)
     repo = Repository(tmp_path, "feature")
+    repo.prefetch(paths)
     assert repo.yaml("suites/x.yaml") == {"collection": "Заказы"}
     assert repo.yaml("custom/тест.request.yaml") == {"method": "GET"}
     assert sum("cat-file" in command for command in calls) == 1
