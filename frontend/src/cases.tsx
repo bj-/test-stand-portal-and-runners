@@ -7,6 +7,7 @@ import { RunResult, type RunCounts } from "./pages";
 import { useOutcomes, type Outcomes, CaseBugs, LastResult, OutcomeBar, OutcomeFilter, outcomeTypes } from "./case-outcomes";
 import { Execution, SourceOutline, type Outline } from "./case-evidence";
 import "./cases.css";
+import "./case-card.css";
 
 type Summary = { id: string; kind: string; title: string; selector: string; version: string; documented: boolean };
 type Suite = { path: string; name: string; destructive: boolean; hidden: boolean; gate: boolean };
@@ -404,7 +405,7 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
         {current&&<Frames key={current.id} job={current} close={()=>view(undefined)}/>}
         <div className="case-crumb">{path.map((p,i)=><button key={i} onClick={()=>choose(nodes.get(JSON.stringify(path.slice(0,i+1)))!)}>{p}</button>)}</div>
         <div aria-live="polite">
-          {[...shown,...(group?[]:related.filter(j=>!active(j)).slice(0,2))].map(j=><div className="case-task" data-state={j.status} key={j.id}>
+          {[...shown,...(!group && last && !last.score?[last]:[])].map(j=><div className="case-task" data-state={j.status} key={j.id}>
             <Link to={"/jobs/"+j.id}>Задание №{j.id}</Link> {status[j.status]} · {j.target} · тестов {j.ids.length}
             {j.score&&<span>Весь прогон · {j.score.passed} из {j.score.total} · с ошибками {j.score.failed}</span>}
             {j.run&&(j.score?<Link to={"/runs/"+j.run}>Прогон</Link>:<span>Ожидается импорт отчета</span>)}
@@ -412,7 +413,7 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
           </div>)}
         </div>
         {group?<GroupView key={group.key+envKey+JSON.stringify(verdicts.length?group.ids:null)} filtered={!!verdicts.length} {...{page,project,me,queued,group,targets}}/>:
-          leaf?<CardView key={leaf.id+screen} {...{me,page,project,queued,targets}} id={leaf.id} outcomes={data} finished={last&&String(last.id)+"/"+String(last.score?.total)}/>:
+          leaf?<CardView key={leaf.id+screen+envKey} {...{me,page,project,queued,targets}} id={leaf.id} outcomes={data} finished={last&&String(last.id)+"/"+String(last.score?.total)}/>:
           !matches.length?null:<p>Выбор отсутствует в текущей версии. Выберите группу или тест.</p>}
       </section>
     </div>
@@ -508,59 +509,122 @@ function VisitResult({visit}:{visit:Visit}) {
   </div>;
 }
 
+function VisitSummary({h,latest=false}:{h:Visit;latest?:boolean}) {
+  const variant=h.path.match(/::[^[]+\[(.*)\]$/)?.[1];
+  return <div className="case-summary" data-verdict={h.verdict}>
+    <div className="case-summary-main">
+      <VisitResult visit={h}/>
+      <div className="case-links">
+        {h.job && <Link to={"/jobs/"+h.job}>№{h.job}</Link>}
+        <Link to={"/runs/"+h.run}>Прогон</Link>
+        {h.allure && <a href={"/api/runs/"+h.run+"/allure"} target="_blank" rel="noreferrer">Allure ↗</a>}
+      </div>
+    </div>
+    <div className="case-context">
+      <span>{latest && "Последний прогон · "}{formatDate(h.when)}</span>
+      {h.env && <span>{h.env}</span>}
+      {variant && <span>{variant}</span>}
+      {h.ms!=null && <span>{h.ms<1000?h.ms+" мс":(h.ms/1000).toLocaleString("ru-RU")+" с"}</span>}
+      <details><summary>Детали</summary>
+        <div>{h.path}</div>
+        <div>{[h.build,h.branch,h.commit,h.version?"Версия "+h.version:"Совпадение по пути"].filter(Boolean).join(" · ")}</div>
+      </details>
+    </div>
+  </div>;
+}
+
+function Scenario({item:c}:{item:Card}){
+  return <div className="case-plan">
+    {c.goal && <p>{c.goal}</p>}
+    {c.prerequisites.length>0 && <><h3>До начала</h3><ul>{c.prerequisites.map((x,i)=><li key={i}>{x}</li>)}</ul></>}
+    {c.steps.length>0 && <><h3>Действия и ожидаемый результат</h3>
+      <ol>{c.steps.map(([action,result],i)=><li key={i}><strong>{action}</strong><div>{result}</div></li>)}</ol></>}
+    <SourceOutline value={c.outline} method={c.method} documented={!!c.steps.length}/>
+    {c.limits && <p className="sub">{c.limits}</p>}
+    <dl>{[["Метод",c.method],["Приоритет",c.priority],["Основания",c.requirements.join(" · ")],["Ресурсы",c.resources.join(" · ")],
+      ["Метки",c.tags.join(" · ")],["Исходник",c.source+(c.line?" · строка "+c.line:"")],["Наборы",c.suites.map(s=>s.name).join(" · ")]]
+      .map(([k,v])=>v?<div key={k}><dt>{k}</dt><dd>{v}</dd></div>:null)}</dl>
+    {!c.documented && <p className="sub">Автоматический ID зависит от имени теста · {c.id}</p>}
+  </div>;
+}
+
+function Latest({history,execution}:{history:Visit[];execution:string}){
+  const [choice,select]=useState<number>();
+  const options=history.filter(h=>h.run===history[0]?.run);
+  if(!options.length)return <p className="sub">В выбранном окружении еще нет результатов.</p>;
+  const priority=["failed","error","unknown","no-checks","skipped","passed"];
+  const worst=options.reduce((a,b)=>priority.indexOf(b.verdict)<priority.indexOf(a.verdict)?b:a);
+  const h=options.find(h=>h.position===choice)??worst;
+  return <>
+    {options.length>1 && <label className="case-variants">Вариант
+      <select value={h.position} onChange={e=>select(Number(e.target.value))}>
+        {options.map(v=><option key={v.position} value={v.position}>
+          {(outcomeTypes[v.verdict]??outcomeTypes.unknown)[1]} · {v.path.split("::").at(-1)}
+        </option>)}
+      </select>
+    </label>}
+    <VisitSummary h={h} latest/>
+    <Execution base={execution} visit={h} latest/>
+  </>;
+}
 function CardView(ctx: Context & {id:string;finished?:string;outcomes?:Outcomes}) {
   const {me, project, page, id} = ctx;
-  const [tab, open] = useState("Сценарий");
+  const [tab, open] = useState("");
   const [onlyFailures, failures] = useState(false);
   const [offset, paginate] = useState(0);
   const module=page.items.find(x=>x.id===id)?.module;
-  const env=ctx.targets[module??""]?.key;
-  useEffect(()=>paginate(0),[env]);
+  const target=ctx.targets[module??""];
+  const env=target?.key;
   const query = params({ref:page.ref, identity:id, snapshot:page.snapshot,...(env?{env}:{})});
   const url = endpoint(project) + "/detail?" + query + "&offset=" + offset;
   const execution = endpoint(project) + "/execution?" + query;
   const state = useLoad(()=>getJson<Detail>(url),[url,ctx.finished]);
-  return <Loaded state={state}>{({item:c, history, more})=><>
-    <button className="case-back" onClick={()=>document.getElementById("case-list")?.scrollIntoView()}>К списку</button>
-    <div className="sub">{c.kind} · {c.id} · версия {c.version}</div>
-    <h2>{c.title}</h2>
-    <CaseBugs items={ctx.outcomes?.bugs[c.id]}/>
-    <p className="sub">История · {ctx.targets[module??""]?.name||"все окружения"}</p>
-    {c.goal && <p>{c.goal}</p>}
-    {history.length>0 && offset===0 && <div className="case-line"><VisitResult visit={history[0]}/><span className="sub">Последнее выполнение · {formatDate(history[0].when)} · {history[0].env} · {history[0].path} · {history[0].version?"версия "+history[0].version:"по пути"}</span></div>}
-    <div className="segments">{["Сценарий","История","Запуск"].map(t=><button key={t} aria-pressed={tab===t} onClick={()=>{if(t==="Сценарий")paginate(0);open(t)}}>{t}</button>)}</div>
-    {tab==="Сценарий" && <>
-      {!c.documented && <p className="message">Карточка собрана из исходников. При переименовании теста его автоматический ID изменится.</p>}
-      {c.prerequisites.length>0 && <><h3>До начала</h3><ul>{c.prerequisites.map((x,i)=><li key={i}>{x}</li>)}</ul></>}
-      {c.steps.length>0 && <><h3>Действия и ожидаемый результат</h3><ol>{c.steps.map(([action,result],i)=><li key={i}><strong>{action}</strong><div>{result}</div></li>)}</ol></>}
-      <SourceOutline value={c.outline} method={c.method} documented={c.documented}/>
-      {offset===0 && history.length>0 && <Execution base={execution} visit={history[0]} latest/>}
-      {c.limits && <p className="message">{c.limits}</p>}
-      <dl>{[["Метод",c.method],["Приоритет",c.priority],["Основания",c.requirements.join(" · ")],["Ресурсы",c.resources.join(" · ")],
-        ["Метки",c.tags.join(" · ")],["Исходник",c.source+(c.line?" · строка "+c.line:"")],["Наборы",c.suites.map(s=>s.name).join(" · ")]]
-        .map(([k,v])=>v?<div key={k}><dt>{k}</dt><dd>{v}</dd></div>:null)}</dl>
-      <button className="primary" onClick={()=>open("Запуск")}>Условия запуска</button>
-    </>}
-    {tab==="История" && <>
-      {!history.length && <p>Нет связанных результатов.</p>}
-      {history.some(h=>h.matched_by==="path") && <p className="sub">Без постоянного ID совпадение определяется по пути. Версия сценария для таких результатов неизвестна.</p>}
-      {history.length>0 && <>
-        <p>На странице выполнений {history.length}, из них успешных {history.filter(h=>h.verdict==="passed").length}, с ошибками {history.filter(h=>["failed","error"].includes(h.verdict)).length}.</p>
-        <label className="check"><input type="checkbox" checked={onlyFailures} onChange={e=>failures(e.target.checked)}/> Только ошибки на странице</label>
+  function go(t:string){
+    if(t!=="История")paginate(0);
+    open(t);
+  }
+  return <Loaded state={state}>{({item:c, history, more})=>{
+    const current=tab||(history.length?"Результат":"Сценарий");
+    const bugs=ctx.outcomes?.bugs[c.id];
+    const visits=history.filter(h=>!onlyFailures||["failed","error"].includes(h.verdict));
+    return <div className="case-card">
+      <button className="case-back secondary" onClick={()=>document.getElementById("case-list")?.scrollIntoView()}>К списку</button>
+      <header className="case-heading">
+        <div className="case-meta">
+          <b>{c.documented?c.id:c.method||c.kind}</b>
+          {c.documented?"Версия "+c.version:"Из исходников"}
+          {c.priority && <span>{c.priority}</span>}
+        </div>
+        {permits(me,"run.create") && <button className="primary case-start" aria-expanded={current==="Запуск"}
+          onClick={()=>go(current==="Запуск"?"":"Запуск")}>
+          {current==="Запуск"?"Закрыть":<><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1 15 8 3 15Z" fill="currentColor"/></svg>Запуск</>}
+        </button>}
+        <h2>{c.title}</h2>
+      </header>
+      <CaseBugs items={bugs}/>
+      <div className="case-tabs" role="group" aria-label="Раздел карточки">
+        {["Результат","Сценарий","История"].map(t=><button type="button" key={t} aria-pressed={current===t} onClick={()=>go(t)}>{t}</button>)}
+      </div>
+      {(current==="История" || !history.length && current!=="Запуск") &&
+        <p className="sub case-scope">История · {target?.name||"все окружения"}</p>}
+      {current==="Результат" && <Latest key={history[0]?.run} history={history} execution={execution}/>}
+      {current==="Сценарий" && <Scenario item={c}/>}
+      {current==="История" && <>
+        {!!history.length && <div className="case-line case-history-tools">
+          <span>Выполнений на странице · {history.length}</span>
+          <label className="check"><input type="checkbox" checked={onlyFailures} onChange={e=>failures(e.target.checked)}/> Только ошибки</label>
+        </div>}
+        {!visits.length && <p>{history.length?"На этой странице нет ошибок.":"Нет связанных результатов."}</p>}
+        {visits.map(h=><article key={h.run+"/"+h.position} className="case-visit">
+          <VisitSummary h={h}/>
+          <Execution base={execution} visit={h}/>
+          {h.bugs.filter(b=>!bugs?.some(x=>x.id===b)).map(b=><Link key={b} to={"/bugs/"+b}>Баг прогона · {b} </Link>)}
+        </article>)}
+        {(!!offset||more) && <div className="case-line"><button disabled={!offset} onClick={()=>paginate(offset-30)}>Новее</button><button disabled={!more} onClick={()=>paginate(offset+30)}>Старее</button></div>}
       </>}
-      {history.filter(h=>!onlyFailures||["failed","error"].includes(h.verdict)).map(h=><article key={h.run+"/"+h.position} className="case-visit">
-        <div className="case-line"><VisitResult visit={h}/><span>{formatDate(h.when)} · {h.ms??"–"} мс</span></div>
-        <p>{h.env} {h.build}</p>
-        <div className="sub">{h.path}<br/>{h.branch} {h.commit} · {h.version?"версия "+h.version:"по пути"}</div>
-        <Execution base={execution} visit={h}/>
-        <div className="case-links"><Link to={"/runs/"+h.run}>Прогон</Link>{h.job && <Link to={"/jobs/"+h.job}>№{h.job}</Link>}
-          {h.allure && <a href={"/api/runs/"+h.run+"/allure"} target="_blank" rel="noreferrer">Allure ↗</a>}
-          {h.bugs.filter(b=>!ctx.outcomes?.bugs[c.id]?.some(x=>x.id===b)).map(b=><Link key={b} to={"/bugs/"+b}>Баг прогона · {b}</Link>)}</div>
-      </article>)}
-      {(!!offset||more) && <div className="case-line"><button disabled={!offset} onClick={()=>paginate(offset-30)}>Новее</button><button disabled={!more} onClick={()=>paginate(offset+30)}>Старее</button></div>}
-    </>}
-    {tab==="Запуск" && (permits(me,"run.create") ? <Launch key={env} {...ctx} item={c}/> : <p>Запуск недоступен для текущей роли.</p>)}
-  </>}</Loaded>;
+      {current==="Запуск" && permits(me,"run.create") && <><h3>Условия запуска</h3><Launch key={env} {...ctx} item={c}/></>}
+    </div>;
+  }}</Loaded>;
 }
 
 function Launch({item, page, me, project, queued,targets}:Context & {item:Card}) {

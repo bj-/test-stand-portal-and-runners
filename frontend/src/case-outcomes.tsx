@@ -53,15 +53,18 @@ export function LastResult({last}:{last?:Last}){
 export function CaseBugs({items}:{items?:LinkInfo[]}){
   const location=useLocation();
   if(!items?.length)return null;
-  return <section className="case-bugs">
-    <h3>Связанные баги · {items.length}</h3>
-    {items.map(b=><div key={b.id}>
+  function bug(b:LinkInfo){
+    return <div key={b.id} className="case-bug">
       <Link to={"/bugs/"+b.id} state={{fromCase:location.pathname+location.search}}>{b.id}</Link>
       {b.severity&&<Severity value={b.severity}/>}
       {b.status&&<span className="sub">{b.status}</span>}
       <span>{b.title}</span>
       {b.run&&<Link to={"/runs/"+b.run}>Исходный прогон</Link>}
-    </div>)}
+    </div>;
+  }
+  return <section className="case-bugs" aria-label="Связанные баги">
+    {bug(items[0])}
+    {items.length>1 && <details><summary>Еще багов · {items.length-1}</summary>{items.slice(1).map(bug)}</details>}
   </section>;
 }
 

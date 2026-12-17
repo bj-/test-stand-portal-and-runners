@@ -16,7 +16,6 @@ main:has(.case-page) {max-width:none}
 #case-detail li div {margin-top:4px}
 #case-detail dt {font-size:13px;color:var(--ink-2)}
 #case-detail dd {margin:0 0 10px}
-.case-visit {border-top:1px solid var(--line);padding:6px 0}
 .case-launch {display:grid;gap:12px}
 .case-all {margin-top:12px;overflow-wrap:anywhere}
 .case-result {display:flex;gap:12px;align-items:baseline;padding:9px 0;border-top:1px solid var(--line)}
@@ -75,7 +74,7 @@ main:has(.case-page) {max-width:none}
 .case-page [data-verdict=error] {--outcome:var(--serious);--outcome-text:var(--serious-ink)}
 .case-page [data-verdict=skipped] {--outcome:var(--muted);--outcome-text:var(--ink-2)}
 .case-page [data-verdict=no-checks],.case-page [data-verdict=unknown] {--outcome:var(--warning);--outcome-text:var(--warning-ink)}
-.case-key,.case-bugs>div {display:flex;align-items:center;flex-wrap:wrap;gap:5px 12px}
+.case-key,.case-bug {display:flex;align-items:center;flex-wrap:wrap;gap:5px 12px}
 .case-key {margin:0 0 8px;font-size:12px}
 .case-key span:first-child {width:100%}
 .case-filters {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
@@ -96,8 +95,7 @@ main:has(.case-page) {max-width:none}
 .case-folder strong {min-width:40px}
 .case-folder button:last-child {flex-wrap:wrap}
 .case-issue {color:var(--serious-ink);font-size:12px;white-space:nowrap}
-.case-bugs h3 {font-size:15px;margin:14px 0 4px}
-.case-bugs>div {border-left:3px solid var(--serious);padding:6px 10px;margin:6px 0;background:color-mix(in srgb,var(--serious) 6%,var(--surface));font-size:14px}
+.case-bug {border-left:3px solid var(--serious);padding:6px 10px;margin:6px 0;background:color-mix(in srgb,var(--serious) 6%,var(--surface));font-size:14px}
 .case-bugs a {overflow-wrap:anywhere}
 @media(max-width:810px){
   .case-bar{flex-basis:48px}
@@ -109,6 +107,5 @@ main:has(.case-page) {max-width:none}
 .case-proof summary {font-weight:600;padding:6px 0;color:var(--accent)}
 .case-proof pre {white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto;padding:10px;background:color-mix(in srgb,var(--accent) 6%,var(--surface));color:var(--ink)}
 .case-http {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px}
-.case-event {display:flex;align-items:baseline;gap:8px;padding:5px 0}
 .case-event small {color:var(--ink-2)}
 .case-event>span:last-child {min-width:0}
