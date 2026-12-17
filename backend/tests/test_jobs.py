@@ -997,3 +997,58 @@ def test_outcomes_variants_newest_run_and_external_bug(web, session, installatio
         assert data["latest"]["W12"]["verdict"]==("passed" if i==1 else "failed")
         assert data["latest"]["W12"]["variants"]==len(verdicts)
         assert [b["id"] for b in data["bugs"]["W12"]]==["BUG-ACME-0001"]
+
+
+def test_catalog_execution_and_filtered_group(web, session, installation):
+    from portal.models import TestResult
+
+    folder = installation / "tests/postman/collections/Orders/api"
+    folder.mkdir(parents=True)
+    for name in ("first", "second"):
+        (folder / f"{name}.request.yaml").write_text(yaml.safe_dump(dict(
+            method="POST", url="{{baseUrl}}/order", description="**Проверяет:** Создание заказа",
+            body={"content": '{"password":"private-field","id":"{{id}}"}'})))
+    client = user(web, session, "catalog", "tester")
+    url = "/api/projects/ACME/cases"
+    tree = client.get(url+"/tree").json()
+    ids = {i["title"]: i["id"] for i in tree["items"]}
+    args = dict(snapshot=tree["snapshot"], ref="main")
+    group = dict(**args, path=[], identities=[ids["first"]])
+    planned = client.post(url+"/plan", json=group).json()
+    assert planned["tasks"][0]["items"] == [ids["first"]]
+    for extra in ({"identities":[]}, {"identities":["missing"]}, {"q":"second"},
+                  {"identities":[ids["first"]]*2}):
+        assert client.post(url+"/launch-group", json={**group, "env":"dev", **extra}).status_code in (409,422)
+    launch = client.post(url+"/launch-group", json=dict(group,env="dev")).json()
+    job = session.get(Job, launch["jobs"][0]["id"])
+    assert job.spec["test_ids"] == ["api/first"]
+    job.run_id = "ACME-20261217-010000-smoke"
+    record = Run(id=job.run_id, project="ACME", suite="smoke", path="runs/one", source_hash="abc",
+                 passed=1, tests=1, stand_name="dev")
+    record.results = [TestResult(position=0, name="first", path="api/first", verdict="passed", code=201)]
+    session.add(record)
+    session.commit()
+    directory = installation / "results/runs/one"
+    directory.mkdir(parents=True)
+    row = dict(path="api/first", verdict="passed", code=201, method="POST",
+               url="https://user:private-auth@example.org/orders?key=private-query",
+               request_headers="Authorization: private-auth\nContent-Type: application/json",
+               request_body='{"id":2,"nested":[{"access_token":"private-field"}]}',
+               response_body='{"order":"new"}', response_headers="Set-Cookie: private-cookie",
+               assertions=[dict(name="Created",ok=True),dict(name="Skipped",skipped=True)])
+    (directory/"results.json").write_text(json.dumps(dict(executions=[row])))
+    details = client.get(url+"/detail",params=dict(**args,identity=ids["first"])).json()
+    assert "private-" not in str(details)
+    assert details["item"]["outline"]["notes"] == ["Создание заказа"]
+    assert details["history"][0]["position"] == 0
+    params = dict(**args, identity=ids["first"], position=0, run=record.id)
+    data = client.get(url+"/execution",params=params).json()
+    assert "private-" not in str(data)
+    assert json.loads(data["http"]["request"])["id"] == 2
+    assert data["http"]["code"] == 201 and json.loads(data["http"]["response"])["order"] == "new"
+    assert [c["status"] for c in data["checks"]] == ["passed", "skipped"]
+    for extra in (dict(identity=ids["second"]), dict(position=1), dict(env="main"), dict(run="other")):
+        assert client.get(url+"/execution",params={**params,**extra}).status_code == 404
+    record.results[0].groups = ["sg-restricted"]
+    session.commit()
+    assert client.get(url+"/execution",params=params).status_code == 404

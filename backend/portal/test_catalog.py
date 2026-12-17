@@ -10,6 +10,8 @@ from pathlib import Path, PurePosixPath
 
 import yaml
 
+from .case_outline import pytest_outline, request_outline
+
 
 class Repository:
     def __init__(self, root: Path, ref: str, *, batch=True, lazy=False):
@@ -122,7 +124,7 @@ def request_info(digest, raw):
     meta = metadata(data.get("description"))
     flags = " ".join(s.get("code", "") for s in data.get("scripts") or []
                      if s.get("type") in ("beforeRequest", "http:beforeRequest"))
-    info = {**meta, "method": str(data.get("method") or "")[:12],
+    info = {**meta, "outline": request_outline(data), "method": str(data.get("method") or "")[:12],
             "destructive": bool(re.search(r'needFlag\(\s*"allowDestructive"', flags))}
 
     with _cache_lock:
@@ -186,7 +188,7 @@ def definitions(path, raw):
                 else:
                     sections[deco.func.attr] = deco.args[0].value[:160]
         ident = f"{path}::{prefix}{node.name}"
-        found[ident] = {"title": title[:320], "line": node.lineno,
+        found[ident] = {"title": title[:320], "line": node.lineno, "outline": pytest_outline(node),
                         "sections": [sections[k] for k in ("feature", "story") if k in sections],
                         "hash": hashlib.sha256(ast.dump(node).encode()).hexdigest()}
 

@@ -62,3 +62,36 @@ def test_git_catalog_reads_requested_ref_in_one_batch(tmp_path, monkeypatch):
     assert repo.yaml("suites/x.yaml") == {"collection": "Заказы"}
     assert repo.yaml("custom/тест.request.yaml") == {"method": "GET"}
     assert sum("cat-file" in command for command in calls) == 1
+
+
+def test_allure_variant_and_missing_results(tmp_path):
+    from portal.case_evidence import evidence
+    from base64 import b64encode
+    import json
+
+    test = SimpleNamespace(path="tests/login::test_enter[chrome]", position=0, code=None,
+                           verdict="passed", time_ms=6)
+    path = tmp_path/"allure-report.html"
+    def part(browser, name, retry=False):
+        payload = dict(fullName="tests.login#test_enter", parameters=[dict(value=repr(browser))], isRetry=retry,
+                       steps=[dict(name=name, status="passed", steps=[dict(type="attachment",
+                              link=dict(contentType="image/png",name="Screenshot"))])])
+        return 'd("data/test-results/abc.json","'+b64encode(json.dumps(payload).encode()).decode()+'")'
+    right = part("chrome","Enter")
+    path.write_text(",".join([part("other","Other"),part("chrome","Retry",True),right]))
+    data = evidence(test, "tests/login.py::test_enter", None, path)
+    assert [(s["name"],s["depth"],s["image"]) for s in data["steps"]] == [
+        ("Enter",0,False),("Screenshot",1,True)]
+    assert data["http"] is None and not data["checks"]
+    path.write_text(right+","+right)
+    assert not evidence(test, "tests/login.py::test_enter", None, path)["steps"]
+    path.write_text('d("data/test-results/broken.json","bad")')
+    assert not evidence(test, "tests/login.py::test_enter", None, path)["steps"]
+
+
+def test_missing_http_and_hidden_json():
+    from portal.case_evidence import exchange, body
+    assert exchange(dict(method=None,code=None,response_body="internal details"))["response"] is None
+    assert exchange(dict(method="GET",code=204,response_body=""))["response"] is None
+    assert body("[скрыто раннером]") == "[скрыто]"
+    assert "private" not in body('{"password":"private","name":"<!-- ai-restricted:begin -->private"}')

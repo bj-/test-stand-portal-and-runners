@@ -85,7 +85,7 @@
 - В dev Windows-агент планировщика 0.2.0 поддерживает [мониторинг хоста](../scheduler/worker.md#мониторинг-хоста)
   после успешной синхронизации. [ADR 0022](decisions/0022-scheduler-monitor.md).
 
-- [Каталог тестов](test-cases.md), [дерево, запуск и показ шагов](decisions/0023-test-tree.md), [Android](../agent/android/README.md), агент 0.8.0.
+- [Каталог тестов, фильтры и шаги Allure](test-cases.md), [дерево, запуск и показ шагов](decisions/0023-test-tree.md), [Android](../agent/android/README.md), агент 0.8.0.
 - [Следующие шаги](plan.md#развитие-раздела-проекты) - представления статистики
   и сводок в проекте и ревизия всей справки.
 - Приемка чистой установки на Windows, Ubuntu и macOS.

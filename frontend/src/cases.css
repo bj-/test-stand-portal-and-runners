@@ -78,7 +78,14 @@ main:has(.case-page) {max-width:none}
 .case-key,.case-bugs>div {display:flex;align-items:center;flex-wrap:wrap;gap:5px 12px}
 .case-key {margin:0 0 8px;font-size:12px}
 .case-key span:first-child {width:100%}
-.case-key [data-verdict] {color:var(--outcome-text)}
+.case-filters {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.case-filters button {font-size:12px;padding:5px 9px;border-radius:7px}
+.case-filters button[data-verdict] {color:var(--outcome-text,var(--ink-2));border:1px solid currentColor;background:transparent}
+.case-filters button[data-verdict]:enabled:hover {background:color-mix(in srgb,currentColor 10%,transparent)}
+.case-filters button[data-verdict][aria-pressed=true],.case-filters button[data-verdict][aria-pressed=true]:hover {
+  background:var(--outcome-text,var(--ink-2));color:var(--surface);border-color:var(--outcome-text,var(--ink-2));font-weight:600
+}
+.case-scroll>p {margin:12px}
 .case-leaf {display:flex;align-items:baseline;gap:8px;min-width:0}
 .case-leaf>span:nth-child(2) {flex:1;min-width:0}
 .case-children .case-choice[data-verdict] {border-left:3px solid var(--outcome,var(--line));background:color-mix(in srgb,var(--outcome,var(--line)) 6%,var(--surface))}
@@ -97,3 +104,11 @@ main:has(.case-page) {max-width:none}
   .case-key{gap:4px 9px}
   .case-leaf{flex-wrap:wrap}
 }
+
+.case-proof {border-top:1px solid var(--line);margin:12px 0;padding:10px 0;font-size:14px}
+.case-proof summary {font-weight:600;padding:6px 0;color:var(--accent)}
+.case-proof pre {white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto;padding:10px;background:color-mix(in srgb,var(--accent) 6%,var(--surface));color:var(--ink)}
+.case-http {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px}
+.case-event {display:flex;align-items:baseline;gap:8px;padding:5px 0}
+.case-event small {color:var(--ink-2)}
+.case-event>span:last-child {min-width:0}

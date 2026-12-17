@@ -6,9 +6,9 @@ import { formatDate, Severity } from "./common";
 type Last = {verdict:string; run:string; env:string|null; when:string|null; variants:number};
 type LinkInfo = {id:string; title:string; status:string|null; severity:string|null;run:string|null};
 export type Outcomes = {latest:Record<string,Last>; bugs:Record<string,LinkInfo[]>};
-const types:Record<string,[string,string]> = {
+export const outcomeTypes:Record<string,[string,string]> = {
   failed:["✕","Упал"],error:["!","Ошибка"],passed:["✓","Прошел"],skipped:["–","Пропущен"],
-  "no-checks":["○","Без проверок"],unknown:["?","Неизвестный результат"],none:["○","Нет результатов"]
+  "no-checks":["○","Без проверок"],unknown:["?","Неизвестный результат"],none:["○","Нет результата"]
 };
 
 export function useOutcomes(url:string, changed:string) {
@@ -36,8 +36,8 @@ export function OutcomeBar({ids,data}:{ids:string[];data?:Outcomes}){
     const value=data.latest[id]?.verdict??"none";
     counts[value]=(counts[value]||0)+1;
   }
-  const keys=Object.keys(types).filter(k=>counts[k]);
-  const title=keys.map(k=>types[k][1]+" · "+counts[k]).join(", ");
+  const keys=Object.keys(outcomeTypes).filter(k=>counts[k]);
+  const title=keys.map(k=>outcomeTypes[k][1]+" · "+counts[k]).join(", ");
   return <span className="case-bar" role="img" title={title} aria-label={title}>
     {keys.map(k=><span key={k} data-verdict={k} style={{flex:counts[k]}}/>)}
   </span>;
@@ -45,7 +45,7 @@ export function OutcomeBar({ids,data}:{ids:string[];data?:Outcomes}){
 
 export function LastResult({last}:{last?:Last}){
   const value=last?.verdict??"none";
-  const [symbol,label]=types[value]??types.unknown;
+  const [symbol,label]=outcomeTypes[value]??outcomeTypes.unknown;
   const title=last?[label,formatDate(last.when),last.env,last.variants>1?"Вариантов "+last.variants:"",last.run].filter(Boolean).join(" · "):label;
   return <span className="case-symbol" data-verdict={value} role="img" title={title} aria-label={title}>{symbol}</span>;
 }
@@ -63,4 +63,26 @@ export function CaseBugs({items}:{items?:LinkInfo[]}){
       {b.run&&<Link to={"/runs/"+b.run}>Исходный прогон</Link>}
     </div>)}
   </section>;
+}
+
+export function OutcomeFilter({items,data,values,change}:{
+  items:{id:string}[]; data:Outcomes; values:string[]; change:(v:string[])=>void
+}){
+  const counts:Record<string,number>={};
+  for(const item of items){
+    const key=data.latest[item.id]?.verdict??"none";
+    counts[key]=(counts[key]??0)+1;
+  }
+  return <div role="group" aria-label="Результат теста" className="case-filters">
+    {["passed","failed","error","none","skipped","no-checks","unknown"].map(key=>{
+      const active=values.includes(key);
+      if(!active && !counts[key] && ["skipped","no-checks","unknown"].includes(key))return null;
+      const [icon,label]=outcomeTypes[key];
+      return <button key={key} type="button" data-verdict={key} aria-pressed={active}
+        disabled={!counts[key]&&!active} onClick={()=>change(active?values.filter(k=>k!==key):[...values,key])}>
+        {icon} {label} · {counts[key]??0}
+      </button>;
+    })}
+    {!!values.length&&<button type="button" onClick={()=>change([])}>Сбросить</button>}
+  </div>;
 }

@@ -4,17 +4,19 @@ import { getJson, permits, sendJson, type Job, type Me, type Project } from "./a
 import { formatDate, Loaded, useLoad, Verdict } from "./common";
 import { StandScreen, type Screen } from "./stand-screen";
 import { RunResult, type RunCounts } from "./pages";
-import { useOutcomes, type Outcomes, CaseBugs, LastResult, OutcomeBar } from "./case-outcomes";
+import { useOutcomes, type Outcomes, CaseBugs, LastResult, OutcomeBar, OutcomeFilter, outcomeTypes } from "./case-outcomes";
+import { Execution, SourceOutline, type Outline } from "./case-evidence";
 import "./cases.css";
 
 type Summary = { id: string; kind: string; title: string; selector: string; version: string; documented: boolean };
 type Suite = { path: string; name: string; destructive: boolean; hidden: boolean; gate: boolean };
 type Card = Summary & {
+  outline?: Outline;
   goal: string; prerequisites: string[]; resources: string[]; requirements: string[]; tags: string[];
   steps: [string, string][]; variants: Record<string, string[]>; suites: Suite[]; limits: string;
   priority: string | null; source: string; line: number | null; method: string | null; fingerprint: string;
 };
-type Visit = { gate:boolean; summary: RunCounts; run: string; job: number | null; verdict: string; when: string | null; env: string | null;
+type Visit = { position:number; gate:boolean; summary: RunCounts; run: string; job: number | null; verdict: string; when: string | null; env: string | null;
   build: string | null; branch: string | null; commit: string | null; ms: number | null; path: string;
   version: string | null; matched_by: string; allure: boolean; bugs: string[] };
 type Routes = Record<string,Record<string,string>>;
@@ -70,7 +72,7 @@ export function CasePage({ me }: { me: Me }) {
       <button onClick={() => reload(refresh + 1)}>Обновить</button></header>
     <Loaded state={projects}>{list => !list.length ? <p>Нет проектов.</p> : <>
       <div className="case-tools">
-        <label>Проект<select value={project} onChange={e => update({...filter, project: e.target.value, ref: ""})}>
+        <label>Проект<select value={project} onChange={e => update({...filter, project: e.target.value, ref: "", verdict:""})}>
           <option value="*">Все проекты</option>
           {list.map(p => <option key={p.code} value={p.code}>{p.title} · {p.code}</option>)}
         </select></label>
@@ -189,11 +191,6 @@ function Results({args, project, me, pick, id}: {args:string; project:string; me
 
 function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;pick:Pick;id:string|null}) {
   const [url]=useSearchParams();
-  const {nodes,root}=useMemo(()=>indexTree(page.items),[page]);
-  const group=nodes.get(url.get("node")||"");
-  const leaf=group?undefined:id?page.items.find(i=>i.id===id):page.items[0];
-  const path=group?.path??leaf?.tree??[];
-  const selected=JSON.stringify(path);
   const [expanded,expand]=useState(new Set<string>());
   const [jobs,show]=useState<Marker[]>([]);
   const [watch,view]=useState<number>();
@@ -223,6 +220,22 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
   }
   const envQuery=filters.toString();
   const [notice,say]=useState("");
+  const selectedTargets=JSON.stringify(Object.fromEntries(Object.entries(targets)
+    .filter(([,dest])=>dest).map(([prefix,dest])=>[prefix,dest!.key])));
+  const outcomes=useOutcomes(endpoint(project)+"/outcomes?"+params({
+    ref:page.ref,snapshot:page.snapshot,targets:selectedTargets
+  }),jobs.filter(j=>j.score).map(j=>j.id).join(","));
+  const data=outcomes.data;
+  const verdictQuery=url.get("verdict")||"";
+  const verdicts=useMemo(()=>Object.keys(outcomeTypes).filter(k=>verdictQuery.split(",").includes(k)),[verdictQuery]);
+  const matches=useMemo(()=>!verdicts.length?page.items:!data?[]:page.items.filter(
+    i=>verdicts.includes(data.latest[i.id]?.verdict??"none")
+  ),[page,data,verdicts]);
+  const {nodes,root}=useMemo(()=>indexTree(matches),[matches]);
+  const group=matches.length?nodes.get(url.get("node")||""):undefined;
+  const leaf=group?undefined:id?matches.find(i=>i.id===id)??(verdicts.length?matches[0]:undefined):matches[0];
+  const path=group?.path??leaf?.tree??[];
+  const selected=JSON.stringify(path);
   useEffect(()=>{
     expand(old=>{
       const next=new Set(old);
@@ -258,12 +271,6 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
     refresh(v=>v+1);
     if(page.runner==="pytest" && path[0]!=="API")view(rows[0].id);
   }
-  const selectedTargets=JSON.stringify(Object.fromEntries(Object.entries(targets)
-    .filter(([,dest])=>dest).map(([prefix,dest])=>[prefix,dest!.key])));
-  const outcomes=useOutcomes(endpoint(project)+"/outcomes?"+params({
-    ref:page.ref,snapshot:page.snapshot,targets:selectedTargets
-  }),jobs.filter(j=>j.score).map(j=>j.id).join(","));
-  const data=outcomes.data;
   const running=new Map<string,Marker>(), latest=new Map<string,Marker>();
   const visible=jobs.filter(j=>!destination(targets,j.suite)||destination(targets,j.suite)?.key===j.env);
   for(const j of visible)for(const key of j.ids){
@@ -344,11 +351,12 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
       <div id="case-list">
         <div className="case-key sub">
           <span>Последний прогон каждого теста</span>
-          {data?<><span data-verdict="passed">✓ Прошел</span><span data-verdict="failed">✕ Упал</span>
-            <span data-verdict="error">! Ошибка</span><span>○ Нет результата</span></>:!outcomes.error&&"Загрузка…"}
+          {data?<OutcomeFilter items={page.items} data={data} values={verdicts}
+            change={values=>pick({verdict:values.join(","),id:""})}/>:!outcomes.error&&"Загрузка…"}
         </div>
         {outcomes.error&&<p role="alert">Не удалось обновить результаты и баги.</p>}
-        <div className="case-scroll">{branch(root)}</div>
+        <div className="case-scroll">{matches.length?branch(root):data?
+          <p role="status">Нет тестов с выбранным результатом.</p>:null}</div>
         {stale && <p role="alert">Статусы временно не обновляются.</p>}
       </div>
       <section id="case-detail">
@@ -364,16 +372,16 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
             {active(j)&&page.runner==="pytest"&&watch!==j.id&&<button onClick={()=>view(j.id)}>Смотреть</button>}
           </div>)}
         </div>
-        {group?<GroupView key={group.key+envKey} {...{page,project,me,queued,group,targets}}/>:
+        {group?<GroupView key={group.key+envKey+JSON.stringify(verdicts.length?group.ids:null)} filtered={!!verdicts.length} {...{page,project,me,queued,group,targets}}/>:
           leaf?<CardView key={leaf.id+screen} {...{me,page,project,queued,targets}} id={leaf.id} outcomes={data} finished={last&&String(last.id)+"/"+String(last.score?.total)}/>:
-          <p>Выбор отсутствует в текущей версии. Выберите группу или тест.</p>}
+          !matches.length?null:<p>Выбор отсутствует в текущей версии. Выберите группу или тест.</p>}
       </section>
     </div>
   </>;
 }
 
 type Plan = {routes:Routes; common:string[]; skipped:string[]; tasks:{suite:string; name:string; items:string[]; destructive:boolean; gate:boolean}[]};
-function GroupView({group,project,page,me,queued,targets}:Context & {group:Folder}) {
+function GroupView({group,project,page,me,queued,targets,filtered}:Context & {group:Folder;filtered:boolean}) {
   const [url]=useSearchParams();
   const [suite,choose]=useState("");
 
@@ -382,11 +390,12 @@ function GroupView({group,project,page,me,queued,targets}:Context & {group:Folde
   const [error,fail]=useState("");
   const [pending,wait]=useState(false);
   const [sent,done]=useState(false);
-  const body={path:group.path,ref:page.ref,snapshot:page.snapshot,suite:suite||null,q:url.get("q")||"",kind:url.get("kind")||null};
+  const body={identities:filtered?group.ids:undefined,path:group.path,ref:page.ref,snapshot:page.snapshot,suite:suite||null,q:url.get("q")||"",kind:url.get("kind")||null};
   const can=permits(me,"run.create");
   const state=useLoad(()=>sendJson<Plan>(endpoint(project)+"/plan","POST",body),[suite]);
   return <>
     <h2>{group.name} · {group.ids.length}</h2>
+    {filtered&&<p className="sub">Выбраны тесты по результату. Обязательные проверки набора сохраняются.</p>}
     {body.q&&<p className="message">Выполнятся только совпадения поиска «{body.q}».</p>}
     <Loaded state={state}>{plan=>{
       const options=plan.tasks.map(t=>destination(targets,t.suite));
@@ -468,7 +477,9 @@ function CardView(ctx: Context & {id:string;finished?:string;outcomes?:Outcomes}
   const module=page.items.find(x=>x.id===id)?.module;
   const env=ctx.targets[module??""]?.key;
   useEffect(()=>paginate(0),[env]);
-  const url = endpoint(project) + "/detail?" + params({ref:page.ref, identity:id, snapshot:page.snapshot, offset:String(offset),...(env?{env}:{})});
+  const query = params({ref:page.ref, identity:id, snapshot:page.snapshot,...(env?{env}:{})});
+  const url = endpoint(project) + "/detail?" + query + "&offset=" + offset;
+  const execution = endpoint(project) + "/execution?" + query;
   const state = useLoad(()=>getJson<Detail>(url),[url,ctx.finished]);
   return <Loaded state={state}>{({item:c, history, more})=><>
     <button className="case-back" onClick={()=>document.getElementById("case-list")?.scrollIntoView()}>К списку</button>
@@ -478,11 +489,13 @@ function CardView(ctx: Context & {id:string;finished?:string;outcomes?:Outcomes}
     <p className="sub">История · {ctx.targets[module??""]?.name||"все окружения"}</p>
     {c.goal && <p>{c.goal}</p>}
     {history.length>0 && offset===0 && <div className="case-line"><VisitResult visit={history[0]}/><span className="sub">Последнее выполнение · {formatDate(history[0].when)} · {history[0].env} · {history[0].path} · {history[0].version?"версия "+history[0].version:"по пути"}</span></div>}
-    <div className="segments">{["Сценарий","История","Запуск"].map(t=><button key={t} aria-pressed={tab===t} onClick={()=>open(t)}>{t}</button>)}</div>
+    <div className="segments">{["Сценарий","История","Запуск"].map(t=><button key={t} aria-pressed={tab===t} onClick={()=>{if(t==="Сценарий")paginate(0);open(t)}}>{t}</button>)}</div>
     {tab==="Сценарий" && <>
-      {!c.documented && <p className="message">Карточка собрана из исходников. Подробный сценарий не опубликован. При переименовании теста его автоматический ID изменится.</p>}
+      {!c.documented && <p className="message">Карточка собрана из исходников. При переименовании теста его автоматический ID изменится.</p>}
       {c.prerequisites.length>0 && <><h3>До начала</h3><ul>{c.prerequisites.map((x,i)=><li key={i}>{x}</li>)}</ul></>}
       {c.steps.length>0 && <><h3>Действия и ожидаемый результат</h3><ol>{c.steps.map(([action,result],i)=><li key={i}><strong>{action}</strong><div>{result}</div></li>)}</ol></>}
+      <SourceOutline value={c.outline} method={c.method} documented={c.documented}/>
+      {offset===0 && history.length>0 && <Execution base={execution} visit={history[0]} latest/>}
       {c.limits && <p className="message">{c.limits}</p>}
       <dl>{[["Метод",c.method],["Приоритет",c.priority],["Основания",c.requirements.join(" · ")],["Ресурсы",c.resources.join(" · ")],
         ["Метки",c.tags.join(" · ")],["Исходник",c.source+(c.line?" · строка "+c.line:"")],["Наборы",c.suites.map(s=>s.name).join(" · ")]]
@@ -496,10 +509,11 @@ function CardView(ctx: Context & {id:string;finished?:string;outcomes?:Outcomes}
         <p>На странице выполнений {history.length}, из них успешных {history.filter(h=>h.verdict==="passed").length}, с ошибками {history.filter(h=>["failed","error"].includes(h.verdict)).length}.</p>
         <label className="check"><input type="checkbox" checked={onlyFailures} onChange={e=>failures(e.target.checked)}/> Только ошибки на странице</label>
       </>}
-      {history.filter(h=>!onlyFailures||["failed","error"].includes(h.verdict)).map((h,i)=><article key={i} className="case-visit">
+      {history.filter(h=>!onlyFailures||["failed","error"].includes(h.verdict)).map(h=><article key={h.run+"/"+h.position} className="case-visit">
         <div className="case-line"><VisitResult visit={h}/><span>{formatDate(h.when)} · {h.ms??"–"} мс</span></div>
         <p>{h.env} {h.build}</p>
         <div className="sub">{h.path}<br/>{h.branch} {h.commit} · {h.version?"версия "+h.version:"по пути"}</div>
+        <Execution base={execution} visit={h}/>
         <div className="case-links"><Link to={"/runs/"+h.run}>Прогон</Link>{h.job && <Link to={"/jobs/"+h.job}>№{h.job}</Link>}
           {h.allure && <a href={"/api/runs/"+h.run+"/allure"} target="_blank" rel="noreferrer">Allure ↗</a>}
           {h.bugs.filter(b=>!ctx.outcomes?.bugs[c.id]?.some(x=>x.id===b)).map(b=><Link key={b} to={"/bugs/"+b}>Баг прогона · {b}</Link>)}</div>

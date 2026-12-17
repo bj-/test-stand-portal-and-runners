@@ -10,6 +10,7 @@ from uuid import uuid4
 from urllib.parse import urlsplit
 
 from .case_tree import folders, plan
+from .case_evidence import evidence
 
 import yaml
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -99,7 +100,7 @@ def describe(repo, runner, path, selector, cards, suite):
         raise ValueError("закрытая карточка")
     item.update(selector=selector, source=source, method=meta.get("method"))
     item["tree"] = folders(item, runner, meta)
-    return dict(**item, result=result, line=meta.get("line"),
+    return dict(**item, result=result, line=meta.get("line"), outline=meta.get("outline"),
                 fingerprint=version, priority=meta.get("priority"),
                 suites=[], documented=source in cards)
 
@@ -155,7 +156,7 @@ def inventory(session, project, ref):
         raise HTTPException(422, "Проверьте ветку и доступность репозитория тестов.")
     try:
         repo = Repository(project.tests, ref, lazy=True)
-        base = f"v3:{project.code}:{project.runner}:{project.run_capability}:{repo.root}:"
+        base = f"v4:{project.code}:{project.runner}:{project.run_capability}:{repo.root}:"
         base += json.dumps(project.case_sections)
         key = digest(base + (repo.commit or ref))
         with locks[int(key[:4], 16) % len(locks)]:
@@ -262,6 +263,23 @@ def detail(code: str, ref: str, snapshot: str, identity: str, offset: int = Quer
            session: Session = Depends(get_session)):
     project = _project(session, code)
     info, item = get_case(session, project, ref, snapshot, identity)
+    history = execution_query(code, info, item, identity, env).offset(offset).limit(31)
+    visits = []
+    from .main import _allure_file
+    for run, test, job, saved_id, version in session.execute(history):
+        if private(test.path):
+            continue
+        visits.append(dict(run=run.id, position=test.position, job=job, gate=test.gate, verdict=test.verdict,
+                           when=run.started, env=run.stand_name,
+                           summary=dict(tests=run.tests, passed=run.passed, failed=run.failed, errors=run.errors,
+                                        skipped=run.skipped, no_checks=run.no_checks, gate_failed=run.gate_failed),
+                           build=run.build, branch=run.tests_branch, commit=run.tests_commit, ms=test.time_ms,
+                           path=test.path, version=version, matched_by="id" if saved_id else "path",
+                           allure=bool(_allure_file(session, run)), bugs=run.bug_ids))
+    return dict(item=item, history=visits[:30], more=len(visits) > 30, routes=project.case_targets)
+
+
+def execution_query(code, info, item, identity, env):
     path = item["result"]
     legacy = TestResult.path == path
     if info["runner"] == "pytest":
@@ -285,21 +303,27 @@ def detail(code: str, ref: str, snapshot: str, identity: str, offset: int = Quer
                               (func.substr(TestResult.path, 1, func.length(base)+1) == base + "[")),
                           TestResult.gate.is_(False) & job_key.is_(None) &
                           Job.spec["catalog_members"].as_string().is_(None) & legacy))
-               .order_by(Run.started.desc().nulls_last(), Run.id.desc(), TestResult.position).offset(offset).limit(31))
+               .order_by(Run.started.desc().nulls_last(), Run.id.desc(), TestResult.position))
     if env:
         history = history.where(func.coalesce(Job.spec["env"].as_string(), Run.stand_name) == env)
-    visits = []
-    from .main import _allure_file
-    for run, test, job, saved_id, version in session.execute(history):
-        if private(test.path):
-            continue
-        visits.append(dict(run=run.id, job=job, gate=test.gate, verdict=test.verdict, when=run.started, env=run.stand_name,
-                           summary=dict(tests=run.tests, passed=run.passed, failed=run.failed, errors=run.errors,
-                                        skipped=run.skipped, no_checks=run.no_checks, gate_failed=run.gate_failed),
-                           build=run.build, branch=run.tests_branch, commit=run.tests_commit, ms=test.time_ms,
-                           path=test.path, version=version, matched_by="id" if saved_id else "path",
-                           allure=bool(_allure_file(session, run)), bugs=run.bug_ids))
-    return dict(item=item, history=visits[:30], more=len(visits) > 30, routes=project.case_targets)
+    return history
+
+
+@router.get("/execution")
+def execution(code: str, ref: str, snapshot: str, identity: str, run: str, position: int = Query(ge=0),
+              env: str | None = Query(None, max_length=320), session: Session = Depends(get_session)):
+    from .main import _allure_file, _run_file
+
+    info, item = get_case(session, _project(session, code), ref, snapshot, identity)
+    query = execution_query(code, info, item, identity, env)
+    row = session.execute(query.where(Run.id == run, TestResult.position == position)).first()
+    if not row:
+        raise HTTPException(404, "Выполнение отсутствует в истории теста.")
+    record, test = row[:2]
+    if (private(test.path) or private(record.path.replace("\\", "/")) or "sg-restricted" in (test.groups or [])
+            or any(c in run for c in ("/", "\\", ":")) or run in (".", "..")):
+        raise HTTPException(404, "Выполнение недоступно.")
+    return evidence(test, item["source"], _run_file(session, record, "results.json"), _allure_file(session, record))
 
 
 def routed(project, suite, env, stand_id):
@@ -408,6 +432,7 @@ class Group(BaseModel):
     kind: Kind | None = None
     q: str = Field("", max_length=300)
     suite: str | None = None
+    identities: list[str] | None = Field(default=None, min_length=1, max_length=30000)
 
 
 class GroupLaunch(Group):
@@ -423,6 +448,12 @@ def selection(session, project, data):
     if key != data.snapshot:
         raise HTTPException(409, "Ветка изменилась. Обновите каталог и проверьте выбор.")
     items = [i for i in selected(session, key, data.kind, data.q) if i["tree"][:len(data.path)] == data.path]
+    if data.identities is not None:
+        # Фиксируем показанный состав. Обновление результатов не должно расширить запуск.
+        wanted = set(data.identities)
+        items = [item for item in items if item["id"] in wanted]
+        if len(items) != len(data.identities):
+            raise HTTPException(409, "Состав группы изменился. Обновите выбор тестов.")
     if not items:
         raise HTTPException(422, "В группе нет подходящих тестов.")
     try:
