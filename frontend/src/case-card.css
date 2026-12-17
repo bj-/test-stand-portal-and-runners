@@ -51,7 +51,7 @@
 .case-event {display:flex;align-items:baseline;gap:10px;padding:9px 0;border-top:1px solid var(--line)}
 .case-steps .case-event,.case-fixture .case-event {align-items:center;clear:both;padding:12px 0}
 .case-event-name {flex:1;display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 10px;min-width:0}
-.case-number {display:grid;place-items:center;flex:0 0 26px;height:26px;border-radius:50%;background:var(--bg);font-size:13px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.case-number {display:grid;place-items:center;flex:0 0 26px;width:26px;height:26px;border-radius:50%;background:var(--bg);font-size:13px;color:var(--ink-2);font-variant-numeric:tabular-nums}
 .case-card .case-preview {display:grid;place-items:center;position:relative;flex:0 0 24%;max-width:202px;height:auto;aspect-ratio:16/9;overflow:hidden;border:1px solid var(--axis);border-radius:7px;background:var(--bg);padding:0;color:var(--ink-2);font-size:12px;cursor:zoom-in}
 .case-preview img {position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 .case-preview svg {position:absolute;right:4px;bottom:4px;padding:3px;background:#10151dcc;color:white;border-radius:5px}

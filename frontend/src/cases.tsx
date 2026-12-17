@@ -413,7 +413,7 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
           </div>)}
         </div>
         {group?<GroupView key={group.key+envKey+JSON.stringify(verdicts.length?group.ids:null)} filtered={!!verdicts.length} {...{page,project,me,queued,group,targets}}/>:
-          leaf?<CardView key={leaf.id+screen+envKey} {...{me,page,project,queued,targets}} id={leaf.id} outcomes={data} finished={last&&String(last.id)+"/"+String(last.score?.total)}/>:
+          leaf?<CardView key={leaf.id+screen} {...{me,page,project,queued,targets}} id={leaf.id} outcomes={data} finished={last&&String(last.id)+"/"+String(last.score?.total)}/>:
           !matches.length?null:<p>Выбор отсутствует в текущей версии. Выберите группу или тест.</p>}
       </section>
     </div>
@@ -575,6 +575,7 @@ function CardView(ctx: Context & {id:string;finished?:string;outcomes?:Outcomes}
   const module=page.items.find(x=>x.id===id)?.module;
   const target=ctx.targets[module??""];
   const env=target?.key;
+  useEffect(()=>paginate(0),[env]);
   const query = params({ref:page.ref, identity:id, snapshot:page.snapshot,...(env?{env}:{})});
   const url = endpoint(project) + "/detail?" + query + "&offset=" + offset;
   const execution = endpoint(project) + "/execution?" + query;
@@ -605,8 +606,8 @@ function CardView(ctx: Context & {id:string;finished?:string;outcomes?:Outcomes}
       <div className="case-tabs" role="group" aria-label="Раздел карточки">
         {["Результат","Сценарий","История"].map(t=><button type="button" key={t} aria-pressed={current===t} onClick={()=>go(t)}>{t}</button>)}
       </div>
-      {(current==="История" || !history.length && current!=="Запуск") &&
-        <p className="sub case-scope">История · {target?.name||"все окружения"}</p>}
+      {current==="История" && <p className="sub case-scope">История · {target?.name||"все окружения"}</p>}
+      {!history.length && current==="Сценарий" && <p className="sub">Нет результатов · {target?.name||"все окружения"}</p>}
       {current==="Результат" && <Latest key={history[0]?.run} history={history} execution={execution}/>}
       {current==="Сценарий" && <Scenario item={c}/>}
       {current==="История" && <>

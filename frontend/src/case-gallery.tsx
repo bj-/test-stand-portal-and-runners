@@ -36,7 +36,8 @@ export function Gallery({shots,start,close}:{shots:Shot[];start:number;close:()=
     select(i=>(i+shots.length+by)%shots.length);
   }
   return <dialog ref={dialog} className="case-viewer" aria-label="Скриншоты выполнения"
-    onCancel={close} onClick={e=>{if(e.target===dialog.current)close()}}
+    onClose={e=>{if(!e.currentTarget.open)close()}}
+    onClick={e=>{if(e.target===dialog.current)e.currentTarget.close()}}
     onKeyDown={e=>{
       if(e.key==="ArrowLeft" || e.key==="ArrowRight"){
         e.preventDefault();
@@ -45,7 +46,7 @@ export function Gallery({shots,start,close}:{shots:Shot[];start:number;close:()=
     }}>
     <header>
       <span aria-live="polite"><b>{index+1} / {shots.length}</b> {shot.name}</span>
-      <button type="button" onClick={close} aria-label="Закрыть просмотр">✕</button>
+      <button type="button" onClick={()=>dialog.current?.close()} aria-label="Закрыть просмотр">✕</button>
     </header>
     <div className="case-canvas" key={index} data-zoom={zoom}>
       <Picture shot={shot}/>
