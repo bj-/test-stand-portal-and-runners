@@ -176,7 +176,7 @@ export function StartPage({ canDestroy }: { canDestroy: boolean }) {
     event.preventDefault();
     if (blocked) return;
     setError(null); setSubmitting(true);
-    const entries = suites.map((suite) => ({ suite, ...(mode === "exact" ? { test_ids: selected[suite] } : mode === "filter" ? { tests: filterDraft.split(/\r?\n/).map((x) => x.trim()).filter(Boolean) } : {}) }));
+    const entries = suites.map((suite) => ({ suite, ...(mode === "exact" ? { test_ids: selected[suite], tests_commit: currentCatalog?.[suite]?.commit } : mode === "filter" ? { tests: filterDraft.split(/\r?\n/).map((x) => x.trim()).filter(Boolean) } : {}) }));
     const common = { project: code, env: selectedBinding?.id ?? selectedEnv!, ...(selectedStand ? { stand_id: selectedStand.id } : {}), ref: form.ref, tags: words(form.tags), groups: words(form.groups), destructive: form.destructive };
     const request = entries.length === 1
       ? sendJson<Job>("/api/jobs", "POST", { ...common, ...entries[0] }).then((job) => navigate(`/jobs/${job.id}`))

@@ -228,7 +228,8 @@ def detail(code: str, ref: str, snapshot: str, identity: str, offset: int = Quer
                .outerjoin(Job, (Job.run_id == Run.id) & (Job.project == Run.project) & (Job.kind == "run"))
                .where(Run.project == code, TestResult.gate.is_(False),
                       or_((job_key == identity) & (TestResult.path == Job.spec["catalog_result"].as_string()),
-                          (job_key == identity) & (TestResult.path.startswith(path + "[", autoescape=True)),
+                          (job_key == identity) & (func.substr(TestResult.path, 1, func.length(
+                              Job.spec["catalog_base"].as_string()) + 1) == Job.spec["catalog_base"].as_string() + "["),
                           job_key.is_(None) & legacy))
                .order_by(Run.started.desc(), Run.id.desc(), TestResult.position).offset(offset).limit(31))
     visits = []
@@ -267,15 +268,14 @@ def launch(code: str, data: Launch, principal: Principal = Depends(runners), ses
     if data.variant is not None and data.variant not in item["variants"].get(data.suite, []):
         raise HTTPException(422, "Вариант отсутствует в наборе.")
     request = JobIn(project=code, suite=data.suite, env=data.env, stand_id=data.stand_id,
-                    ref=data.ref, destructive=data.destructive, test_ids=[item["selector"]])
+                    ref=data.ref, tests_commit=info["commit"], destructive=data.destructive, test_ids=[item["selector"]])
     validate_run(project, request, principal)
-    if request.tests_commit != info["commit"]:
-        raise HTTPException(409, "Версия тестов изменилась. Обновите каталог.")
     project, stand = _run_target(session, project, request)
     suffix = f"[{data.variant}]" if data.variant is not None else ""
     job = queue_run(session, project, data.suite, data.env, data.ref, principal.name,
                     test_ids=[item["selector"] + suffix], stand=stand, destructive=data.destructive)
     job.spec = {**job.spec, "tests_commit": info["commit"], "catalog_id": item["id"],
-                "catalog_version": item["version"], "catalog_result": item["result"] + suffix}
+                "catalog_version": item["version"], "catalog_result": item["result"] + suffix,
+                "catalog_base": item["result"]}
     session.commit()
     return job_out(job, queue_reasons(session, [job]))

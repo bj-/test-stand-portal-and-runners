@@ -145,7 +145,7 @@ def test_stand_migration_roundtrip_preserves_all_existing_tables(tmp_path, monke
                 ", agent_version VARCHAR(32)", "") == before["api_tokens"][0]
 
         assert_old_tables_preserved(after)
-        added = {"git_servers", "stand_repositories", "stand_templates", "stand_instances", "stand_builds",
+        added = {"case_catalog", "git_servers", "stand_repositories", "stand_templates", "stand_instances", "stand_builds",
                  "stand_port_reservations", "registration_requests", "role_policies",
                  "project_documents", "project_stages", "project_stage_documents", "project_script_environments",
                  "infrastructure_snapshots", "infrastructure_bindings", "infrastructure_resource_owners",

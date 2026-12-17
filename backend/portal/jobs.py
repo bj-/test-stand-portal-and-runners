@@ -94,13 +94,14 @@ class RunOptions(BaseModel):
 
 
 class SuiteSelection(BaseModel):
+    tests_commit: str | None = Field(default=None, pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
     suite: str
     tests: list[str] = []  # точечный запуск: подстроки пути теста
     test_ids: list[str] | None = None  # None — весь набор, [] — ошибка, иначе точные ID
 
 
 class JobIn(RunOptions, SuiteSelection):
-    tests_commit: str | None = Field(default=None, pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+    pass
 
 
 class JobBatchIn(RunOptions):
@@ -377,7 +378,6 @@ def validate_run(project: ProjectConfig, data: JobIn, principal: Principal) -> l
             raise HTTPException(422, "выбранные тесты отсутствуют в каталоге набора и ветки")
     if data.tests_commit and data.tests_commit != metadata.get("commit"):
         raise HTTPException(409, "Ветка тестов изменилась. Повторите выбор.")
-    data.tests_commit = metadata.get("commit")
     if (data.destructive or metadata["destructive"]) and not principal.permits(RUN_DESTRUCTIVE):
         raise HTTPException(403, "нет права запускать разрушающие тесты")
     if metadata["destructive"] and not data.destructive:
@@ -421,7 +421,7 @@ def create_job(data: JobIn, principal: Principal = Depends(runners), session: Se
 
     job = queue_run(session, project, data.suite, data.env, data.ref, principal.name,
                     tags=data.tags, groups=data.groups, destructive=data.destructive,
-                    tests=tests, test_ids=data.test_ids, stand=stand)
+                    tests=tests, test_ids=data.test_ids, stand=stand, tests_commit=data.tests_commit)
     session.commit()
     return job_out(job, queue_reasons(session, [job]))
 
@@ -456,7 +456,7 @@ def create_job_batch(data: JobBatchIn, principal: Principal = Depends(runners), 
     members = [queue_run(
         session, project, selection.suite, selection.env, selection.ref, principal.name,
         tags=selection.tags, groups=selection.groups, destructive=selection.destructive,
-        tests=tests, test_ids=selection.test_ids, batch_id=batch_id, stand=stand,
+        tests=tests, test_ids=selection.test_ids, tests_commit=selection.tests_commit, batch_id=batch_id, stand=stand,
     ) for selection, tests in validated]
     session.commit()
     return _batch_out(batch_id, members, queue_reasons(session, members))
@@ -473,7 +473,7 @@ def job_batch(batch_id: str, session: Session = Depends(get_session)):
 def queue_run(session: Session, project: ProjectConfig, suite: str, env: str, ref: str, requested_by: str,
               tags: list[str] | None = None, groups: list[str] | None = None, destructive: bool = False,
               note: str = "", tests: list[str] | None = None, test_ids: list[str] | None = None,
-              batch_id: str | None = None, stand: StandConfig | None = None) -> Job:
+              batch_id: str | None = None, stand: StandConfig | None = None, tests_commit: str | None = None) -> Job:
     if stand is None:
         require_executor(next((item for item in project.stands if env in item.environments), None))
     ensure_project(session, project)
@@ -505,6 +505,7 @@ def queue_run(session: Session, project: ProjectConfig, suite: str, env: str, re
             "groups": groups or [],
             "tests": tests or [],
             "test_ids": test_ids,
+            **({"tests_commit": tests_commit} if tests_commit else {}),
             "destructive": destructive,
             "requested_by": requested_by,
             "runner": project.runner,
