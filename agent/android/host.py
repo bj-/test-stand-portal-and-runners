@@ -182,7 +182,7 @@ def main(config):
                     write(ipc/"response.json", response)
                     if response["state"] == "off":
                         response = {"state":"waiting"}
-            except OSError:
+            except (OSError, subprocess.SubprocessError):
                 logging.exception("host")
             time.sleep(2)
     finally:
@@ -191,4 +191,4 @@ def main(config):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve())
+    main(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).with_name("profile.json").resolve())

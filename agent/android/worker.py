@@ -53,17 +53,17 @@ def dispatch(job):
     job_id, spec = job["id"], job["spec"]
     token = secrets.token_hex(16)
     stop = threading.Event()
-    thread = threading.Thread(target=keep_alive, args=(stop,token,job_id), daemon=True)
+    thread = threading.Thread(target=keep_alive, args=(stop, token, job_id), daemon=True)
     try:
         try:
             if (job["kind"] != "run" or spec.get("runner") != "pytest"
                     or spec["project"] != os.environ["ANDROID_PROJECT"]):
                 raise RuntimeError("Задание не соответствует профилю Android")
-            signal_host(token,job_id)
+            signal_host(token, job_id)
             thread.start()
-            ready = acquire(job_id,token)
-        except (OSError,RuntimeError) as exc:
-            agent.api("POST", f"/api/agent/jobs/{job_id}/finish", {"status":"failed","message":str(exc)})
+            ready = acquire(job_id, token)
+        except (OSError, RuntimeError) as exc:
+            agent.api("POST", f"/api/agent/jobs/{job_id}/finish", {"status": "failed", "message": str(exc)})
             return
         if ready:
             agent.execute(job)
@@ -73,7 +73,7 @@ def dispatch(job):
         stop.set()
         if thread.is_alive():
             thread.join()
-        signal_host("",0)
+        signal_host("", 0)
 
 
 if __name__ == "__main__":
