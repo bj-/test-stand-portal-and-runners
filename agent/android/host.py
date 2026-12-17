@@ -97,8 +97,8 @@ class Device:
                 raise RuntimeError("APK изменился, проверьте сборку и контрольную сумму")
         self.emulator = self.spawn("emulator", [
             self.tools / "emulator/emulator.exe", "-avd", self.avd, "-port", str(self.port),
-            "-no-window", "-no-audio", "-no-snapshot", "-no-boot-anim", "-gpu", "swiftshader_indirect",
-            "-cores", "2", "-memory", "3072", "-no-metrics"])
+            "-no-window", "-no-audio", "-no-snapshot", "-no-boot-anim", "-gpu", self.cfg.get("gpu", "auto"),
+            "-cores", str(self.cfg.get("cores", 4)), "-memory", str(self.cfg.get("memory", 4096)), "-no-metrics"])
         self.owned = True
         deadline = time.monotonic()+180
         while time.monotonic() < deadline:
@@ -114,6 +114,22 @@ class Device:
             raise RuntimeError("Истекло время загрузки Android")
         self.adb("shell", "input", "keyevent", "82", check=False)
         self.adb("shell", "svc", "power", "stayon", "true")
+        self.adb("shell", "input", "keyevent", "KEYCODE_HOME")
+        # sys.boot_completed может опережать фактическую готовность SystemUI.
+        stable = None
+        limit = time.monotonic() + 60
+        while time.monotonic() < limit:
+            windows = self.adb("shell", "dumpsys", "window", timeout=12)
+            focus = next((line for line in windows.splitlines() if "mCurrentFocus=" in line), "")
+            if "launcher" in focus.lower() and "Not Responding" not in focus:
+                stable = stable or time.monotonic()
+                if time.monotonic() - stable >= 8:
+                    break
+            else:
+                stable = None
+            time.sleep(2)
+        else:
+            raise RuntimeError("Android не показал стабильный домашний экран после загрузки")
         self.adb("install", "-r", str(apk), timeout=120)
         if not self.adb("shell", "pm", "path", self.cfg["package"]).startswith("package:"):
             raise RuntimeError("Не найден пакет приложения")

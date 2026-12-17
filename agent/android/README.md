@@ -8,7 +8,7 @@
 
 ```json
 {
-  "avd":"Portal_API34", "console":5574, "appium_port":14729,
+  "avd":"Portal_API34", "gpu":"auto", "cores":4, "memory":4096, "console":5574, "appium_port":14729,
   "system_port":8296, "lock_port":14730, "idle_seconds":3600,
   "env":{"ANDROID_HOME":"C:/Tools/sdk","ANDROID_AVD_HOME":"C:/Portal/avd",
          "APPIUM_HOME":"C:/Tools/appium-home","JAVA_HOME":"C:/Tools/jdk"},
