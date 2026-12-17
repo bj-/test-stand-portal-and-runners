@@ -944,3 +944,56 @@ def test_common_suite_beats_individual_priority_and_records_selected_gate(web, s
         assert row["matched_by"]=="id" and row["verdict"]==("passed" if i["title"]=="A" else "failed")
         assert row["summary"] == dict(tests=2,passed=1,failed=1,errors=0,no_checks=0,skipped=0,gate_failed=False)
         assert not client.get(url+"/detail",params=dict(**args,env="main")).json()["history"]
+
+    from portal.models import Bug
+    body = "# BUG-ACME-0001\n## Где воспроизводится\n| Тест | Операция | Прогон |\n"
+    body += "| --- | --- | --- |\n| `api/orders/Pos/B` | POST | тест |\n"
+    for n, source in enumerate([body,body,body+"\n## Еще\n| `api/orders/Pos/A` | текст |", "api/orders/Pos/A"],1):
+        session.add(Bug(id=f"BUG-ACME-{n:04}",project="ACME",number=n,title="Дефект",source_hash="x",
+                        restricted=n==2,body=source))
+    session.commit()
+    params = dict(ref="main",snapshot=tree["snapshot"])
+    out = client.get(url+"/outcomes",params=params).json()
+    ids = {i["title"]:i["id"] for i in tree["items"]}
+    assert out["latest"][ids["A"]]["verdict"]=="passed"
+    assert out["latest"][ids["B"]]["verdict"]=="failed"
+    assert ids["A"] not in out["bugs"]
+    assert [b["id"] for b in out["bugs"][ids["B"]]] == ["BUG-ACME-0003","BUG-ACME-0001"]
+    assert not client.get(url+"/outcomes",params=dict(params,targets='{"":"main"}')).json()["latest"]
+    assert client.get(url+"/outcomes",params=dict(params,targets='{"":"bad"}')).status_code==422
+
+
+def test_outcomes_variants_newest_run_and_external_bug(web, session, installation):
+    from portal.models import TestResult, Bug
+    from portal.importer import parse_bug
+    root = installation / "mobile"
+    (root/"tests/app").mkdir(parents=True)
+    (root/"tests/app/test_demo.py").write_text("def test_form(): pass\ndef test_other(): pass\n")
+    (root/"catalog").mkdir()
+    cards = {"tests/app/test_demo.py::test_form":dict(id="W12", kind="Web", version="2", title="Вход")}
+    (root/"catalog/tests.json").write_text(json.dumps(dict(schema=1, tests=cards)))
+    client = user(web, session, "tree", "tester")
+    url = "/api/projects/MOB/cases"
+    tree = client.get(url+"/tree").json()
+    assert parse_bug("# BUG-ACME-0001. Demo\n| Найден | [run](/api/runs/BFF-WEB-20261211-123456-check/allure) |")["run_id"] == "BFF-WEB-20261211-123456-check"
+    session.add(Project(code="MOB",title="MOB"))
+    session.flush()
+    for i, verdicts in enumerate([["failed","passed"],["passed"],["passed","failed"]]):
+        rid=f"MOB-20261217-12345{i}-demo"
+        session.add(Run(id=rid,project="MOB",suite="android",started=datetime(2026,12,17,12,34,i),
+                        path=f"runs/{i}",source_hash="h",stand_name="dev"))
+        session.flush()
+        for n,v in enumerate(verdicts):
+            session.add(TestResult(run_id=rid,position=n,path=f"tests/app/test_demo::test_form[{n}]",
+                                   name="form",verdict=v,gate=False))
+        if i==0:
+            source = f"# BUG-ACME-0001\n| Найден | 17.12.2026, W12, [Allure](/api/runs/{rid}/allure) |"
+            session.add(Bug(id="BUG-ACME-0001",project="ACME",number=1,title="Ошибка",source_hash="x",body=source))
+            session.add(Bug(id="BUG-ACME-0002",project="ACME",number=2,title="Чужой",source_hash="x",
+                            body=source.replace(rid,"ACME-20261217-123450-demo")))
+        session.commit()
+        data=client.get(url+"/outcomes",params=dict(ref="main",snapshot=tree["snapshot"])).json()
+        assert list(data["latest"])==["W12"]
+        assert data["latest"]["W12"]["verdict"]==("passed" if i==1 else "failed")
+        assert data["latest"]["W12"]["variants"]==len(verdicts)
+        assert [b["id"] for b in data["bugs"]["W12"]]==["BUG-ACME-0001"]

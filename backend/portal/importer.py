@@ -15,7 +15,7 @@ from .models import Bug, Project, Run, TestResult
 
 RESTRICTED_BLOCK = re.compile(r"<!--\s*ai-restricted:begin\s*-->.*?<!--\s*ai-restricted:end\s*-->", re.S)
 HEADER_ROW = re.compile(r"^\|\s*([^|]+?)\s*\|\s*(.*?)\s*\|\s*$")
-RUN_LINK = re.compile(r"\[?([A-Z0-9]+-\d{8}-\d{6}-[^\]\s/|)]+)")
+RUN_LINK = re.compile(r"\[?([A-Z0-9][A-Z0-9_-]*-\d{8}-\d{6}-[^\]\s/|)]+)")
 
 
 @dataclass
@@ -144,7 +144,7 @@ def parse_bug(text: str) -> dict:
         "title": match.group(4).strip(),
         "module": header.get("Модуль"),
         "type": header.get("Тип"),
-        "severity": (header.get("Серьёзность") or "").split(" ")[0] or None,
+        "severity": (header.get("Серьёзность") or header.get("Серьезность") or "").split(" ")[0] or None,
         "priority": header.get("Приоритет"),
         "status": header.get("Статус"),
         "restricted": header.get("AI-доступ", "").strip().strip("`") == "restricted",

@@ -285,7 +285,7 @@ def detail(code: str, ref: str, snapshot: str, identity: str, offset: int = Quer
                               (func.substr(TestResult.path, 1, func.length(base)+1) == base + "[")),
                           TestResult.gate.is_(False) & job_key.is_(None) &
                           Job.spec["catalog_members"].as_string().is_(None) & legacy))
-               .order_by(Run.started.desc(), Run.id.desc(), TestResult.position).offset(offset).limit(31))
+               .order_by(Run.started.desc().nulls_last(), Run.id.desc(), TestResult.position).offset(offset).limit(31))
     if env:
         history = history.where(func.coalesce(Job.spec["env"].as_string(), Run.stand_name) == env)
     visits = []
@@ -481,6 +481,26 @@ def launch_group(code: str, data: GroupLaunch, principal: Principal = Depends(ru
         jobs.append(job)
     session.commit()
     return dict(batch=batch, jobs=[marker(job) for job in jobs], skipped=skipped)
+
+
+@router.get("/outcomes")
+def case_outcomes(code: str, ref: str, snapshot: str, targets: str = Query("{}", max_length=6000),
+                  session: Session = Depends(get_session)):
+    from .case_outcomes import outcomes
+
+    project = _project(session, code)
+    key, info = inventory(session, project, ref)
+    if key != snapshot:
+        raise HTTPException(409, "Ветка изменилась. Обновите каталог.")
+    try:
+        selected_targets = json.loads(targets)
+        allowed = {m["prefix"]: {o["key"] for o in m["options"]} for m in environments(project)}
+        if not isinstance(selected_targets, dict) or any(
+                k not in allowed or v not in allowed[k] for k, v in selected_targets.items()):
+            raise ValueError()
+    except (ValueError, TypeError):
+        raise HTTPException(422, "Проверьте выбранные окружения.") from None
+    return outcomes(session, code, key, info["runner"], selected_targets)
 
 
 @router.get("/activity")

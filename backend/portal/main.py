@@ -347,7 +347,14 @@ def bug_detail(bug_id: str, session: Session = Depends(get_session)):
     bug = session.get(Bug, bug_id)
     if bug is None:
         raise HTTPException(404, "баг не найден")
-    return bug
+    result = BugDetail.model_validate(bug)
+    # Старые индексы сохраняли только последнюю часть кода проекта с дефисом.
+    if not bug.restricted and result.run_id:
+        from .case_outcomes import bug_keys
+        run_id, _ = bug_keys(result.body)
+        if run_id:
+            result.run_id = run_id
+    return result
 
 
 @api.get("/stats", response_model=Stats)
