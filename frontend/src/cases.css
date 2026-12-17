@@ -17,6 +17,9 @@
 #case-detail dd {margin:0 0 10px}
 .case-visit {border-top:1px solid var(--line);padding:6px 0}
 .case-launch {display:grid;gap:12px}
+.case-all {margin-top:12px;overflow-wrap:anywhere}
+.case-result {display:flex;gap:12px;align-items:baseline;padding:9px 0;border-top:1px solid var(--line)}
+.case-result span {flex:0 0 110px}
 .case-back {display:none}
 @media(max-width:810px){
   .case-tools,.case-grid {grid-template-columns:minmax(0,1fr);gap:12px}

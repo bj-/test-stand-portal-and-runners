@@ -49,6 +49,7 @@ export function CasePage({ me }: { me: Me }) {
     <Loaded state={projects}>{list => !list.length ? <p>Нет проектов.</p> : <>
       <div className="case-tools">
         <label>Проект<select value={project} onChange={e => update({...filter, project: e.target.value, ref: ""})}>
+          <option value="*">Все проекты</option>
           {list.map(p => <option key={p.code} value={p.code}>{p.title} · {p.code}</option>)}
         </select></label>
         <label>Поиск по сценарию, ID, требованию, приоритету или метке
@@ -57,9 +58,48 @@ export function CasePage({ me }: { me: Me }) {
       </div>
       <div className="segments" aria-label="Направление">{groups.map(g =>
         <button key={g} aria-pressed={g===kind} onClick={() => update({...filter, kind:g})}>{g === "Other" ? "Прочие" : g || "Все"}</button>)}</div>
-      <Inventory key={project + ":" + refresh} project={project} me={me} />
+      {project==="*" ? <AcrossProjects key={refresh} list={list} q={q} kind={kind} /> : <Inventory key={project + ":" + refresh} project={project} me={me} />}
     </>}</Loaded>
   </div>;
+}
+
+function AcrossProjects({list, q, kind}: {list: Project[]; q: string; kind: string}) {
+  const search = useLoad(async () => {
+    const sections: {project: Project; page?: Page; error?: string}[] = [];
+    let next = 0;
+    async function scan() {
+      while (next < list.length) {
+        const i = next++;
+        const project = list[i];
+        const path = endpoint(project.code);
+        try {
+          const {current} = await getJson<Branches>(path + "/branches");
+          if (!current) {
+            sections[i] = {project, error:"Нет подключенной ветки"};
+            continue;
+          }
+          const query = params({ref:current, limit:"8", q, ...(kind?{kind}:{})});
+          sections[i] = {project, page:await getJson<Page>(path+"?"+query)};
+        } catch (e) { sections[i] = {project, error:(e as Error).message}; }
+      }
+    }
+    await Promise.all([scan(),scan()]);
+    return sections;
+  },[q,kind,list]);
+  return <Loaded state={search}>{sections => <>
+    <p className="sub">В текущих ветках найдено {sections.reduce((total,s)=>total+(s.page?.total??0),0)}. Показаны первые восемь совпадений каждого проекта.</p>
+    {sections.map(({project:p, page, error})=>{
+      const url = "/tests?"+params({project:p.code,ref:page?.ref??"",q,kind});
+      return <section className="card case-all" key={p.code}>
+        <div className="case-line"><Link to={url}>{p.title} · {p.code}</Link><span className="sub">{page?.ref} {page && " · "+page.total}</span></div>
+        {error && <p className="sub">{error}</p>}
+        {page?.items.map(i=><Link className="case-result" key={i.id} to={url+"&"+params({id:i.id})}>
+          <span className="sub">{i.kind}{i.documented?" · "+i.id:""}</span>{i.title}
+        </Link>)}
+        {page && page.total>8 && <Link to={url}>Все совпадения в проекте</Link>}
+      </section>;
+    })}
+  </>}</Loaded>;
 }
 
 function Inventory({project, me}: {project: string; me: Me}) {
@@ -117,6 +157,7 @@ function Results({args, project, me, pick, id}: {args:string; project:string; me
 function CardView(ctx: Context & {id:string}) {
   const {me, project, page, id} = ctx;
   const [tab, open] = useState("Сценарий");
+  const [onlyFailures, failures] = useState(false);
   const [offset, paginate] = useState(0);
   const url = endpoint(project) + "/detail?" + params({ref:page.ref, identity:id, snapshot:page.snapshot, offset:String(offset)});
   const state = useLoad(()=>getJson<Detail>(url),[url]);
@@ -125,7 +166,7 @@ function CardView(ctx: Context & {id:string}) {
     <div className="sub">{c.kind} · {c.id} · версия {c.version}</div>
     <h2>{c.title}</h2>
     {c.goal && <p>{c.goal}</p>}
-    {history.length>0 && offset===0 && <div className="case-line"><Verdict value={history[0].verdict}/><span className="sub">Последний результат · {formatDate(history[0].when)} · {history[0].env}</span></div>}
+    {history.length>0 && offset===0 && <div className="case-line"><Verdict value={history[0].verdict}/><span className="sub">Последнее выполнение · {formatDate(history[0].when)} · {history[0].env} · {history[0].path} · {history[0].version?"версия "+history[0].version:"по пути"}</span></div>}
     <div className="segments">{["Сценарий","История","Запуск"].map(t=><button key={t} aria-pressed={tab===t} onClick={()=>open(t)}>{t}</button>)}</div>
     {tab==="Сценарий" && <>
       {!c.documented && <p className="message">Карточка собрана из исходников. Подробный сценарий не опубликован. При переименовании теста его автоматический ID изменится.</p>}
@@ -140,7 +181,11 @@ function CardView(ctx: Context & {id:string}) {
     {tab==="История" && <>
       {!history.length && <p>Нет связанных результатов.</p>}
       {history.some(h=>h.matched_by==="path") && <p className="sub">Без постоянного ID совпадение определяется по пути. Версия сценария для таких результатов неизвестна.</p>}
-      {history.map((h,i)=><article key={i} className="case-visit">
+      {history.length>0 && <>
+        <p>На странице выполнений {history.length}, из них успешных {history.filter(h=>h.verdict==="passed").length}, с ошибками {history.filter(h=>["failed","error"].includes(h.verdict)).length}.</p>
+        <label className="check"><input type="checkbox" checked={onlyFailures} onChange={e=>failures(e.target.checked)}/> Только ошибки на странице</label>
+      </>}
+      {history.filter(h=>!onlyFailures||["failed","error"].includes(h.verdict)).map((h,i)=><article key={i} className="case-visit">
         <div className="case-line"><Verdict value={h.verdict}/><span>{formatDate(h.when)} · {h.ms??"–"} мс</span></div>
         <p>{h.env} {h.build}</p>
         <div className="sub">{h.path}<br/>{h.branch} {h.commit} · {h.version?"версия "+h.version:"по пути"}</div>

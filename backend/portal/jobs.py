@@ -1,4 +1,5 @@
 """Очередь задач (ADR 0002, п. 2-3). Портал только ведёт задачи, исполняют агенты: сами забирают работу по HTTP."""
+import logging
 import re
 import subprocess
 from collections import Counter
@@ -894,6 +895,35 @@ def job_log(job_id: int, data: LogIn, principal: Principal = Depends(agents), se
     return LogOut(cancel=job.cancel_requested)
 
 
+def _index_local_run(session, job):
+    """Файл результата доступен до finish у локальных исполнителей. Удаленные сохраняют обычный sync."""
+    from .importer import ImportStats, import_run
+    from .models import Run
+
+    match = re.fullmatch(re.escape(job.project) + r"-(\d{4})(0[1-9]|1[0-2])\d{2}-\d{6}-[A-Za-z0-9._-]+", job.run_id)
+    if not match or session.get(Run, job.run_id):
+        return
+    project = _project(session, job.project)
+    if not project.results:
+        return
+    root = project.results / "runs" / match[1] / match[2] / job.run_id
+    if not root.resolve().is_relative_to(project.results.resolve()):
+        return
+    files = [root / name for name in ("run.yaml", "results.json", "report.md")]
+    if any(p.is_symlink() or not p.is_file() for p in files):
+        return
+    manifest = yaml.safe_load(files[0].read_bytes())
+    if (manifest.get("project"), manifest.get("id"), (manifest.get("trigger") or {}).get("job")) != (
+            job.project, job.run_id, job.id):
+        return
+    pinned = job.spec.get("tests_commit")
+    actual = str((manifest.get("tests") or {}).get("commit") or "")
+    if pinned and (len(actual) < 7 or not pinned.startswith(actual)):
+        return
+    import_run(session, project, root, ImportStats())
+    session.commit()
+
+
 @router.post("/agent/jobs/{job_id}/finish", response_model=JobOut)
 def finish_job(job_id: int, data: FinishIn, principal: Principal = Depends(agents), session: Session = Depends(get_session)):
     _claim_lock(session)
@@ -944,6 +974,13 @@ def finish_job(job_id: int, data: FinishIn, principal: Principal = Depends(agent
     if job.status == "done":
         _smoke_after(session, job)
     session.commit()
+    # Индексируем после освобождения общей блокировки очереди. Отказ индекса не меняет итог задания.
+    if job.kind == "run" and job.run_id and job.status in ("done", "failed"):
+        try:
+            _index_local_run(session, job)
+        except Exception as exc:
+            session.rollback()
+            logging.warning("Не удалось проиндексировать прогон задания %s (%s)", job_id, type(exc).__name__)
     return job
 
 
