@@ -68,10 +68,10 @@ def test_all_directions():
                                      ("UI", "feature", "UI", ["API"], None)]
             for code, verdict in [("DEMO", "passed"), ("UI", "failed")]:
                 page.locator(f'.case-choice[data-verdict="{verdict}"]').click()
-                expect(page.locator("#case-detail h2")).to_have_text(code)
+                expect(page.locator("#case-detail .case-heading h2")).to_have_text(code)
                 assert "source=" + code in page.url
             page.reload()
-            expect(page.locator("#case-detail h2")).to_have_text("UI")
+            expect(page.locator("#case-detail .case-heading h2")).to_have_text("UI")
             page.locator('.case-filters [data-verdict="failed"]').click()
             expect(root).to_have_text("1")
             page.locator(".case-folder strong").get_by_text("API", exact=True).click()
