@@ -48,18 +48,15 @@
 .case-task button {padding:4px 10px}
 .case-page [data-state=failed]{color:var(--critical,#b4383f)}
 .case-page [data-state=queued],.case-page [data-state=running]{border-left:3px solid var(--accent)}
-.case-frames img,.case-screen iframe {width:100%;border:1px solid var(--line);border-radius:8px}
-.case-screen iframe {height:60vh;min-height:420px}
+.case-frames img {width:100%;border:1px solid var(--line);border-radius:8px}
 .case-frames img {max-height:55vh;object-fit:contain}
 .case-frames,.case-screen {margin-bottom:16px}
-.case-wide {grid-template-columns:minmax(210px,26%) minmax(0,1fr)}
 .case-page details summary {cursor:pointer}
 .case-launch details div {padding:5px 0}
 .case-launch select {text-overflow:ellipsis}
 @media(max-width:810px) {
   #case-list {position:static}
   .case-scroll {max-height:38vh}
-  .case-wide {grid-template-columns:minmax(0,1fr)}
   .case-children {margin-left:6px}
   .case-page .segments {flex-wrap:wrap}
 }

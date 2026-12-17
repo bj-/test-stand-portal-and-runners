@@ -63,6 +63,9 @@ class ProjectConfig:
     source: str = "yaml"
     documents_index: str = ""  # opt-in: индекс документов относительно корня Git-репозитория tests
 
+    case_targets: dict[str, dict[str, str]] = field(default_factory=dict)
+    case_sections: dict[str, list[str]] = field(default_factory=dict)
+
     @property
     def run_capability(self) -> str:
         return self.capability or self.runner
@@ -160,4 +163,5 @@ def _project(code: str, item: dict, file: Path) -> ProjectConfig:
         item.get("runner") or "newman",
         item.get("capability") or "",
         documents_index=documents_index(item.get("documents_index", ""), tests),
+        case_targets=item.get("case_targets") or {}, case_sections=item.get("case_sections") or {},
     )

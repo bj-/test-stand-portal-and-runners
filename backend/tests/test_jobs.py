@@ -880,3 +880,24 @@ def test_tree_large_group():
     suite = dict(order=1, destructive=False, gate=True, path=SUITE, name="test", hidden=False)
     tasks, skipped, _ = plan([dict(selector=str(i), id=str(i), suites=[suite]) for i in range(501)])
     assert [len(task["items"]) for task in tasks] == [500, 1] and not skipped
+
+
+def test_routes_by_environment_and_mobile_menu(web, session, installation):
+    settings = installation / "projects.yaml"
+    data = yaml.safe_load(settings.read_text(encoding="utf8"))
+    project = data["projects"]["MOB"]
+    project.update(environments=["dev", "dev2"], stands={"sandbox": {"environments":["dev","dev2"]}},
+                   case_targets={"sandbox":{"suites/android": "dev", "suites/ios": "dev2"}},
+                   case_sections={"Начало": ["login"]})
+    settings.write_text(yaml.safe_dump(data))
+    mobile = installation / "mobile"
+    (mobile / "suites/ios.yaml").write_text("paths: [tests/ios]\n")
+    for folder in ("ios","app"):
+        (mobile / "tests" / folder).mkdir(parents=True)
+        (mobile / "tests" / folder / "test_auth.py").write_text("def test_login(): pass\n")
+    client = user(web, session, "tree", "tester")
+    url = "/api/projects/MOB/cases"
+    r = client.get(url+"/tree").json()
+    assert len(r["items"]) == 2 and all(x["tree"] == ["Mobile","Начало"] for x in r["items"])
+    jobs = client.post(url+"/launch-group",json=dict(ref="main",path=[],snapshot=r["snapshot"],env="dev")).json()
+    assert {j["target"] for j in jobs["jobs"]} == {"dev","dev2"}

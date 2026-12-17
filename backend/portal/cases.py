@@ -156,6 +156,7 @@ def inventory(session, project, ref):
     try:
         repo = Repository(project.tests, ref, lazy=True)
         base = f"v3:{project.code}:{project.runner}:{project.run_capability}:{repo.root}:"
+        base += json.dumps(project.case_sections)
         key = digest(base + (repo.commit or ref))
         with locks[int(key[:4], 16) % len(locks)]:
             if session.get_bind().dialect.name == "postgresql":
@@ -164,6 +165,14 @@ def inventory(session, project, ref):
                 return key, row.payload
             repo.list_files()
             items, issues, bindings = collect(repo, project.runner, project.run_capability)
+            for item in items:
+                if item["documented"]:
+                    continue
+                name = item["selector"].split("::")[-1].casefold()
+                for label, fragments in project.case_sections.items():
+                    if any(part.casefold() in name for part in fragments):
+                        item["tree"] = [item["kind"], label]
+                        break
             if not repo.commit:
                 key = digest(base + json.dumps([items, issues, bindings], sort_keys=True))
                 if row := session.get(CatalogCase, (key, "")):
@@ -284,7 +293,18 @@ def detail(code: str, ref: str, snapshot: str, identity: str, offset: int = Quer
                            build=run.build, branch=run.tests_branch, commit=run.tests_commit, ms=test.time_ms,
                            path=test.path, version=version, matched_by="id" if saved_id else "path",
                            allure=bool(_allure_file(session, run)), bugs=run.bug_ids))
-    return dict(item=item, history=visits[:30], more=len(visits) > 30)
+    return dict(item=item, history=visits[:30], more=len(visits) > 30, routes=project.case_targets)
+
+
+def routed(project, suite, env, stand_id):
+    if not project.case_targets or stand_id:
+        return env
+    for mapping in project.case_targets.values():
+        if env in mapping.values():
+            for prefix, target in mapping.items():
+                if suite.startswith(prefix) and project.stand_of(env) == project.stand_of(target):
+                    return target
+    raise HTTPException(422, "Для этого набора не настроено окружение выбранного стенда.")
 
 
 class Launch(BaseModel):
@@ -310,6 +330,8 @@ def launch(code: str, data: Launch, principal: Principal = Depends(runners), ses
         raise HTTPException(422, "Подтвердите изменение данных.")
     if data.variant is not None and data.variant not in item["variants"].get(data.suite, []):
         raise HTTPException(422, "Вариант отсутствует в наборе.")
+    if routed(project, data.suite, data.env, data.stand_id) != data.env:
+        raise HTTPException(422, "Окружение не соответствует набору.")
     request = JobIn(project=code, suite=data.suite, env=data.env, stand_id=data.stand_id,
                     ref=data.ref, tests_commit=info["commit"], destructive=data.destructive, test_ids=[item["selector"]])
     validate_run(project, request, principal)
@@ -380,8 +402,9 @@ def selection(session, project, data):
 
 @router.post("/plan")
 def preview(code: str, data: Group, session: Session = Depends(get_session)):
-    _, tasks, skipped, common = selection(session, _project(session, code), data)
-    return dict(skipped=skipped, common=common, tasks=[
+    project = _project(session, code)
+    _, tasks, skipped, common = selection(session, project, data)
+    return dict(skipped=skipped, common=common, routes=project.case_targets, tasks=[
         {**task, "items": [i["id"] for i in task["items"]]} for task in tasks])
 
 
@@ -402,7 +425,8 @@ def launch_group(code: str, data: GroupLaunch, principal: Principal = Depends(ru
     for task in tasks:
         if task["destructive"] and not data.destructive:
             raise HTTPException(422, "Подтвердите разрушающий запуск.")
-        request = JobIn(project=code, suite=task["suite"], env=data.env, stand_id=data.stand_id,
+        env = routed(project, task["suite"], data.env, data.stand_id)
+        request = JobIn(project=code, suite=task["suite"], env=env, stand_id=data.stand_id,
                         ref=data.ref, tests_commit=info["commit"], destructive=task["destructive"],
                         test_ids=[item["selector"] for item in task["items"]])
         validate_run(project, request, principal)
@@ -410,7 +434,7 @@ def launch_group(code: str, data: GroupLaunch, principal: Principal = Depends(ru
     project, stand = _run_target(session, project, requests[0])
     batch, jobs = str(uuid4()), []
     for task, request in zip(tasks, requests):
-        job = queue_run(session, project, request.suite, data.env, data.ref, principal.name,
+        job = queue_run(session, project, request.suite, request.env, data.ref, principal.name,
                         test_ids=request.test_ids, stand=stand, destructive=request.destructive,
                         tests_commit=info["commit"], batch_id=batch)
         job.spec = {**job.spec, "catalog_snapshot": data.snapshot, "catalog_members": {
@@ -426,5 +450,9 @@ def activity(code: str, ref: str, snapshot: str, session: Session = Depends(get_
     query = select(Job).where(Job.project == code, Job.kind == "run", Job.spec["ref"].as_string() == ref,
                               Job.spec["catalog_snapshot"].as_string() == snapshot).order_by(Job.id.desc())
     active = Job.status.in_(("queued", "running"))
+    recent = list(session.scalars(query.where(~active).limit(20)))
+    scores = {run.id: dict(passed=run.passed, total=run.tests, failed=run.failed+run.errors)
+              for run in session.scalars(select(Run).where(Run.project == code, Run.id.in_(
+                  [j.run_id for j in recent if j.run_id])))}
     return [marker(j) for j in session.scalars(query.where(active))] + [
-        marker(j) for j in session.scalars(query.where(~active).limit(20))]
+        dict(**marker(j), score=scores.get(j.run_id)) for j in recent]
