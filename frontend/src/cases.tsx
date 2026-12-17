@@ -1,4 +1,5 @@
-import { useEffect, useState, useMemo, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { createContext, useContext, useEffect, useState, useMemo, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { projectOwner, getJson, permits, sendJson, type Job, type Me, type Project } from "./api";
 import { formatDate, Loaded, useLoad, Verdict } from "./common";
@@ -38,9 +39,22 @@ function destination(targets:Destinations,suite:string){
   const key=Object.keys(targets).find(p=>suite.startsWith(p));
   return key===undefined?undefined:targets[key];
 }
+// Ветка и окружения загружаются независимо. Поиск сохраняет фокус при обновлении дерева.
+const SettingsSlot=createContext<HTMLDivElement|null>(null);
+function SettingsFields({children}:{children:ReactNode}){
+  const slot=useContext(SettingsSlot);
+  return slot?createPortal(children,slot):null;
+}
 function Destination({targets}:{targets:(Target|undefined)[]}){
   return targets.length&&targets.every(Boolean)?<div className="case-dest">Запуск · {[...new Set(targets.map(t=>t!.name))].join(" + ")}</div>:
-    <button type="button" onClick={()=>{const select=document.querySelector<HTMLSelectElement>(".case-env select:enabled:has(option:checked[value=''])")??document.querySelector<HTMLSelectElement>(".case-env select:enabled");select?.focus();select?.scrollIntoView({block:"center"})}}>Выберите окружение в шапке</button>;
+    <button type="button" onClick={()=>{
+      const settings=document.querySelector<HTMLDetailsElement>(".case-tools details");
+      if(settings)settings.open=true;
+      const select=document.querySelector<HTMLSelectElement>(".case-env label[data-module] select:enabled:has(option:checked[value=''])")
+        ??document.querySelector<HTMLSelectElement>(".case-env select:enabled");
+      select?.focus();
+      select?.scrollIntoView({block:"center"});
+    }}>Выберите окружение в настройках</button>;
 }
 
 type Context = { project: string; page: TreePage; me: Me; queued:(jobs:Marker[])=>void; targets:Destinations };
@@ -54,6 +68,7 @@ export function CasePage({ me }: { me: Me }) {
   const project = url.get("project") ?? projects.data?.[0]?.code ?? "";
   const [input, setInput] = useState(url.get("q") ?? "");
   const q = url.get("q") ?? "";
+  const [slot, setSlot] = useState<HTMLDivElement|null>(null);
   const [refresh, reload] = useState(0);
   function update(fields: Record<string, string>, replace = false) {
     const next = new URLSearchParams(url);
@@ -78,32 +93,47 @@ export function CasePage({ me }: { me: Me }) {
     update({...filter,project:owner?.code??project,profile:code,kind:direction,ref:"",verdict:""});
   }
   return <div className="case-page">
-    <header className="page-head"><div><h1>Тесты</h1><div className="sub">Сценарии, результаты и точечный запуск</div></div>
-      <button onClick={() => reload(refresh + 1)}>Обновить</button></header>
-    <Loaded state={projects}>{list => !list.length ? <p>Нет проектов.</p> : <>
-      <div className="case-tools">
-        <label>Проект<select value={owner?.code??project} onChange={e => update({...filter, project: e.target.value, profile:"", ref: "", verdict:""})}>
-          <option value="*">Все проекты</option>
-          {list.map(p => <option key={p.code} value={p.code}>{p.title} · {p.code}</option>)}
-        </select></label>
-        <label>Поиск по сценарию, ID, требованию, приоритету или метке
-          <input type="search" placeholder="Например, история или GET" maxLength={300} value={input} onChange={e => setInput(e.target.value)}/>
+    <Loaded state={projects}>{list => !list.length ? <p>Нет проектов.</p> : <div className="case-grid">
+      <section className="case-tools" aria-label="Настройки тестов">
+        <header>
+          <button aria-label="Обновить" onClick={() => reload(refresh + 1)} title="Обновить каталог и результаты">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/></svg>
+          </button>
+        </header>
+        <details open>
+          <summary><h1>Тесты</h1><span>Настройки</span></summary>
+          <div className="case-config">
+            <div className="case-fields">
+              <label>Проект<select value={owner?.code??project} onChange={e => update({...filter, project: e.target.value, profile:"", ref: "", verdict:""})}>
+                <option value="*">Все проекты</option>
+                {list.map(p => <option key={p.code} value={p.code}>{p.title}{p.title.endsWith(p.code)?"":" · "+p.code}</option>)}
+              </select></label>
+              {profiles && <label className="case-ref">Исполнитель тестов<select value={searchAll?"*":scope}
+                onChange={e=>chooseProfile(e.target.value,profiles.find(v=>v.code===e.target.value)?.directions.includes(kind)?kind:"")}>
+                {profiles.map(v=><option key={v.code} value={v.code}>{v.title} · {v.runner}</option>)}
+                <option value="*">Поиск по всем исполнителям</option>
+              </select></label>}
+            </div>
+            <div className="segments" role="group" aria-label="Направление">{groups.map(g =>
+              <button key={g} aria-pressed={g===kind} onClick={() => {
+                if(profiles&&!searchAll&&g&&auto(g)!==scope&&profiles.some(v=>v.directions.includes(g)))chooseProfile(auto(g),g);
+                else update({...filter,kind:g,...(profiles&&!searchAll?{profile:scope}:{})});
+              }}>{g === "Other" ? "Прочие" : g || "Все"}</button>)}</div>
+            <div ref={setSlot} className="case-fields"/>
+          </div>
+        </details>
+        <label className="case-search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+          <input type="search" aria-label="Поиск по сценарию, ID, требованию, приоритету или метке"
+            placeholder="Сценарий, ID, требование или метка" maxLength={300} value={input} onChange={e => setInput(e.target.value)}/>
         </label>
-      </div>
-      {profiles && <label className="case-ref">Исполнитель тестов<select value={searchAll?"*":scope}
-        onChange={e=>chooseProfile(e.target.value,profiles.find(v=>v.code===e.target.value)?.directions.includes(kind)?kind:"")}>
-        {profiles.map(v=><option key={v.code} value={v.code}>{v.title} · {v.runner}</option>)}
-        <option value="*">Поиск по всем исполнителям</option>
-      </select></label>}
-      <div className="segments" aria-label="Направление">{groups.map(g =>
-        <button key={g} aria-pressed={g===kind} onClick={() => {
-          if(profiles&&!searchAll&&g&&auto(g)!==scope&&profiles.some(v=>v.directions.includes(g)))chooseProfile(auto(g),g);
-          else update({...filter,kind:g,...(profiles&&!searchAll?{profile:scope}:{})});
-        }}>{g === "Other" ? "Прочие" : g || "Все"}</button>)}</div>
-      {project==="*" || searchAll ?
-        <AcrossProjects key={refresh} list={searchAll?[owner!]:list} q={q} kind={kind} /> :
-        <Inventory key={scope + ":" + refresh} project={scope} me={me} />}
-    </>}</Loaded>
+      </section>
+      <SettingsSlot.Provider value={slot}>
+        {project==="*" || searchAll ?
+          <div className="case-right"><AcrossProjects key={refresh} list={searchAll?[owner!]:list} q={q} kind={kind} /></div> :
+          <Inventory key={scope + ":" + refresh} project={scope} me={me} />}
+      </SettingsSlot.Provider>
+    </div>}</Loaded>
   </div>;
 }
 
@@ -162,9 +192,9 @@ function Inventory({project, me}: {project: string; me: Me}) {
     setUrl(next);
   }
   return <Loaded state={branches}>{b => b.refs.length === 0 ? <p className="message">Репозиторий тестов еще не подключен.</p> : <>
-    <label className="case-ref">Ветка тестов<select value={ref} onChange={e => pick({ref:e.target.value, id:"", node:"", offset:""})}>
-      {b.refs.map(v => <option key={v} value={v}>{v}</option>)}</select></label>
-    {b.empty_ref && ref===b.current && <p className="sub">В ветке {b.empty_ref} нет наборов. Показана последняя ветка с наборами · {b.current}.</p>}
+    <SettingsFields><label className="case-ref">Ветка тестов<select title={ref} value={ref} onChange={e => pick({ref:e.target.value, id:"", node:"", offset:""})}>
+      {b.refs.map(v => <option key={v} value={v}>{v}</option>)}</select></label></SettingsFields>
+    {b.empty_ref && ref===b.current && <SettingsFields><p className="sub">В ветке {b.empty_ref} нет наборов. Показана последняя ветка с наборами · {b.current}.</p></SettingsFields>}
     <Results key={args} {...{args, project, me, pick}} id={url.get("id")} />
   </>}</Loaded>;
 }
@@ -201,11 +231,15 @@ type Pick = (s:Record<string,string>)=>void;
 function Results({args, project, me, pick, id}: {args:string; project:string; me:Me; pick:Pick; id:string|null}) {
   const state = useLoad(() => getJson<TreePage>(endpoint(project) + "/tree?" + args), [args,project]);
   return <Loaded state={state}>{page => <>
-      <div className="case-line sub"><span>Найдено {page.total} из {page.size} · {page.runner}</span>
-        <span>{page.commit ? "Версия тестов " + page.commit.slice(0,12) : "Рабочая копия без Git"}</span></div>
+      <SettingsFields><div className="case-version sub">
+        <span>Найдено {page.total} из {page.size}</span>
+        <span title={page.commit??undefined}>{page.runner} · {page.commit?.slice(0,12)??"без Git"}</span>
+      </div></SettingsFields>
+      <div className="case-alerts">
       {page.issues.length>0 && <details className="message"><summary>Не удалось разобрать наборы ({page.issues.length})</summary>{page.issues.join(", ")}</details>}
       {!page.size && <p className="message">В этой ветке нет доступных наборов для исполнителя {page.runner}. Проверьте ветку и папку suites.</p>}
       {page.size>0 && !page.total && <p className="message">Нет совпадений. Измените поиск или направление.</p>}
+      </div>
       {page.total>0 && <Explorer {...{page,project,me,pick,id}}/>}
     </>}</Loaded>;
 }
@@ -218,6 +252,7 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
   const [stale,warn]=useState(false);
   const [revision,refresh]=useState(0);
   const [screen,selectScreen]=useState("");
+  const [screenSession,newSession]=useState(0);
   const memory="test-targets/"+me.name+"/"+project;
   const standMemory="test-stand/"+me.name+"/"+page.owner;
   const [shared,share]=useState(()=>page.shared.length?restore(standMemory).stand||"":"");
@@ -227,7 +262,7 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
     const options=m.options.filter(t=>stand?.envs.includes(t.key));
     return [m.prefix,shared?(options.length===1?options[0]:undefined):m.options.find(t=>t.key===saved[m.prefix])];
   }));
-  function save(next:Record<string,string>,name:string){
+  function save(next:Record<string,string>,name:string,opening=false){
     store(next);
     share(name);
     try{
@@ -235,14 +270,26 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
       if(page.shared.length)localStorage.setItem(standMemory,JSON.stringify({stand:name}));
     }catch{/* Выбор действует до закрытия страницы. */}
     view(undefined);
-    selectScreen("");
+    if(!opening){
+      selectScreen("");
+      newSession(n=>n+1);
+    }
     say("");
   }
-  function remember(prefix:string,key:string){
+  function remember(prefix:string,key:string,opening=false){
     const current=Object.fromEntries(page.modules.map(m=>[m.prefix,targets[m.prefix]?.key??""]));
-    save({...current,[prefix]:key},"");
+    save({...current,[prefix]:key},"",opening);
   }
-  const chosen=page.screens.find(s=>s.url===screen);
+  const screens=page.screens.filter(s=>shared
+    ?s.environments.some(env=>stand?.envs.includes(env))
+    :!Object.values(targets).some(Boolean)||Object.values(targets).some(t=>t&&s.environments.includes(t.key)));
+  const chosen=screens.find(s=>s.url===screen)??screens[0];
+  function chooseScreen(s:Screen){
+    const envs=page.modules.flatMap(m=>m.options.filter(t=>s.environments.includes(t.key)).map(t=>[m.prefix,t.key]));
+    if(!shared&&envs.length===1&&targets[envs[0][0]]?.key!==envs[0][1])remember(envs[0][0],envs[0][1],true);
+    selectScreen(s.url);
+    say("");
+  }
   const envKey=JSON.stringify(Object.values(targets).map(t=>t?.key));
   const filters=new URLSearchParams();
   if(Object.values(targets).some(Boolean)){
@@ -360,47 +407,38 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
   const last=related.find(j=>!active(j));
   const current=jobs.find(j=>j.id===watch);
   return <>
-    <div className="case-env">
-      {page.shared.length>0&&<label>Стенд проекта<select value={shared} onChange={e=>save({},e.target.value)}>
-        <option value="">По модулям</option>
-        {page.shared.map(s=><option key={s.name} value={s.name}>{s.title}{!s.envs.length?" · нет окружения":""}</option>)}
-        {shared&&!stand&&<option value={shared}>Стенд недоступен</option>}
-      </select></label>}
-      {page.modules.map(m=><label key={m.prefix}>Окружение · {m.name}
-        <select disabled={!!shared} value={targets[m.prefix]?.key??""} onChange={e=>remember(m.prefix,e.target.value)}>
-          <option value="">Все окружения · просмотр</option>
-          {m.options.map(t=><option key={t.key} value={t.key}>{t.name}</option>)}
-        </select>
-        {!m.options.length&&<span className="sub">Нет доступных окружений</span>}
-        {shared&&!targets[m.prefix]&&<span className="sub">Нет однозначного окружения. Доступен просмотр истории.</span>}
-        {!shared&&saved[m.prefix]&&!targets[m.prefix]&&<span className="sub">Прежнее окружение недоступно. Уточните выбор.</span>}
-      </label>)}
-      {page.screens.length>0 && (!shared||page.screens.some(s=>s.environments.some(env=>stand?.envs.includes(env)))) && <label>Интерфейс стенда<select value={screen} onChange={e=>{
-        const s=page.screens.find(v=>v.url===e.target.value);
-        if(s){
-          const envs=page.modules.flatMap(m=>m.options.filter(t=>s.environments.includes(t.key)).map(t=>[m.prefix,t.key]));
-          if(!shared&&envs.length===1)remember(envs[0][0],envs[0][1]);
-        }
-        selectScreen(e.target.value);say("");
-      }}>
-        <option value="">Без просмотра</option>
-        {page.screens.filter(s=>!Object.values(targets).some(Boolean)||Object.values(targets).some(t=>t&&s.environments.includes(t.key))).map(s=>
-          <option key={s.url} value={s.url}>{s.name}</option>)}</select></label>}
-    </div>
-    <div className="case-grid">
-      <div id="case-list">
-        <div className="case-key sub">
-          <span>Последний прогон каждого теста</span>
-          {data?<OutcomeFilter items={page.items} data={data} values={verdicts}
-            change={values=>pick({verdict:values.join(","),id:""})}/>:!outcomes.error&&"Загрузка…"}
-        </div>
-        {outcomes.error&&<p role="alert">Не удалось обновить результаты и баги.</p>}
-        <div className="case-scroll">{matches.length?branch(root):data?
-          <p role="status">Нет тестов с выбранным результатом.</p>:null}</div>
-        {stale && <p role="alert">Статусы временно не обновляются.</p>}
+    <SettingsFields>
+      <div className="case-env">
+        {page.shared.length>0&&<label>Стенд проекта<select value={shared} onChange={e=>save({},e.target.value)}>
+          <option value="">По модулям</option>
+          {page.shared.map(s=><option key={s.name} value={s.name}>{s.title}{!s.envs.length?" · нет окружения":""}</option>)}
+          {shared&&!stand&&<option value={shared}>Стенд недоступен</option>}
+        </select></label>}
+        {page.modules.map(m=><label data-module="" key={m.prefix}>Окружение · {m.name}
+          <select disabled={!!shared} value={targets[m.prefix]?.key??""} onChange={e=>remember(m.prefix,e.target.value)}>
+            <option value="">Все окружения · просмотр</option>
+            {m.options.map(t=><option key={t.key} value={t.key}>{t.name}</option>)}
+          </select>
+          {!m.options.length&&<span className="sub">Нет доступных окружений</span>}
+          {shared&&!targets[m.prefix]&&<span className="sub">Нет однозначного окружения. Доступен просмотр истории.</span>}
+          {!shared&&saved[m.prefix]&&!targets[m.prefix]&&<span className="sub">Прежнее окружение недоступно. Уточните выбор.</span>}
+        </label>)}
       </div>
+    </SettingsFields>
+    <div id="case-list">
+      <div className="case-key sub">
+        <span>Последний прогон каждого теста</span>
+        {data?<OutcomeFilter items={page.items} data={data} values={verdicts}
+          change={values=>pick({verdict:values.join(","),id:""})}/>:!outcomes.error&&"Загрузка…"}
+      </div>
+      {outcomes.error&&<p role="alert">Не удалось обновить результаты и баги.</p>}
+      <div className="case-scroll">{matches.length?branch(root):data?
+        <p role="status">Нет тестов с выбранным результатом.</p>:null}</div>
+      {stale && <p role="alert">Статусы временно не обновляются.</p>}
+    </div>
+    <div className="case-right">
+      {chosen&&<StandScreen key={screenSession+chosen.url} started={!!screen} screen={chosen} screens={screens} onChoose={chooseScreen} locate={locate}/>}
       <section id="case-detail">
-        {chosen&&<StandScreen key={screen} screen={chosen} locate={locate}/>}
         {notice&&<p role="status" className="message">{notice}</p>}
         {current&&<Frames key={current.id} job={current} close={()=>view(undefined)}/>}
         <div className="case-crumb">{path.map((p,i)=><button key={i} onClick={()=>choose(nodes.get(JSON.stringify(path.slice(0,i+1)))!)}>{p}</button>)}</div>
@@ -413,7 +451,7 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
           </div>)}
         </div>
         {group?<GroupView key={group.key+envKey+JSON.stringify(verdicts.length?group.ids:null)} filtered={!!verdicts.length} {...{page,project,me,queued,group,targets}}/>:
-          leaf?<CardView key={leaf.id+screen} {...{me,page,project,queued,targets}} id={leaf.id} outcomes={data} finished={last&&String(last.id)+"/"+String(last.score?.total)}/>:
+          leaf?<CardView key={leaf.id} {...{me,page,project,queued,targets}} id={leaf.id} outcomes={data} finished={last&&String(last.id)+"/"+String(last.score?.total)}/>:
           !matches.length?null:<p>Выбор отсутствует в текущей версии. Выберите группу или тест.</p>}
       </section>
     </div>
