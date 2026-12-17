@@ -965,7 +965,7 @@ def main() -> None:
     print(f"агент: {URL}, возможности: {CAPABILITIES}", flush=True)
     while True:
         try:
-            claim = {"capabilities": CAPABILITIES, "version": "0.5.0"}
+            claim = {"capabilities": CAPABILITIES, "version": "0.6.0"}
             if MANAGED_STAND_HOST:
                 claim["host_id"] = MANAGED_STAND_HOST
             job = api("POST", "/api/agent/claim", claim)
