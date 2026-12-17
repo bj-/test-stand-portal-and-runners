@@ -10,10 +10,10 @@ from uuid import uuid4
 from urllib.parse import urlsplit
 
 from .case_tree import folders, plan
-from .case_evidence import evidence
+from .case_evidence import evidence, screenshot
 
 import yaml
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, insert, or_, select, text
 from sqlalchemy.orm import Session
@@ -309,8 +309,7 @@ def execution_query(code, info, item, identity, env):
     return history
 
 
-@router.get("/execution")
-def execution(code: str, ref: str, snapshot: str, identity: str, run: str, position: int = Query(ge=0),
+def _execution(code: str, ref: str, snapshot: str, identity: str, run: str, position: int = Query(ge=0),
               env: str | None = Query(None, max_length=320), session: Session = Depends(get_session)):
     from .main import _allure_file, _run_file
 
@@ -323,7 +322,24 @@ def execution(code: str, ref: str, snapshot: str, identity: str, run: str, posit
     if (private(test.path) or private(record.path.replace("\\", "/")) or "sg-restricted" in (test.groups or [])
             or any(c in run for c in ("/", "\\", ":")) or run in (".", "..")):
         raise HTTPException(404, "Выполнение недоступно.")
-    return evidence(test, item["source"], _run_file(session, record, "results.json"), _allure_file(session, record))
+    allure = _allure_file(session, record)
+    return evidence(test, item["source"], _run_file(session, record, "results.json"), allure), allure
+
+
+@router.get("/execution")
+def execution(data=Depends(_execution)):
+    return data[0]
+
+
+@router.get("/execution/screenshot", responses={200: {"content": {"image/png": {}}}}, response_class=Response)
+def execution_screenshot(image: str = Query(pattern="^[0-9a-f]{32}$"), data=Depends(_execution)):
+    details, allure = data
+    png = screenshot(allure, details["steps"], image)
+    if not png:
+        raise HTTPException(404, "Скриншот недоступен.")
+    return Response(content=png, media_type="image/png", headers={
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+    })
 
 
 def routed(project, suite, env, stand_id):

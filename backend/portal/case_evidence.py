@@ -1,4 +1,4 @@
-"""Факты одного выполнения. Отдельно от каталога, без запуска JS и чтения вложений."""
+"""Факты одного выполнения. Отдельно от каталога, без запуска JS."""
 import base64
 import json
 import math
@@ -153,12 +153,15 @@ def allure_steps(path, test, source, checks):
             image = link.get("contentType") == "image/png"
             if node.get("type") == "attachment" and not image:
                 continue
-            name = clean(link.get("name") if image else node.get("name"))
-            if not name or (name in asserted and not node.get("steps")):
+            name = clean((link.get("name") or "Скриншот") if image else node.get("name"))
+            if not name or (not image and name in asserted and not node.get("steps")):
                 continue
             status = node.get("status")
             steps.append(dict(name=name, depth=depth, stage=stage, image=image,
                               status=status if status in ("passed", "failed", "broken", "skipped") else None))
+            if (image and node.get("type") == "attachment" and not link.get("missed")
+                    and link.get("ext") == ".png" and re.fullmatch(r"[0-9a-f]{32}", str(link.get("id")))):
+                steps[-1]["screenshot"] = link["id"]
             add(node.get("steps"), depth + 1, stage)
 
     for stage in ("setup", "steps", "teardown"):
@@ -167,6 +170,33 @@ def allure_steps(path, test, source, checks):
 
 
 INVALID = (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError, OverflowError)
+
+
+def screenshot(path, steps, image):
+    """Читаем только встроенный PNG, привязанный к доступному шагу этого выполнения."""
+    if not path or not any(step.get("screenshot") == image for step in steps):
+        return None
+    marker = f'd("data/attachments/{image}.png","'.encode()
+    try:
+        if not 0 < path.stat().st_size <= 256 * 1024**2:
+            return None
+        with path.open("rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            offset = data.find(marker)
+            if offset < 0 or data.find(marker, offset + 1) >= 0:
+                return None
+            start = offset + len(marker)
+            end = data.find(b'"', start, start + 16 * 1024**2 + 1)
+            if end < 0:
+                return None
+            png = base64.b64decode(data[start:end], validate=True)
+        if not png.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR") or not png.endswith(b"IEND\xaeB\x60\x82"):
+            return None
+        width, height = int.from_bytes(png[16:20]), int.from_bytes(png[20:24])
+        if width and height and width * height <= 64_000_000:
+            return png
+    except INVALID:
+        pass
+    return None
 
 
 def evidence(test, source, results, allure):

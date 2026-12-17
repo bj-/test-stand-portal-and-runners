@@ -1047,11 +1047,47 @@ def test_catalog_execution_and_filtered_group(web, session, installation):
     assert json.loads(data["http"]["request"])["id"] == 2
     assert data["http"]["code"] == 201 and json.loads(data["http"]["response"])["order"] == "new"
     assert [c["status"] for c in data["checks"]] == ["passed", "skipped"]
+    from base64 import b64encode, b64decode
+
+    image = "a" * 32
+    other = "b" * 32
+    png = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+    path = directory / "allure-report.html"
+
+    def embed(key, data):
+        return f'd("data/{key}","{b64encode(data).decode()}")'
+
+    def step(key):
+        return dict(type="attachment", link=dict(id=key, name="Created", ext=".png", contentType="image/png"))
+
+    result = dict(fullName="Orders/api/first", steps=[dict(name="Create", steps=[step(image)])])
+    report = embed("test-results/order.json", json.dumps(result).encode())
+    attachment = "attachments/" + image + ".png"
+    good = report + embed(attachment, png) + embed("attachments/" + other + ".png", png)
+    path.write_text(good)
+    endpoint = url + "/execution/screenshot"
+    shot = dict(params, image=image)
+    steps = client.get(url+"/execution", params=params).json()["steps"]
+    assert steps[-1]["screenshot"] == image and steps[-1]["depth"] == 1
+    response = client.get(endpoint, params=shot)
+    assert response.content == png and response.headers["content-type"] == "image/png"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert client.get(endpoint, params=dict(shot, image=other)).status_code == 404
+    assert client.get(endpoint, params=dict(shot, image="../other")).status_code == 422
     for extra in (dict(identity=ids["second"]), dict(position=1), dict(env="main"), dict(run="other")):
         assert client.get(url+"/execution",params={**params,**extra}).status_code == 404
+        assert client.get(endpoint, params={**shot, **extra}).status_code == 404
+    for invalid in (report, report + embed(attachment, b"HTML"), good + embed(attachment, png), good + report):
+        path.write_text(invalid)
+        assert client.get(endpoint, params=shot).status_code == 404
+    path.write_text(good)
+    row["groups"] = ["sg-restricted"]
+    (directory/"results.json").write_text(json.dumps(dict(executions=[row])))
+    assert client.get(endpoint, params=shot).status_code == 404
     record.results[0].groups = ["sg-restricted"]
     session.commit()
     assert client.get(url+"/execution",params=params).status_code == 404
+    assert client.get(endpoint, params=shot).status_code == 404
 
 
 def multi_profile(folder):
