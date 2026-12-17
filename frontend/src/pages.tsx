@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { getJson, getText, type Bug, type BugDetail, type Project, type Run, type RunDetail, type Stats, type TrendPoint } from "./api";
 import { Loaded, Markdown, Severity, Verdict, formatDate, useLoad } from "./common";
 
@@ -249,12 +249,14 @@ export function BugsPage() {
 }
 
 export function BugPage() {
+  const from=useLocation().state?.fromCase;
   const { id = "" } = useParams();
   const state = useLoad(() => getJson<BugDetail>(`/api/bugs/${id}`), [id]);
   return (
     <Loaded state={state}>
       {(bug) => (
         <>
+          {typeof from==="string"&&from.startsWith("/tests?")&&<Link to={from}>← К тесту</Link>}
           {bug.run_id && <p className="links">Прогон: <Link to={`/runs/${bug.run_id}`}>{bug.run_id}</Link></p>}
           <Markdown>{bug.body}</Markdown>
         </>

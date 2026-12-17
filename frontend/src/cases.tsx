@@ -4,6 +4,7 @@ import { getJson, permits, sendJson, type Job, type Me, type Project } from "./a
 import { formatDate, Loaded, useLoad, Verdict } from "./common";
 import { StandScreen, type Screen } from "./stand-screen";
 import { RunResult, type RunCounts } from "./pages";
+import { useOutcomes, type Outcomes, CaseBugs, LastResult, OutcomeBar } from "./case-outcomes";
 import "./cases.css";
 
 type Summary = { id: string; kind: string; title: string; selector: string; version: string; documented: boolean };
@@ -257,6 +258,12 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
     refresh(v=>v+1);
     if(page.runner==="pytest" && path[0]!=="API")view(rows[0].id);
   }
+  const selectedTargets=JSON.stringify(Object.fromEntries(Object.entries(targets)
+    .filter(([,dest])=>dest).map(([prefix,dest])=>[prefix,dest!.key])));
+  const outcomes=useOutcomes(endpoint(project)+"/outcomes?"+params({
+    ref:page.ref,snapshot:page.snapshot,targets:selectedTargets
+  }),jobs.filter(j=>j.score).map(j=>j.id).join(","));
+  const data=outcomes.data;
   const running=new Map<string,Marker>(), latest=new Map<string,Marker>();
   const visible=jobs.filter(j=>!destination(targets,j.suite)||destination(targets,j.suite)?.key===j.env);
   for(const j of visible)for(const key of j.ids){
@@ -285,18 +292,23 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
         }}>{open?"−":"+"}</button>
         <button aria-pressed={group===n} onClick={()=>choose(n)}><strong>{n.name}</strong>
           {!!count && <span className="case-badge" data-state="running" title="Выполняются">▶ {count}</span>}
-          {!!queuedCount && <span className="case-badge" data-state="queued" title="В очереди">○ {queuedCount}</span>}<span className="sub">{n.ids.length}</span></button>
+          {!!queuedCount && <span className="case-badge" data-state="queued" title="В очереди">○ {queuedCount}</span>}<OutcomeBar ids={n.ids} data={data}/><span className="sub">{n.ids.length}</span></button>
       </div>
       {open && <div className="case-children">
         {Array.from(n.children.values()).sort((a,b)=>a.name.localeCompare(b.name,"ru")).map(branch)}
         {n.leaves.map(i=>{
           const j=running.get(i.id)||latest.get(i.id);
-          return <button key={i.id} className="case-choice" aria-pressed={i===leaf} onClick={()=>{
+          const last=data?.latest[i.id], bugs=data?.bugs[i.id]??[];
+          return <button key={i.id} className="case-choice" data-verdict={last?.verdict} aria-pressed={i===leaf} onClick={()=>{
             say("");pick({id:i.id,node:""});
             if(matchMedia("(max-width:810px)").matches)document.getElementById("case-detail")?.scrollIntoView();
           }}>
-            {i.documented && <span className="sub">{i.id}</span>}<strong>{i.title}</strong>
-            {j&&<span data-state={j.status} className="case-badge">{status[j.status]} №{j.id}</span>}
+            <span className="case-leaf">
+              {data&&<LastResult last={last}/>}
+              <span>{i.documented&&<span className="sub">{i.id} · </span>}<strong>{i.title}</strong></span>
+              {!!bugs.length&&<span className="case-issue" title={bugs.map(b=>b.id+" · "+b.title).join("\n")}>Баги {bugs.length}</span>}
+            </span>
+            {j&&j.status!=="done"&&<span data-state={j.status} className="case-badge">{status[j.status]} №{j.id}</span>}
           </button>})}
       </div>}
     </div>;
@@ -329,7 +341,14 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
           <option key={s.url} value={s.url}>{s.name}</option>)}</select></label>}
     </div>
     <div className="case-grid">
-      <div id="case-list"><div className="case-scroll">{branch(root)}</div>
+      <div id="case-list">
+        <div className="case-key sub">
+          <span>Последний прогон каждого теста</span>
+          {data?<><span data-verdict="passed">✓ Прошел</span><span data-verdict="failed">✕ Упал</span>
+            <span data-verdict="error">! Ошибка</span><span>○ Нет результата</span></>:!outcomes.error&&"Загрузка…"}
+        </div>
+        {outcomes.error&&<p role="alert">Не удалось обновить результаты и баги.</p>}
+        <div className="case-scroll">{branch(root)}</div>
         {stale && <p role="alert">Статусы временно не обновляются.</p>}
       </div>
       <section id="case-detail">
@@ -346,7 +365,7 @@ function Explorer({page,project,me,pick,id}:{page:TreePage;project:string;me:Me;
           </div>)}
         </div>
         {group?<GroupView key={group.key+envKey} {...{page,project,me,queued,group,targets}}/>:
-          leaf?<CardView key={leaf.id+screen} {...{me,page,project,queued,targets}} id={leaf.id} finished={last&&String(last.id)+"/"+String(last.score?.total)}/>:
+          leaf?<CardView key={leaf.id+screen} {...{me,page,project,queued,targets}} id={leaf.id} outcomes={data} finished={last&&String(last.id)+"/"+String(last.score?.total)}/>:
           <p>Выбор отсутствует в текущей версии. Выберите группу или тест.</p>}
       </section>
     </div>
@@ -441,7 +460,7 @@ function VisitResult({visit}:{visit:Visit}) {
   </div>;
 }
 
-function CardView(ctx: Context & {id:string;finished?:string}) {
+function CardView(ctx: Context & {id:string;finished?:string;outcomes?:Outcomes}) {
   const {me, project, page, id} = ctx;
   const [tab, open] = useState("Сценарий");
   const [onlyFailures, failures] = useState(false);
@@ -455,6 +474,7 @@ function CardView(ctx: Context & {id:string;finished?:string}) {
     <button className="case-back" onClick={()=>document.getElementById("case-list")?.scrollIntoView()}>К списку</button>
     <div className="sub">{c.kind} · {c.id} · версия {c.version}</div>
     <h2>{c.title}</h2>
+    <CaseBugs items={ctx.outcomes?.bugs[c.id]}/>
     <p className="sub">История · {ctx.targets[module??""]?.name||"все окружения"}</p>
     {c.goal && <p>{c.goal}</p>}
     {history.length>0 && offset===0 && <div className="case-line"><VisitResult visit={history[0]}/><span className="sub">Последнее выполнение · {formatDate(history[0].when)} · {history[0].env} · {history[0].path} · {history[0].version?"версия "+history[0].version:"по пути"}</span></div>}
@@ -482,7 +502,7 @@ function CardView(ctx: Context & {id:string;finished?:string}) {
         <div className="sub">{h.path}<br/>{h.branch} {h.commit} · {h.version?"версия "+h.version:"по пути"}</div>
         <div className="case-links"><Link to={"/runs/"+h.run}>Прогон</Link>{h.job && <Link to={"/jobs/"+h.job}>№{h.job}</Link>}
           {h.allure && <a href={"/api/runs/"+h.run+"/allure"} target="_blank" rel="noreferrer">Allure ↗</a>}
-          {h.bugs.map(b=><Link key={b} to={"/bugs/"+b}>Баг прогона · {b}</Link>)}</div>
+          {h.bugs.filter(b=>!ctx.outcomes?.bugs[c.id]?.some(x=>x.id===b)).map(b=><Link key={b} to={"/bugs/"+b}>Баг прогона · {b}</Link>)}</div>
       </article>)}
       {(!!offset||more) && <div className="case-line"><button disabled={!offset} onClick={()=>paginate(offset-30)}>Новее</button><button disabled={!more} onClick={()=>paginate(offset+30)}>Старее</button></div>}
     </>}

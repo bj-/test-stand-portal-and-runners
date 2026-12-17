@@ -69,3 +69,31 @@ main:has(.case-page) {max-width:none}
 
 .case-env {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px;margin:12px 0 16px}
 .case-dest {border-left:3px solid var(--accent);background:color-mix(in srgb,var(--accent) 7%,var(--surface));padding:10px 12px}
+
+.case-page [data-verdict=passed] {--outcome:var(--good);--outcome-text:var(--good-ink)}
+.case-page [data-verdict=failed] {--outcome:var(--critical);--outcome-text:var(--critical-ink)}
+.case-page [data-verdict=error] {--outcome:var(--serious);--outcome-text:var(--serious-ink)}
+.case-page [data-verdict=skipped] {--outcome:var(--muted);--outcome-text:var(--ink-2)}
+.case-page [data-verdict=no-checks],.case-page [data-verdict=unknown] {--outcome:var(--warning);--outcome-text:var(--warning-ink)}
+.case-key,.case-bugs>div {display:flex;align-items:center;flex-wrap:wrap;gap:5px 12px}
+.case-key {margin:0 0 8px;font-size:12px}
+.case-key span:first-child {width:100%}
+.case-key [data-verdict] {color:var(--outcome-text)}
+.case-leaf {display:flex;align-items:baseline;gap:8px;min-width:0}
+.case-leaf>span:nth-child(2) {flex:1;min-width:0}
+.case-children .case-choice[data-verdict] {border-left:3px solid var(--outcome,var(--line));background:color-mix(in srgb,var(--outcome,var(--line)) 6%,var(--surface))}
+.case-children .case-choice:is(:hover,[aria-pressed=true]) {background:color-mix(in srgb,var(--accent) 16%,var(--surface))}
+.case-symbol {font-size:14px;font-weight:700;color:var(--outcome-text,var(--ink-2));text-align:center;min-width:14px}
+.case-bar {display:flex;flex:0 1 clamp(44px,6vw,116px);height:9px;overflow:hidden;border-radius:3px;background:var(--line)}
+.case-bar>span {background:var(--outcome,var(--line));min-width:3px}
+.case-folder strong {min-width:40px}
+.case-folder button:last-child {flex-wrap:wrap}
+.case-issue {color:var(--serious-ink);font-size:12px;white-space:nowrap}
+.case-bugs h3 {font-size:15px;margin:14px 0 4px}
+.case-bugs>div {border-left:3px solid var(--serious);padding:6px 10px;margin:6px 0;background:color-mix(in srgb,var(--serious) 6%,var(--surface));font-size:14px}
+.case-bugs a {overflow-wrap:anywhere}
+@media(max-width:810px){
+  .case-bar{flex-basis:48px}
+  .case-key{gap:4px 9px}
+  .case-leaf{flex-wrap:wrap}
+}
