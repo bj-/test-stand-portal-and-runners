@@ -324,6 +324,25 @@ def test_web_existing_run_results(web_browser, base_url):
         expect(filters.get_by_role("button", name="Прошедшие", exact=True)).to_have_attribute("aria-pressed", "true")
 
 
+@allure.suite("Web")
+@allure.title("Последовательный выбор фильтров багов сохраняется после обновления страницы")
+def test_bug_filters_survive_fast_changes(web_browser, base_url):
+    with portal_page(web_browser, base_url) as page:
+        login(page)
+        page.goto(base_url.rstrip("/") + "/bugs")
+        opened = page.get_by_role("checkbox", name="Только открытые")
+        severity = page.get_by_role("combobox", name="Серьёзность")
+        search = page.get_by_role("searchbox", name="Поиск багов")
+        opened.click()
+        severity.select_option("major")
+        search.fill("missing-case")
+        expect(page.get_by_text("По выбранным фильтрам багов нет", exact=True)).to_be_visible()
+        page.reload()
+        expect(opened).to_be_checked()
+        expect(severity).to_have_value("major")
+        expect(search).to_have_value("missing-case")
+
+
 SCRIPT_TITLE = "Синтетический скрипт QA"
 SCRIPT_API = f"/api/projects/{PROJECT}/scripts/demo-script"
 

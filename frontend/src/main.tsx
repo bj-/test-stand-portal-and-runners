@@ -148,6 +148,7 @@ function App() {
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <BrowserRouter><App /></BrowserRouter>
+    {/* Фильтры управляются адресом. Следующий ввод должен видеть предыдущий выбор. */}
+    <BrowserRouter useTransitions={false}><App /></BrowserRouter>
   </StrictMode>,
 );
