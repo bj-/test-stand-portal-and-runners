@@ -202,16 +202,18 @@ export function StartPage({ canDestroy }: { canDestroy: boolean }) {
   };
   return <>
     <header className="page-head"><h1>Запуск прогона</h1><Link to={`/tests?project=${encodeURIComponent(code)}`}>Каталог тестов</Link></header>
-    {!!projects.data?.length&&<label>Проект<select value={owner?.code??code} onChange={e=>chooseCode(e.target.value)}>
-      {!owner&&<option value={code}>Проект из ссылки недоступен</option>}
-      {projects.data.map(p=><option key={p.code} value={p.code}>{p.title}</option>)}
-    </select></label>}
-    {owner?.profiles&&<label>Исполнитель тестов<select value={code} onChange={e=>chooseCode(e.target.value)}>
-      {owner.profiles.map(p=><option key={p.code} value={p.code}
-        disabled={!!(fromProject && requestedLegacy && !p.stands.some(s=>s.name===requestedLegacy))}>
-        {p.title} · {p.runner}
-      </option>)}
-    </select></label>}
+    {!!projects.data?.length && <div className="filter-bar" role="group" aria-label="Проект и исполнитель">
+      <label>Проект <select value={owner?.code??code} onChange={e=>chooseCode(e.target.value)}>
+        {!owner&&<option value={code}>Проект из ссылки недоступен</option>}
+        {projects.data.map(p=><option key={p.code} value={p.code}>{p.title}</option>)}
+      </select></label>
+      {owner?.profiles&&<label>Исполнитель тестов <select value={code} onChange={e=>chooseCode(e.target.value)}>
+        {owner.profiles.map(p=><option key={p.code} value={p.code}
+          disabled={!!(fromProject && requestedLegacy && !p.stands.some(s=>s.name===requestedLegacy))}>
+          {p.title} · {p.runner}
+        </option>)}
+      </select></label>}
+    </div>}
     <Loaded state={catalog}>{({ data }) => !data ? <p className="message">Проектов нет</p> : <form className="card form" onSubmit={submit}>
       <fieldset className="test-picker"><legend>Наборы (выбрано {suites.length} из 20)</legend>
         <p className="sub">Каждый набор запускается отдельной задачей с собственным отчётом. Общий тест в двух наборах выполнится дважды.</p>
@@ -326,15 +328,15 @@ export function JobsPage({ canRun }: { canRun: boolean }) {
         <h1>Задачи</h1>
         {canRun && <Link className="button" to={start.size ? `/start?${start}` : "/start"}>Запустить прогон</Link>}
       </header>
-      <div className="job-filters" role="group" aria-label="Фильтры задач">
-        <label className="job-filter-select">Проект
+      <div className="filter-bar job-filters" role="group" aria-label="Фильтры задач">
+        <label>Проект
           <select value={project} onChange={(e) => setParams(jobParams(e.target.value, "", onlyRuns, status))}>
             <option value="">Все проекты</option>
             {project && !projects.some((item) => item.code === project) && <option value={project}>{project}</option>}
             {projects.map((item) => <option key={item.code} value={item.code}>{item.title}</option>)}
           </select>
         </label>
-        <label className="job-filter-select">Стенд
+        <label className="job-stand-filter">Стенд
           <select value={selectedStand} onChange={(e) => {
             const choice = standOptions.find((option) => option.value === e.target.value);
             setParams(jobParams(choice?.project ?? project, choice?.stand ?? "", onlyRuns, status));
@@ -344,7 +346,7 @@ export function JobsPage({ canRun }: { canRun: boolean }) {
             {standOptions.map((option) => <option key={option.value} value={option.value}>{option.title}</option>)}
           </select>
         </label>
-        <label className="job-filter-select">Состояние
+        <label>Состояние
           <select value={status} onChange={e => setParams(jobParams(project, stand, onlyRuns, e.target.value))}>
             <option value="">Все состояния</option>
             {status && !Object.hasOwn(STATUS, status) && <option value={status}>{status}</option>}

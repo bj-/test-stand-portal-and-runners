@@ -140,7 +140,7 @@ export function InfrastructureOverview({ admin }: { admin: boolean }) {
   if (!host) return <div className="infra-compact"><span className="sub">{error ? "Мониторинг инфраструктуры недоступен" : loading ? "Мониторинг: загрузка…" : "Мониторинг: подключенных хостов пока нет"}</span>
     {error && <button className="link" onClick={reload}>Повторить</button>}{admin && <Link to="/infrastructure">Инфраструктура →</Link>}</div>;
   return <section className="infra-overview" aria-label="Мониторинг инфраструктуры">
-    <div className="infra-toolbar"><h2>Инфраструктура</h2>{data!.hosts.length > 1 && <label>Сервер <select value={host.host_id} onChange={(e) => setHostId(e.target.value)}>{data!.hosts.map((item) => <option key={item.host_id} value={item.host_id}>{item.host_id}</option>)}</select></label>}
+    <div className={data!.hosts.length > 1 ? "filter-bar" : "infra-toolbar"}><h2>Инфраструктура</h2>{data!.hosts.length > 1 && <label>Сервер <select value={host.host_id} onChange={(e) => setHostId(e.target.value)}>{data!.hosts.map((item) => <option key={item.host_id} value={item.host_id}>{item.host_id}</option>)}</select></label>}
       <span className="sub">Весь хост · независимо от проекта · обновление 20 с</span></div>
     {error && <p className="message error" role="status">Не удалось обновить мониторинг: {error}. Показаны последние полученные данные. <button className="link" onClick={reload}>Повторить</button></p>}
     <HostTiles host={host} admin={admin} failed={!!error} onGraphs={() => { setOpenRequest((count) => count + 1); document.getElementById("overview-infrastructure-graphs")?.scrollIntoView({ behavior: "smooth", block: "nearest" }); }} />
@@ -188,12 +188,21 @@ export function InfrastructurePage() {
   const visible = filterResources(resources, filters);
   const groups = groupResources(visible, groupBy);
   return <>
-    <header className="page-head"><h1>Инфраструктура</h1><Link to="/help#infrastructure">Справка</Link><button onClick={reload} disabled={loading}>{loading ? "Обновление…" : "Обновить"}</button></header>
+    <header className="page-head"><h1>Инфраструктура</h1><Link to="/help#infrastructure">Справка</Link></header>
     <p className="sub">Мониторинг всех хостов установки. Данные не зависят от выбора проекта. Обновление каждые 20 секунд.</p>
     {error && <p className="message error" role="alert">Не удалось обновить инфраструктуру: {error}.{data && " Показаны последние полученные данные."}</p>}
     {!data && loading && <p className="message">Загрузка инфраструктуры…</p>}
     {data?.hosts.length === 0 && <section className="gpanel"><div className="gpanel-body"><h2>Хосты еще не подключены</h2><p>После подключения агента появятся показатели сервера и состав Docker.</p><Link to="/help#infrastructure">Как читать мониторинг</Link></div></section>}
-    {!!data?.hosts.length && <div className="infra-toolbar"><label>Сервер <select value={host?.host_id ?? selected ?? ""} onChange={(e) => update("host", e.target.value)}>{selected && !host && <option value={selected}>{selected} (недоступен)</option>}{data.hosts.map((item) => <option key={item.host_id} value={item.host_id}>{item.host_id}</option>)}</select></label><span className="sub">Хостов: {data.hosts.length}</span></div>}
+    <div className="filter-bar" role="group" aria-label="Выбор сервера">
+      {!!data?.hosts.length && <>
+        <label>Сервер <select value={host?.host_id ?? selected ?? ""} onChange={e => update("host", e.target.value)}>
+          {selected && !host && <option value={selected}>{selected} (недоступен)</option>}
+          {data.hosts.map(item => <option key={item.host_id} value={item.host_id}>{item.host_id}</option>)}
+        </select></label>
+        <span className="sub">Хостов: {data.hosts.length}</span>
+      </>}
+      <button className="secondary" onClick={reload} disabled={loading}>{loading ? "Обновление…" : "Обновить"}</button>
+    </div>
     {data && selected && !host && data.hosts.length > 0 && <p className="message">Выбранный хост отсутствует в установке. Выберите доступный сервер.</p>}
     {host && <>
       <HostTiles host={host} admin detail failed={!!error} onGraphs={() => setOpenRequest((count) => count + 1)} />

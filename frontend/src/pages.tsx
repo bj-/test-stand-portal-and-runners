@@ -17,7 +17,7 @@ export function ProjectFilter({ projects }: { projects: Project[] }) {
   const selected = params.get("project") ?? "";
   if (projects.length < 2 && !selected) return null;
   return (
-    <select
+    <label>Проект <select
       aria-label="Проект"
       value={params.get("project") ?? ""}
       onChange={(e) => {
@@ -33,7 +33,7 @@ export function ProjectFilter({ projects }: { projects: Project[] }) {
           {p.title}
         </option>
       ))}
-    </select>
+    </select></label>
   );
 }
 
@@ -85,19 +85,21 @@ export function RunsPage({ canRun }: { canRun: boolean }) {
   return <>
     <header className="page-head">
       <h1>Прогоны</h1>
-      <ProjectPicker />
       {canRun && <Link className="button" to={project ? `/start?project=${encodeURIComponent(project)}` : "/start"}>Запустить прогон</Link>}
     </header>
-    <form className="history-tools" role="search" onSubmit={e => {
+    <form className="filter-bar history-tools" role="search" aria-label="Фильтры прогонов" onSubmit={e => {
       e.preventDefault();
       setParams(updated(params, "q", draft.trim()));
     }}>
-      <input type="search" aria-label="Поиск прогонов" placeholder="ID, набор, стенд, ветка, коммит или автор" maxLength={200}
-        value={draft} onChange={e => {
-          setDraft(e.target.value);
-          if (!e.target.value && q) setParams(updated(params, "q", ""));
-        }} />
-      <button className="secondary" type="submit">Найти</button>
+      <ProjectPicker />
+      <div className="run-search">
+        <input type="search" aria-label="Поиск прогонов" placeholder="ID, набор, стенд, ветка, коммит или автор" maxLength={200}
+          value={draft} onChange={e => {
+            setDraft(e.target.value);
+            if (!e.target.value && q) setParams(updated(params, "q", ""));
+          }} />
+        <button className="secondary" type="submit">Найти</button>
+      </div>
       <label className="check"><input type="checkbox" checked={problems}
         onChange={e => setParams(updated(params, "problems", e.target.checked ? "1" : ""))} />
         С падениями или ошибками</label>
@@ -261,18 +263,16 @@ export function BugsPage() {
   const state = useLoad(() => getJson<Bug[]>(`/api/bugs${project ? `?project=${encodeURIComponent(project)}` : ""}`), [project]);
   return (
     <>
-      <header className="page-head">
-        <h1>Баги</h1>
+      <header className="page-head"><h1>Баги</h1></header>
+      <div className="filter-bar history-tools" role="search" aria-label="Фильтры багов">
         <ProjectPicker />
-        <select aria-label="Серьёзность" value={severity} onChange={e => setParams(updated(params, "severity", e.target.value))}>
+        <label>Серьезность <select aria-label="Серьёзность" value={severity} onChange={e => setParams(updated(params, "severity", e.target.value))}>
           <option value="">Любая серьёзность</option>
           <option value="critical">critical</option>
           <option value="major">major</option>
           <option value="minor">minor</option>
           <option value="trivial">trivial</option>
-        </select>
-      </header>
-      <div className="history-tools">
+        </select></label>
         <input type="search" aria-label="Поиск багов" placeholder="Номер, заголовок, модуль или стенд" value={search}
           onChange={e => setParams(updated(params, "q", e.target.value), { replace: true })} />
         <label className="check"><input type="checkbox" checked={open}
@@ -417,10 +417,11 @@ export function StatsPage() {
   const state = useLoad(() => getJson<Stats>(`/api/stats${project ? `?project=${encodeURIComponent(project)}` : ""}`), [project]);
   return (
     <>
-      <header className="page-head">
-        <h1>Статистика</h1>
+      <header className="page-head"><h1>Статистика</h1></header>
+      <div className="filter-bar" role="group" aria-label="Фильтры статистики">
         <ProjectPicker />
-      </header>
+        {project && <Link to="/stats">Сбросить фильтр</Link>}
+      </div>
       <Loaded state={state}>
         {(stats) => (
           <>

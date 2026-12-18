@@ -362,7 +362,7 @@ function StandCreateWizard({ me }: { me: Me }) {
       <fieldset className="stand-create-fields" disabled={frozen || initialLoading}>
         <legend className="stand-create-sr">{STEPS[step]}</legend>
         {step === 0 && <>
-          <label>Проект<select aria-label="Проект" value={draft.project} onChange={(event) => chooseProject(event.target.value)}><option value="">Выберите проект</option>{projects.map((project) => <option key={project.code} value={project.code}>{project.title} ({project.code})</option>)}</select></label>
+          <div className="filter-bar"><label>Проект <select aria-label="Проект" value={draft.project} onChange={(event) => chooseProject(event.target.value)}><option value="">Выберите проект</option>{projects.map((project) => <option key={project.code} value={project.code}>{project.title} ({project.code})</option>)}</select></label></div>
           {!initialLoading && projects.length === 0 && <p>В установке пока нет проектов. {me.role === "admin" ? <Link to="/stands/projects/new">Создать проект</Link> : "Обратитесь к администратору портала."}</p>}
           {me.role === "admin" && projects.length > 0 && <Link to="/stands/projects/new">Создать другой проект</Link>}
           {catalogLoading && <p role="status">Загрузка шаблонов и репозиториев…</p>}

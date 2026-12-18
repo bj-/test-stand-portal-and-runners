@@ -170,13 +170,13 @@ export function ProjectSummariesPage() {
         const active = requested === null ? items[0] : items.find((project) => project.code === requested);
         return <>
           {items.length > 0 && (
-            <label className="summary-filter">
-              Проект
+            <div className="filter-bar" role="group" aria-label="Проект сводок">
+              <label>Проект
               <select value={active?.code ?? ""} onChange={(event) => setParams({project: event.target.value})}>
                 {!active && <option value="" disabled>Выберите проект</option>}
                 {items.map((project) => <option key={project.code} value={project.code}>{project.title}</option>)}
-              </select>
-            </label>
+              </select></label>
+            </div>
           )}
           {active ? <SummaryList key={active.code} project={active.code} />
             : <p className="message">{items.length > 0 ? "Проект из ссылки не найден." : "Проектов нет."}</p>}

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { projectOwner, getJson, permits, sendJson, type Me, type Project, type Stand, type StandAction, type StandInfo, type StandRun } from "./api";
 import { StandEnergy } from "./stand-energy";
-import { StandPower, StandState, standHealth, POWER_ACTIONS } from "./stand-power";
+import { StandPower, StandState, standHealth, standStatus, POWER_ACTIONS } from "./stand-power";
 import { Loaded, Markdown, formatDate, useLoad } from "./common";
 import { ConfirmDialog, Modal, type Consequences } from "./confirm";
 import { TestDatasets } from "./test-data";
@@ -67,9 +67,8 @@ export function StandsPage({ storageScope, me }: { storageScope: string; me: Me 
         {!me.is_guest && me.role === "admin" && <Link to="/stands/projects/new">Создать проект</Link>}
         {canCreate && <Link className="button" to={selected ? `/stands/new?project=${encodeURIComponent(selected)}` : "/stands/new"}>Создать стенд</Link>}
       </header>
-      <div className="stand-toolbar" role="group" aria-label="Отбор стендов">
-        {projects.data && (projects.data.length > 1 || selected) &&
-          <label>Проект <ProjectFilter projects={projects.data} /></label>}
+      <div className="filter-bar stand-toolbar" role="group" aria-label="Отбор стендов">
+        {projects.data && <ProjectFilter projects={projects.data} />}
         {stand && <Link to={selected ? `/stands?project=${encodeURIComponent(selected)}` : "/stands"}>Все стенды проекта</Link>}
         {selected && <Link to="/stands">Сбросить фильтр</Link>}
         <button className="secondary" onClick={() => setReload(value => value + 1)}>Обновить</button>
@@ -117,9 +116,9 @@ function ProjectStands({ project, reload, storageScope, me, selectedStand }: { s
 
 function StandCard({ project, stand, storageScope, me, disabled, onRefresh, focused }: { focused: boolean; project: string; stand: Stand; storageScope: string; me: Me; disabled: boolean; onRefresh: () => void }) {
   const disclosure = useDisclosure(storageScope, ["stand", project, stand.name], false);
-  const health = standHealth(stand);
+  const { tone } = standStatus(stand);
   return (
-    <details className={`card stand ${health === "limited" || health === "broken" ? health : ""}`} {...(focused ? { open: true } : disclosure)}>
+    <details className="card stand" data-tone={tone} {...(focused ? { open: true } : disclosure)}>
       <summary className="stand-head">
         <h3>{stand.title}</h3>
         {stand.mode === "ephemeral" && <span className="tag info">Временный{stand.expires && <> · до <time dateTime={stand.expires}>{formatDate(stand.expires)}</time></>}</span>}

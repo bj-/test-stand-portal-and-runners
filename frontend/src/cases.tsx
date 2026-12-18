@@ -117,8 +117,8 @@ export function CasePage({ me }: { me: Me }) {
         <details open>
           <summary><h1>Тесты</h1><span>Настройки</span></summary>
           <div className="case-config">
-            <div className="case-fields">
-              <label>Проект<select value={owner?.code??project} onChange={e => update({...filter, project: e.target.value, profile:"", ref: "", verdict:""})}>
+            <div className="case-fields filter-bar" role="group" aria-label="Проект и исполнитель">
+              <label>Проект <select value={owner?.code??project} onChange={e => update({...filter, project: e.target.value, profile:"", ref: "", verdict:""})}>
                 <option value="*">Все проекты</option>
                 {list.map(p => <option key={p.code} value={p.code}>{p.title}{p.title.endsWith(p.code)?"":" · "+p.code}</option>)}
               </select></label>

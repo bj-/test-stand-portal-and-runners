@@ -70,15 +70,15 @@ export function DashboardPage({ canRun, infrastructureAdmin = false }: { canRun:
     <>
       <header className="page-head">
         <h1>Обзор</h1>
-        {projects && (projects.length > 1 || !code) && projects.length > 0 && (
-          <select aria-label="Проект" value={code} onChange={(e) => setParams({ project: e.target.value })}>
-            {!code && <option value="" disabled>Выберите проект</option>}
-            {projects?.map((p) => <option key={p.code} value={p.code}>{p.title}</option>)}
-          </select>
-        )}
         {updated && <span className="sub">Обновлено в {updated.toLocaleTimeString("ru-RU")}</span>}
         {canRun && code && <Link className="button" to={`/start?project=${encodeURIComponent(code)}`}>Запустить прогон</Link>}
       </header>
+      {projects && (projects.length > 1 || (!code && projects.length > 0)) && <div className="filter-bar" role="group" aria-label="Проект обзора">
+        <label>Проект <select aria-label="Проект" value={code} onChange={e => setParams({ project: e.target.value })}>
+          {!code && <option value="" disabled>Выберите проект</option>}
+          {projects.map(p => <option key={p.code} value={p.code}>{p.title}</option>)}
+        </select></label>
+      </div>}
       <InfrastructureOverview admin={infrastructureAdmin} />
       {projectsError && <p className="message error" role="alert">Не удалось загрузить проекты. {projectsError}</p>}
       {projects?.length && !code ? <p className="message">Проект из ссылки недоступен. Выберите другой проект.</p> : null}

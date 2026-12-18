@@ -26,7 +26,7 @@
 .infra-tail-value { display: flex; align-items: center; justify-content: center; flex: 1; min-height: 100px; font-size: 58px; line-height: 1.2; font-weight: 650; color: var(--tile-accent); font-variant-numeric: tabular-nums; }
 .infra-tail-note { font-size: 10px; color: var(--ink-2); }
 .infra-summary-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px 12px; margin: 12px 0 10px; }
-.infra-summary-meta > strong { font-size: 13px; }
+.infra-summary-meta > strong { font-size: 13px; overflow-wrap: anywhere; }
 .infra-tile:hover { border-color: var(--tile-accent); background: color-mix(in srgb, var(--tile-accent) 15%, var(--surface)); }
 .infra-tile:focus-visible, .infra-disclosure:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .infra-observation { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
@@ -60,7 +60,7 @@
   .infra-agents-summary { flex-basis: 100%; margin-left: 18px; }
   .infra-agent-card { padding: 8px; font-size: 11px; }
 }
-.infra-graphs { margin: 12px 0 20px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); }
+.infra-graphs { overflow-wrap: anywhere; margin: 12px 0 20px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); }
 .infra-disclosure { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; border-radius: 0; background: transparent; color: var(--ink); text-align: left; padding: 10px 14px; cursor: pointer; }
 .infra-graphs-content { border-top: 1px solid var(--line); padding: 0 14px 14px; }
 .infra-chart-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }

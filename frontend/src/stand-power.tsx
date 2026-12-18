@@ -97,23 +97,29 @@ export function StandPower({ project, stand, me, disabled = false, onRefresh, on
   </span>;
 }
 
-/** Ручная остановка и сон имеют приоритет над последней проверкой доступности. */
-export function standHealth(stand: Stand) {
+/** Одно состояние задает текст, цвет карточки и учет стенда в статистике. */
+export function standStatus(stand: Stand) {
   const phase = stand.energy?.phase;
-  if (phase === "error") return "broken";
-  if (["asleep", "sleeping", "waking"].includes(phase ?? "") ||
-      ["stopped", "paused"].includes(stand.state ?? "")) return "inactive";
-  return stand.health.state;
+  if (phase === "asleep") return { health: "inactive", tone: "info", label: "☾ Спит" };
+  if (phase === "sleeping") return { health: "inactive", tone: "warning", label: "Засыпает" };
+  if (phase === "waking") return { health: "inactive", tone: "warning", label: "Пробуждается" };
+  if (phase === "error") return { health: "broken", tone: "critical",
+    label: stand.power_action === "start" ? "Ошибка запуска" : "Ошибка остановки" };
+  if (stand.state === "paused") return { health: "inactive", tone: "muted", label: "На паузе" };
+  if (stand.state === "stopped") return { health: "inactive", tone: "muted", label: "Остановлен" };
+  const health = stand.health.state;
+  switch (health) {
+    case "ok": return { health, tone: "good", label: "✓ работает" };
+    case "limited": return { health, tone: "warning", label: "⚠ Работает с ограничениями" };
+    case "broken": return { health, tone: "critical", label: "✕ не работает" };
+    case "unknown": return { health, tone: "muted", label: "? не проверен" };
+    default: return { health, tone: "muted", label: "Состояние уточняется" };
+  }
 }
 
+export const standHealth = (stand: Stand) => standStatus(stand).health;
+
 export function StandState({ stand }: { stand: Stand }) {
-  const phase = stand.energy?.phase;
-  if (phase === "asleep") return <span className="tag info">☾ Спит</span>;
-  if (phase === "sleeping") return <span className="tag warning">Засыпает</span>;
-  if (phase === "waking") return <span className="tag warning">Пробуждается</span>;
-  if (phase === "error") return <span className="tag critical">Ошибка {stand.power_action === "start" ? "запуска" : "остановки"}</span>;
-  if (stand.state === "paused") return <span className="tag muted">На паузе</span>;
-  if (stand.state === "stopped") return <span className="tag muted">Остановлен</span>;
-  const health = ({ ok: ["good", "✓ работает"], limited: ["warning", "⚠ Работает с ограничениями"], broken: ["critical", "✕ не работает"], unknown: ["muted", "? не проверен"] } as Record<string, string[]>)[stand.health.state];
-  return <span className={`tag ${health?.[0] ?? "muted"}`}>{health?.[1] ?? "Состояние уточняется"}</span>;
+  const { tone, label } = standStatus(stand);
+  return <span className={`tag ${tone}`}>{label}</span>;
 }

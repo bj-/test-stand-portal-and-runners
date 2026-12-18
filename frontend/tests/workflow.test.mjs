@@ -17,7 +17,7 @@ const bundle = await build({
     builder.onResolve({ filter: /^[^./]/ }, ({ path }) => isAbsolute(path) ? undefined : ({ path: import.meta.resolve(path), external: true }));
   } }],
 });
-const { PageLinks, StandState, standHealth, StandEnergy } = await import(
+const { PageLinks, StandState, standHealth, standStatus, StandEnergy } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
 );
 const render = (component, props) => renderToStaticMarkup(createElement(MemoryRouter, null, createElement(component, props)));
@@ -47,6 +47,20 @@ test("Статус и оформление учитывают сон, остан
     const stand = { state, energy: { phase }, health: { state: "broken" } };
     assert.equal(standHealth(stand), tone);
     assert.ok(render(StandState, { stand }).includes(text));
+  }
+});
+
+test("Цвет карточки соответствует текстовой метке, включая переходные состояния", () => {
+  for (const [state, phase, health, expected] of [
+    ["ready", "ready", "ok", "good"], ["ready", "ready", "limited", "warning"],
+    ["ready", "", "broken", "critical"], ["ready", "", "unknown", "muted"],
+    ["paused", "", "ok", "muted"], ["stopped", "", "broken", "muted"],
+    ["stopped", "asleep", "broken", "info"], ["ready", "sleeping", "ok", "warning"],
+    ["stopped", "waking", "broken", "warning"], ["stopped", "error", "ok", "critical"],
+  ]) {
+    const stand = { state, energy: { phase }, health: { state: health } };
+    assert.equal(standStatus(stand).tone, expected);
+    assert.ok(render(StandState, { stand }).includes(`class="tag ${expected}"`));
   }
 });
 
