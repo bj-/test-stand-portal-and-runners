@@ -9,7 +9,7 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from . import (stand_energy, ai_guard, git_servers, help, jobs, managed_stands, project_scripts, project_workspace, registration, role_settings,
@@ -264,6 +264,8 @@ def runs(
     project: str | None = None,
     suite: str | None = None,
     stand: str | None = None,
+    q: str = Query("", max_length=200),
+    problems: bool = False,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     session: Session = Depends(get_session),
@@ -275,8 +277,14 @@ def runs(
         query = query.where(Run.suite == suite)
     if stand:
         query = query.where(Run.stand_name == stand)
+    if term := q.strip():
+        query = query.where(or_(*(column.icontains(term, autoescape=True) for column in (
+            Run.id, Run.suite, Run.stand_name, Run.tests_branch, Run.tests_commit, Run.who,
+        ))))
+    if problems:
+        query = query.where(or_(Run.failed > 0, Run.errors > 0, Run.gate_failed))
     total = session.scalar(select(func.count()).select_from(query.subquery()))
-    items = session.scalars(query.order_by(Run.started.desc().nulls_last()).limit(limit).offset(offset)).all()
+    items = session.scalars(query.order_by(Run.started.desc().nulls_last(), Run.id.desc()).limit(limit).offset(offset)).all()
     return RunPage(total=total or 0, items=items)
 
 

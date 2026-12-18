@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { projectOwner, getJson, permits, sendJson, type Me, type Project, type Stand, type StandAction, type StandInfo, type StandRun } from "./api";
 import { StandEnergy } from "./stand-energy";
 import { StandPower, StandState, POWER_ACTIONS } from "./stand-power";
@@ -7,6 +7,7 @@ import { Loaded, Markdown, formatDate, useLoad } from "./common";
 import { ConfirmDialog, type Consequences } from "./confirm";
 import { TestDatasets } from "./test-data";
 import { CommitDate, CommitRef, NewCommits } from "./stand-revisions";
+import { ProjectFilter } from "./pages";
 import { standJobsUrl } from "./jobs";
 
 const JOB_STATUS: Record<string, { icon: string; tone: string }> = {
@@ -55,30 +56,37 @@ export function StandsPage({ storageScope, me }: { storageScope: string; me: Me 
   const [reload, setReload] = useState(0);
   const projects = useRefresh<Project[]>("/api/projects", reload);
   const canCreate = permits(me, "stand.create");
+  const [params] = useSearchParams();
+  const selected = params.get("project");
+  const stand = params.get("stand");
+  const visible = projects.data?.filter(p => !selected || p.code === selected);
   return (
     <>
       <header className="page-head">
         <h1>Стенды</h1>
-        {canCreate && <Link to="/stands/new">Создать стенд</Link>}
+        {projects.data && <ProjectFilter projects={projects.data} />}
+        {canCreate && <Link to={selected ? `/stands/new?project=${encodeURIComponent(selected)}` : "/stands/new"}>Создать стенд</Link>}
         {!me.is_guest && me.role === "admin" && <Link to="/stands/projects/new">Создать проект</Link>}
         <button className="link" onClick={() => setReload((value) => value + 1)}>Обновить</button>
       </header>
       {projects.error && <p className="message error" role="alert">Не удалось загрузить проекты: {projects.error}</p>}
       {projects.loading && <p className="message" role="status">{projects.data ? "Обновление проектов…" : "Загрузка проектов…"}</p>}
       {projects.data?.length === 0 && <p className="message">Проекты в установке не описаны</p>}
+      {selected && projects.data && !visible?.length && <p className="message">Проект недоступен. <Link to="/stands">Все проекты</Link></p>}
+      {stand && <p className="links"><Link to={selected ? `/stands?project=${encodeURIComponent(selected)}` : "/stands"}>← Все стенды проекта</Link></p>}
       <div className="stand-projects">
-        {projects.data?.map((project) => <ProjectStands key={project.code} project={project} reload={reload} storageScope={storageScope} me={me} />)}
+        {visible?.map((project) => <ProjectStands key={project.code} selectedStand={stand} project={project} reload={reload} storageScope={storageScope} me={me} />)}
       </div>
     </>
   );
 }
 
-function ProjectStands({ project, reload, storageScope, me }: { project: Project; reload: number; storageScope: string; me: Me }) {
+function ProjectStands({ project, reload, storageScope, me, selectedStand }: { selectedStand: string | null; project: Project; reload: number; storageScope: string; me: Me }) {
   const [refresh, setRefresh] = useState(0);
   const stands = useRefresh<Stand[]>(`/api/projects/${encodeURIComponent(project.code)}/stands`, reload + refresh);
   const disclosure = useDisclosure(storageScope, ["project", project.code], true);
   return (
-    <details className="stand-project" {...disclosure}>
+    <details className="stand-project" {...(selectedStand ? { open: true } : disclosure)}>
       <summary className="project-head">
         <h2>{project.title}</h2>
         {stands.data && <span className="sub">Стендов: {stands.data.length}</span>}
@@ -94,19 +102,20 @@ function ProjectStands({ project, reload, storageScope, me }: { project: Project
         {stands.loading && !stands.data && <p className="message" role="status">Загрузка стендов…</p>}
         {stands.data?.length === 0 && <p className="message">Стенды в проекте не описаны</p>}
         <div className="stands">
-          {stands.data?.map((stand) => <StandCard key={stand.name} project={project.code} stand={stand} storageScope={storageScope} me={me} disabled={stands.loading || !!stands.error} onRefresh={() => setRefresh((value) => value + 1)} />)}
+          {selectedStand && stands.data && !stands.data.some(s => s.name === selectedStand) && <p className="message">Стенд недоступен</p>}
+          {stands.data?.filter(s => !selectedStand || s.name === selectedStand).map((stand) => <StandCard focused={!!selectedStand} key={stand.name} project={project.code} stand={stand} storageScope={storageScope} me={me} disabled={stands.loading || !!stands.error} onRefresh={() => setRefresh((value) => value + 1)} />)}
         </div>
       </div>
     </details>
   );
 }
 
-function StandCard({ project, stand, storageScope, me, disabled, onRefresh }: { project: string; stand: Stand; storageScope: string; me: Me; disabled: boolean; onRefresh: () => void }) {
+function StandCard({ project, stand, storageScope, me, disabled, onRefresh, focused }: { focused: boolean; project: string; stand: Stand; storageScope: string; me: Me; disabled: boolean; onRefresh: () => void }) {
   const disclosure = useDisclosure(storageScope, ["stand", project, stand.name], false);
   const limited = stand.health.state === "limited";
   const broken = stand.health.state === "broken";
   return (
-    <details className={`card stand ${limited || broken ? stand.health.state : ""}`} {...disclosure}>
+    <details className={`card stand ${limited || broken ? stand.health.state : ""}`} {...(focused ? { open: true } : disclosure)}>
       <summary className="stand-head">
         <h3>{stand.title}</h3>
         {stand.mode === "ephemeral" && <span className="tag info">Временный{stand.expires && <> · до <time dateTime={stand.expires}>{formatDate(stand.expires)}</time></>}</span>}

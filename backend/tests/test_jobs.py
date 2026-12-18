@@ -201,6 +201,10 @@ def test_job_filters_use_saved_stand_before_paging(web, session):
     assert listing(project="ACME", stand="dev", kind="run") == (1, [(old, "dev")])
     assert listing(stand="stand-abc") == (1, [(managed, "stand-abc")])
     assert listing(stand="old-env") == (0, [])
+    session.get(Job, old).status = "failed"
+    session.commit()
+    assert listing(project="ACME", stand="dev", status="failed", limit=1) == (1, [(old, "dev")])
+    assert listing(project="MOB", status="failed") == (0, [])
 
 
 def test_job_filter_choices_include_empty_and_deleted_stands(web, session, monkeypatch, installation):

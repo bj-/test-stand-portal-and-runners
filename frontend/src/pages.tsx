@@ -1,26 +1,45 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { getJson, getText, type Bug, type BugDetail, type Project, type Run, type RunDetail, type Stats, type TrendPoint } from "./api";
 import { Loaded, Markdown, Severity, Verdict, formatDate, useLoad } from "./common";
 
-function ProjectFilter() {
+function updated(params: URLSearchParams, key: string, value: string) {
+  const next = new URLSearchParams(params);
+  next.delete("page");
+  if (value) next.set(key, value);
+  else next.delete(key);
+  return next;
+}
+
+export function ProjectFilter({ projects }: { projects: Project[] }) {
   const [params, setParams] = useSearchParams();
-  const projects = useLoad(() => getJson<Project[]>("/api/projects"), []);
-  if (!projects.data || projects.data.length < 2) return null;
+  const selected = params.get("project") ?? "";
+  if (projects.length < 2 && !selected) return null;
   return (
     <select
       aria-label="Проект"
       value={params.get("project") ?? ""}
-      onChange={(e) => setParams(e.target.value ? { project: e.target.value } : {})}
+      onChange={(e) => {
+        const next = updated(params, "project", e.target.value);
+        next.delete("stand");
+        setParams(next);
+      }}
     >
       <option value="">Все проекты</option>
-      {projects.data.map((p) => (
+      {selected && !projects.some(p => p.code === selected) && <option value={selected}>{selected}</option>}
+      {projects.map((p) => (
         <option key={p.code} value={p.code}>
           {p.title}
         </option>
       ))}
     </select>
   );
+}
+
+function ProjectPicker() {
+  const projects = useLoad(() => getJson<Project[]>("/api/projects"), []);
+  if (projects.error) return <span role="alert">Список проектов недоступен</span>;
+  return projects.data && <ProjectFilter projects={projects.data} />;
 }
 
 export type RunCounts = Pick<Run, "tests" | "passed" | "failed" | "errors" | "skipped" | "no_checks" | "gate_failed">;
@@ -38,82 +57,117 @@ export function RunResult({ run }: { run: RunCounts }) {
   );
 }
 
-export function RunsPage() {
-  const [params] = useSearchParams();
+const PAGE_SIZE = 50;
+
+export function RunsPage({ canRun }: { canRun: boolean }) {
+  const [params, setParams] = useSearchParams();
   const project = params.get("project") ?? "";
-  const state = useLoad(
-    () => getJson<{ total: number; items: Run[] }>(`/api/runs?limit=200${project ? `&project=${project}` : ""}`),
-    [project],
-  );
-  return (
-    <>
-      <header className="page-head">
-        <h1>Прогоны</h1>
-        <ProjectFilter />
-      </header>
-      <Loaded state={state}>
-        {(page) =>
-          page.items.length === 0 ? (
-            <p className="message">Прогонов пока нет. Выполните импорт: python -m portal.cli sync</p>
-          ) : (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Прогон</th>
-                    <th>Начало</th>
-                    <th>Стенд</th>
-                    <th>Результат</th>
-                    <th>Кто</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {page.items.map((run) => (
-                    <tr key={run.id}>
-                      <td>
-                        <Link to={`/runs/${run.id}`}>{run.suite}</Link>
-                        <div className="sub">{run.modules.join(", ") || run.project}</div>
-                      </td>
-                      <td className="nowrap">{formatDate(run.started)}</td>
-                      <td>{run.stand_name ?? run.stand_url ?? "-"}</td>
-                      <td className="nowrap">
-                        <RunResult run={run} />
-                      </td>
-                      <td>{run.who ?? "-"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )
-        }
-      </Loaded>
-    </>
-  );
+  const q = params.get("q") ?? "";
+  const problems = params.get("problems") === "1";
+  const number = Number(params.get("page"));
+  const page = Number.isSafeInteger(number) && number > 0 && number < Number.MAX_SAFE_INTEGER / PAGE_SIZE ? number : 1;
+  const offset = (page - 1) * PAGE_SIZE;
+  const request = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
+  if (project) request.set("project", project);
+  if (q) request.set("q", q);
+  if (problems) request.set("problems", "1");
+  const url = `/api/runs?${request}`;
+  const state = useLoad(() => getJson<{ total: number; items: Run[] }>(url), [url]);
+  const [draft, setDraft] = useState(q);
+  useEffect(() => setDraft(q), [q]);
+  const filtered = !!(project || problems || q);
+  const fromRuns = "/runs" + useLocation().search;
+  function pageUrl(n: number) {
+    const next = updated(params, "page", n === 1 ? "" : String(n));
+    return next.size ? `/runs?${next}` : "/runs";
+  }
+  return <>
+    <header className="page-head">
+      <h1>Прогоны</h1>
+      <ProjectPicker />
+      {canRun && <Link className="button" to={project ? `/start?project=${encodeURIComponent(project)}` : "/start"}>Запустить прогон</Link>}
+    </header>
+    <form className="history-tools" role="search" onSubmit={e => {
+      e.preventDefault();
+      setParams(updated(params, "q", draft.trim()));
+    }}>
+      <input type="search" aria-label="Поиск прогонов" placeholder="ID, набор, стенд, ветка, коммит или автор" maxLength={200}
+        value={draft} onChange={e => {
+          setDraft(e.target.value);
+          if (!e.target.value && q) setParams(updated(params, "q", ""));
+        }} />
+      <button className="secondary" type="submit">Найти</button>
+      <label className="check"><input type="checkbox" checked={problems}
+        onChange={e => setParams(updated(params, "problems", e.target.checked ? "1" : ""))} />
+        С падениями или ошибками</label>
+      {(filtered || draft) && <Link to="/runs" onClick={() => setDraft("")}>Сбросить фильтры</Link>}
+    </form>
+    <Loaded state={state}>{({ total, items }) => {
+      if (!items.length) return <p className="message" role="status">{offset
+        ? <>На этой странице прогонов нет. <Link to={pageUrl(1)}>К началу списка</Link></>
+        : filtered ? "По выбранным фильтрам прогонов нет" : "Прогонов пока нет"}</p>;
+      const navigation = <div className="job-results">
+        <span className="sub" role="status">Показано {offset + 1}–{offset + items.length} из {total}</span>
+        {total > PAGE_SIZE && <nav className="links" aria-label="Страницы прогонов">
+          {page > 1 && <Link to={pageUrl(page - 1)}>← Новее</Link>}
+          {offset + items.length < total && <Link to={pageUrl(page + 1)}>Старее →</Link>}
+        </nav>}
+      </div>;
+      return <>
+        {navigation}
+        <div className="table-wrap history compact-list">
+          <table>
+            <thead><tr><th>Набор и проект</th><th>Начало</th><th>Стенд и ветка тестов</th><th>Результат</th><th>Кто</th></tr></thead>
+            <tbody>{items.map(run => {
+              const modules = run.modules.filter(name => name !== run.suite);
+              return <tr key={run.id}>
+                <td><Link to={`/runs/${run.id}`} state={{ fromRuns }} title={run.id}>{run.suite}</Link>
+                  <div className="sub">{[run.project, ...modules].join(" · ")}</div></td>
+                <td className="nowrap" data-label="Начало">{formatDate(run.started)}</td>
+                <td data-label="Стенд и ветка">{run.stand_name ?? run.stand_url ?? "-"}<div className="sub">{[run.tests_branch, run.tests_commit?.slice(0, 8)].filter(Boolean).join(" · ")}</div></td>
+                <td data-label="Результат"><RunResult run={run} /></td>
+                <td data-label="Кто">{run.who ?? "-"}</td>
+              </tr>;
+            })}</tbody>
+          </table>
+        </div>
+        {total > PAGE_SIZE && navigation}
+      </>;
+    }}</Loaded>
+  </>;
 }
 
 const FILTERS = [
   ["all", "Все"],
   ["failed", "Упавшие"],
   ["passed", "Прошедшие"],
+  ["error", "Ошибки"],
+  ["skipped", "Пропущенные"],
+  ["no-checks", "Без проверок"],
 ] as const;
 
 function RunResults({ run }: { run: RunDetail }) {
-  const [filter, setFilter] = useState<string>(run.failed > 0 ? "failed" : "all");
+  const [filter, setFilter] = useState<string>(run.failed ? "failed" : run.errors ? "error" : "all");
+  const [search, setSearch] = useState("");
+  const term = search.trim().toLowerCase();
   const rows = useMemo(
-    () => run.results.filter((r) => filter === "all" || r.verdict === filter),
-    [run.results, filter],
+    () => run.results.filter(r => (filter === "all" || r.verdict === filter)
+      && (!term || [r.path, r.name, r.method, r.code].some(value => String(value ?? "").toLowerCase().includes(term)))),
+    [run.results, filter, term],
   );
   return (
     <>
       <div className="segments" role="group" aria-label="Фильтр тестов">
-        {FILTERS.map(([value, label]) => (
+        {FILTERS.filter(([value]) => ["all", "failed", "passed"].includes(value) || run.results.some(r => r.verdict === value)).map(([value, label]) => (
           <button key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>
             {label}
           </button>
         ))}
+        <input type="search" aria-label="Поиск тестов в прогоне" placeholder="Тест, метод или код" value={search} onChange={e => setSearch(e.target.value)} />
+        <span className="sub" role="status">{rows.length} из {run.results.length}</span>
       </div>
-      <div className="table-wrap">
+      {!rows.length ? <p className="message">{run.results.length ? "Подходящих тестов нет" : "Нет подробных результатов тестов"}</p> :
+      <div className="table-wrap compact-list">
         <table>
           <thead>
             <tr>
@@ -128,17 +182,17 @@ function RunResults({ run }: { run: RunDetail }) {
             {rows.map((r) => (
               <tr key={r.position}>
                 <td className="wide">{r.path}</td>
-                <td className="nowrap">{r.method ?? "-"}</td>
-                <td>{r.code ?? "-"}</td>
-                <td className="nowrap">{r.time_ms === null ? "-" : `${r.time_ms} мс`}</td>
-                <td className="nowrap">
+                <td data-label="Запрос" className="nowrap">{r.method ?? "-"}</td>
+                <td data-label="Код">{r.code ?? "-"}</td>
+                <td data-label="Время" className="nowrap">{r.time_ms === null ? "-" : `${r.time_ms} мс`}</td>
+                <td data-label="Итог" className="nowrap">
                   <Verdict value={r.verdict} />
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-      </div>
+      </div>}
     </>
   );
 }
@@ -149,6 +203,7 @@ function RunReport({ id }: { id: string }) {
 }
 
 export function RunPage() {
+  const from = useLocation().state?.fromRuns;
   const { id = "" } = useParams();
   const state = useLoad(() => getJson<RunDetail>(`/api/runs/${id}`), [id]);
   const [tab, setTab] = useState("tests");
@@ -158,6 +213,7 @@ export function RunPage() {
         <>
           <header className="page-head">
             <div>
+              <Link to={typeof from === "string" && /^\/runs(?:\?|$)/.test(from) ? from : `/runs?project=${encodeURIComponent(run.project)}`}>← К прогонам</Link>
               <h1>{run.suite}</h1>
               <div className="sub">{run.id}</div>
             </div>
@@ -186,24 +242,31 @@ export function RunPage() {
               <span className="sub" title="Allure хранится вне git и в этой копии отсутствует">Allure нет</span>
             )}
           </div>
-          {tab === "tests" ? <RunResults run={run} /> : <RunReport id={run.id} />}
+          {tab === "tests" ? <RunResults key={run.id} run={run} /> : <RunReport id={run.id} />}
         </>
       )}
     </Loaded>
   );
 }
 
+const CLOSED = new Set(["closed", "fixed", "verified", "resolved", "rejected", "duplicate", "wontfix", "закрыт", "исправлен"]);
+export const isOpenBug = (bug: Bug) => !CLOSED.has((bug.status ?? "").trim().toLowerCase());
+
 export function BugsPage() {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const project = params.get("project") ?? "";
-  const [severity, setSeverity] = useState("");
-  const state = useLoad(() => getJson<Bug[]>(`/api/bugs${project ? `?project=${project}` : ""}`), [project]);
+  const severity = params.get("severity") ?? "";
+  const open = params.get("open") === "1";
+  const search = params.get("q") ?? "";
+  const term = search.trim().toLowerCase();
+  const fromBugs = "/bugs" + useLocation().search;
+  const state = useLoad(() => getJson<Bug[]>(`/api/bugs${project ? `?project=${encodeURIComponent(project)}` : ""}`), [project]);
   return (
     <>
       <header className="page-head">
         <h1>Баги</h1>
-        <ProjectFilter />
-        <select aria-label="Серьёзность" value={severity} onChange={(e) => setSeverity(e.target.value)}>
+        <ProjectPicker />
+        <select aria-label="Серьёзность" value={severity} onChange={e => setParams(updated(params, "severity", e.target.value))}>
           <option value="">Любая серьёзность</option>
           <option value="critical">critical</option>
           <option value="major">major</option>
@@ -211,9 +274,21 @@ export function BugsPage() {
           <option value="trivial">trivial</option>
         </select>
       </header>
+      <div className="history-tools">
+        <input type="search" aria-label="Поиск багов" placeholder="Номер, заголовок, модуль или стенд" value={search}
+          onChange={e => setParams(updated(params, "q", e.target.value), { replace: true })} />
+        <label className="check"><input type="checkbox" checked={open}
+          onChange={e => setParams(updated(params, "open", e.target.checked ? "1" : ""))} />Только открытые</label>
+        {(project || severity || search || open) && <Link to="/bugs">Сбросить фильтры</Link>}
+      </div>
       <Loaded state={state}>
-        {(bugs) => (
-          <div className="table-wrap">
+        {(bugs) => {
+          const rows = bugs.filter(b => (!severity || b.severity === severity) && (!open || isOpenBug(b))
+            && (!term || [b.id, b.title, b.module, b.stand].some(v => v?.toLowerCase().includes(term))));
+          if (!rows.length) return <p role="status" className="message">{project || open || search || severity ? "По выбранным фильтрам багов нет" : "Багов пока нет"}</p>;
+          return <>
+          <div className="job-results"><span role="status" className="sub">Показано {rows.length} из {bugs.length}</span></div>
+          <div className="table-wrap history compact-list">
             <table>
               <thead>
                 <tr>
@@ -225,30 +300,30 @@ export function BugsPage() {
                 </tr>
               </thead>
               <tbody>
-                {bugs
-                  .filter((b) => !severity || b.severity === severity)
-                  .map((bug) => (
+                {rows.map((bug) => (
                     <tr key={bug.id}>
-                      <td className="nowrap"><Link to={`/bugs/${bug.id}`}>{bug.id}</Link></td>
+                      <td className="nowrap"><Link to={`/bugs/${bug.id}`} state={{ fromBugs }}>{bug.id}</Link></td>
                       <td className="wide">
                         {bug.title}
                         {bug.restricted && <span className="tag muted">закрытый</span>}
                       </td>
-                      <td><Severity value={bug.severity} /></td>
-                      <td>{bug.status ?? "-"}</td>
-                      <td className="nowrap">{bug.found_date ?? "-"}</td>
+                      <td data-label="Серьезность"><Severity value={bug.severity} /></td>
+                      <td data-label="Статус">{bug.status ?? "-"}</td>
+                      <td data-label="Найден" className="nowrap">{bug.found_date ?? "-"}</td>
                     </tr>
                   ))}
               </tbody>
             </table>
           </div>
-        )}
+          </>;
+        }}
       </Loaded>
     </>
   );
 }
 
 export function BugPage() {
+  const fromBugs = useLocation().state?.fromBugs;
   const from=useLocation().state?.fromCase;
   const { id = "" } = useParams();
   const state = useLoad(() => getJson<BugDetail>(`/api/bugs/${id}`), [id]);
@@ -256,6 +331,7 @@ export function BugPage() {
     <Loaded state={state}>
       {(bug) => (
         <>
+          {typeof fromBugs === "string" && /^\/bugs(?:\?|$)/.test(fromBugs) && <Link to={fromBugs}>← К багам</Link>}
           {typeof from==="string"&&from.startsWith("/tests?")&&<Link to={from}>← К тесту</Link>}
           {bug.run_id && <p className="links">Прогон: <Link to={`/runs/${bug.run_id}`}>{bug.run_id}</Link></p>}
           <Markdown>{bug.body}</Markdown>
@@ -340,12 +416,12 @@ export function Trend({ points }: { points: TrendPoint[] }) {
 export function StatsPage() {
   const [params] = useSearchParams();
   const project = params.get("project") ?? "";
-  const state = useLoad(() => getJson<Stats>(`/api/stats${project ? `?project=${project}` : ""}`), [project]);
+  const state = useLoad(() => getJson<Stats>(`/api/stats${project ? `?project=${encodeURIComponent(project)}` : ""}`), [project]);
   return (
     <>
       <header className="page-head">
         <h1>Статистика</h1>
-        <ProjectFilter />
+        <ProjectPicker />
       </header>
       <Loaded state={state}>
         {(stats) => (

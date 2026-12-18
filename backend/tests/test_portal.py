@@ -159,6 +159,29 @@ def test_runs_list_and_detail(client):
     assert client.get("/api/runs/нет").status_code == 404
 
 
+def test_run_search_and_problems_before_paging(client, session):
+    run = session.get(Run, "ACME-20260105-100000-fix")
+    run.failed = 0
+    run.tests_branch = "feature/one_100%"
+    session.commit()
+
+    def listing(**params):
+        return client.get("/api/runs", params=params).json()
+
+    assert listing(q="One_100%")["total"] == 1
+    assert listing(q="One_100_")["total"] == 0
+    assert listing(q="%")["total"] == 1
+    assert listing(q="FIX", problems=True)["total"] == 0
+    page = listing(q="FULL", project="ACME", limit=1, problems=True)
+    assert page["total"] == 3 and page["items"][0]["id"].startswith("ACME-20260104")
+    run.errors = 1
+    session.commit()
+    assert listing(q="fix", problems=True)["total"] == 1
+    run.errors, run.gate_failed = 0, True
+    session.commit()
+    assert listing(q="fix", problems=True)["total"] == 1
+
+
 def test_compare_runs(client):
     result = client.get("/api/runs/ACME-20260102-100000-full/compare/ACME-20260103-100000-full").json()
     assert result["new_failures"] == ["a"]

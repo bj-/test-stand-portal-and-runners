@@ -568,6 +568,7 @@ def _smoke_after(session: Session, job: Job) -> None:
 
 @router.get("/jobs", response_model=JobPage, dependencies=[people])
 def jobs(project: str | None = None, stand: str | None = None, kind: str | None = None,
+         status: str | None = None,
          limit: int = Query(100, ge=1), offset: int = Query(0, ge=0),
          session: Session = Depends(get_session)):
     filters = []
@@ -577,6 +578,8 @@ def jobs(project: str | None = None, stand: str | None = None, kind: str | None 
         filters.append(JOB_STAND == stand)
     if kind:
         filters.append(Job.kind == kind)
+    if status:
+        filters.append(Job.status == status)
     total = session.scalar(select(func.count()).select_from(Job).where(*filters)) or 0
     query = select(Job, JOB_STAND).where(*filters).order_by(Job.id.desc()).limit(min(limit, 200)).offset(offset)
     rows = session.execute(query).all()

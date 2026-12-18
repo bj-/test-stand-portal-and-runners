@@ -99,7 +99,7 @@ function App() {
           <Route path="/" element={<DashboardPage key={me.is_guest ? "guest" : me.name} canRun={canRun} infrastructureAdmin={!me.is_guest && me.role === "admin"} />} />
           <Route path="/infrastructure" element={!me.is_guest && me.role === "admin" ? <InfrastructurePage /> : denied} />
           <Route path="/tests" element={canReadProjects(me) ? <CasePage key={me.name} me={me} /> : denied} />
-          <Route path="/runs" element={<RunsPage />} />
+          <Route path="/runs" element={<RunsPage canRun={canRun} />} />
           <Route path="/runs/:id" element={<RunPage />} />
           <Route path="/summaries" element={<ProjectSummariesPage />} />
           <Route path="/summaries/:project/:id" element={<ProjectSummaryPage />} />

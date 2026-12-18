@@ -1,20 +1,23 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useEffect, useState, type ReactNode } from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { getJson, type Bug, type HelpPage, type HelpSection, type Job, type Project, type Run, type Stand, type Stats } from "./api";
 import { Loaded, Markdown, Severity, formatDate, useLoad } from "./common";
-import { RunResult, Trend } from "./pages";
+import { isOpenBug, RunResult, Trend } from "./pages";
 import { ProjectSummariesTile } from "./project-summaries";
+import { StandState } from "./stand-power";
+import { JobWaitReason } from "./job-wait";
 import { InfrastructureOverview } from "./infrastructure";
 
 const REFRESH_MS = 20000;
-const CLOSED = new Set(["closed", "fixed", "verified", "resolved", "rejected", "duplicate", "wontfix", "закрыт", "исправлен"]);
 const SEVERITY_ORDER = ["critical", "major", "minor", "trivial"];
 
-const HEALTH: Record<string, { icon: string; label: string; tone: string }> = {
-  ok: { icon: "✓", label: "работает", tone: "good" },
-  broken: { icon: "✕", label: "не работает", tone: "critical" },
-  unknown: { icon: "?", label: "не проверен", tone: "muted" },
-};
+function standHealth(stand: Stand) {
+  if (stand.energy?.phase === "error") return "broken";
+  if (["asleep", "sleeping", "waking"].includes(stand.energy?.phase ?? "") ||
+      ["stopped", "paused"].includes(stand.state ?? "")) return "inactive";
+  return stand.health.state;
+}
+
 const JOB: Record<string, { icon: string; tone: string }> = {
   queued: { icon: "○", tone: "muted" },
   running: { icon: "▶", tone: "warning" },
@@ -23,16 +26,19 @@ const JOB: Record<string, { icon: string; tone: string }> = {
   cancelled: { icon: "–", tone: "muted" },
 };
 
-type Data = { stands: Stand[]; jobs: Job[]; runs: Run[]; stats: Stats; bugs: Bug[] };
+type Data = { code: string; stands: Stand[]; jobs: Job[]; runs: Run[]; stats: Stats; bugs: Bug[] };
 
 /** Загрузка с автообновлением: старые данные остаются на экране, пока идёт новая загрузка. */
 function useLive(code: string) {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [updated, setUpdated] = useState<Date | null>(null);
-  const alive = useRef(true);
   useEffect(() => {
-    alive.current = true;
+    let alive = true;
+    let timer = 0;
+    setData(null);
+    setUpdated(null);
+    setError(null);
     if (!code) return;
     const q = `project=${encodeURIComponent(code)}`;
     const load = () =>
@@ -44,49 +50,51 @@ function useLive(code: string) {
         getJson<Bug[]>(`/api/bugs?${q}`),
       ])
         .then(([stands, jobs, runs, stats, bugs]) => {
-          if (!alive.current) return;
-          setData({ stands, jobs: jobs.items, runs: runs.items, stats, bugs });
+          if (!alive) return;
+          setData({ code, stands, jobs: jobs.items, runs: runs.items, stats, bugs });
           setError(null);
           setUpdated(new Date());
         })
-        .catch((e: Error) => alive.current && setError(e.message));
+        .catch((e: Error) => { if (alive) setError(e.message); })
+        .finally(() => { if (alive) timer = window.setTimeout(load, REFRESH_MS); });
     load();
-    const timer = window.setInterval(load, REFRESH_MS);
     return () => {
-      alive.current = false;
-      window.clearInterval(timer);
+      alive = false;
+      window.clearTimeout(timer);
     };
   }, [code]);
-  return { data, error, updated };
+  return { data: data?.code === code ? data : null, error, updated: data?.code === code ? updated : null };
 }
 
 export function DashboardPage({ canRun, infrastructureAdmin = false }: { canRun: boolean; infrastructureAdmin?: boolean }) {
-  const [projects, setProjects] = useState<Project[] | null>(null);
-  const [project, setProject] = useState("");
-  useEffect(() => {
-    getJson<Project[]>("/api/projects").then(setProjects).catch(() => setProjects([]));
-  }, []);
-  const code = project || projects?.[0]?.code || "";
+  const [params, setParams] = useSearchParams();
+  const { data: projects, error: projectsError } = useLoad(() => getJson<Project[]>("/api/projects"), []);
+  const requested = params.get("project");
+  const code = requested ? projects?.find(p => p.code === requested)?.code ?? "" : projects?.[0]?.code ?? "";
   const { data, error, updated } = useLive(code);
 
   return (
     <>
       <header className="page-head">
         <h1>Обзор</h1>
-        {(projects?.length ?? 0) > 1 && (
-          <select aria-label="Проект" value={code} onChange={(e) => setProject(e.target.value)}>
+        {projects && (projects.length > 1 || !code) && projects.length > 0 && (
+          <select aria-label="Проект" value={code} onChange={(e) => setParams({ project: e.target.value })}>
+            {!code && <option value="" disabled>Выберите проект</option>}
             {projects?.map((p) => <option key={p.code} value={p.code}>{p.title}</option>)}
           </select>
         )}
-        {updated && <span className="sub">обновлено {updated.toLocaleTimeString("ru-RU")}, само раз в 20 с</span>}
-        {canRun && <Link className="button" to="/start">Запустить прогон</Link>}
+        <a className="sub" href="#host-monitor">Мониторинг хоста ↓</a>
+        {updated && <span className="sub">Обновлено в {updated.toLocaleTimeString("ru-RU")}</span>}
+        {canRun && code && <Link className="button" to={`/start?project=${encodeURIComponent(code)}`}>Запустить прогон</Link>}
       </header>
-      <InfrastructureOverview admin={infrastructureAdmin} />
+      {projectsError && <p className="message error" role="alert">Не удалось загрузить проекты. {projectsError}</p>}
+      {projects?.length && !code ? <p className="message">Проект из ссылки недоступен. Выберите другой проект.</p> : null}
       {error && <p className="message error">Не удалось обновить: {error}</p>}
       {projects?.length === 0 && <p className="message">Проектов нет</p>}
-      {code && <ProjectSummariesTile key={code} project={code} />}
-      {!data && !error && projects?.length !== 0 && <p className="message">Загрузка…</p>}
+      {!data && !error && !projectsError && (!projects || code) && <p className="message">Загрузка…</p>}
       {data && <Dashboard data={data} />}
+      <div id="host-monitor" tabIndex={-1}><InfrastructureOverview admin={infrastructureAdmin} /></div>
+      <HelpBlock />
     </>
   );
 }
@@ -153,24 +161,27 @@ function Sparkline({ points }: { points: Stats["trend"] }) {
 }
 
 function Dashboard({ data }: { data: Data }) {
-  const { stands, jobs, runs, stats, bugs } = data;
-  const broken = stands.filter((s) => s.health.state === "broken");
-  const count = (state: string) => stands.filter((s) => s.health.state === state).length;
+  const { code, stands, jobs, runs, stats, bugs } = data;
+  const project = `?project=${encodeURIComponent(code)}`;
+  const broken = stands.filter(s => standHealth(s) === "broken");
+  const count = (state: string) => stands.filter(s => standHealth(s) === state).length;
   const running = jobs.filter((j) => j.status === "running");
   const queued = jobs.filter((j) => j.status === "queued");
-  const open = bugs.filter((b) => !CLOSED.has((b.status ?? "").toLowerCase()));
+  const open = bugs.filter(isOpenBug);
   const bySeverity = SEVERITY_ORDER.map((name) => ({ name, count: open.filter((b) => b.severity === name).length }))
     .filter((item) => item.count > 0);
   const recentJobs = [...running, ...queued, ...jobs.filter((j) => j.status !== "running" && j.status !== "queued")].slice(0, 8);
 
-  const standsTone: Tone = broken.length ? "critical" : count("unknown") ? "muted" : stands.length ? "good" : "muted";
+  const allUp = stands.length > 0 && count("ok") === stands.length;
+  const standsTone: Tone = broken.length ? "critical" : count("limited") ? "warning" : allUp ? "good" : "muted";
   const rate = stats.pass_rate;
   const rateTone: Tone = rate === null ? "muted" : rate >= 0.9 ? "good" : rate >= 0.7 ? "warning" : "critical";
   const severities = new Set(bySeverity.map((b) => b.name));
   const bugsTone: Tone = severities.has("critical") ? "critical" : severities.has("major") ? "serious" : open.length ? "warning" : "good";
-  const standsStatus = broken.length
+  const standsStatus = !stands.length ? "нет стендов" : broken.length
     ? `${ICON.critical} не работает: ${broken.length}`
-    : count("unknown") ? `? не проверен: ${count("unknown")}` : `${ICON.good} все работают`;
+    : count("limited") ? `с ограничениями: ${count("limited")}`
+    : count("unknown") ? `не проверено: ${count("unknown")}` : allUp ? `${ICON.good} все работают` : "есть неактивные";
   const rateStatus = rate === null ? undefined
     : `${ICON[rateTone]} ${rateTone === "good" ? "норма" : rateTone === "warning" ? "ниже 90 %" : "ниже 70 %"}`;
 
@@ -180,34 +191,34 @@ function Dashboard({ data }: { data: Data }) {
         <div className="alert">
           <strong>✕ Не работает: {broken.map((s) => s.title).join(", ")}</strong>
           <ul>{broken.map((s) => <li key={s.name}><b>{s.title}</b> - {s.health.reasons.join("; ")}</li>)}</ul>
-          <Link to="/stands">Подробнее на странице стендов</Link>
+          <Link to={`/stands${project}`}>Подробнее на странице стендов</Link>
         </div>
       )}
 
       <div className="stats-row">
-        <StatTile title="Стенды работают" to="/stands" tone={standsTone}
+        <StatTile title="Стенды работают" to={`/stands${project}`} tone={standsTone}
           value={<>{count("ok")}<small> из {stands.length}</small></>} status={standsStatus} />
-        <StatTile title="Задачи сейчас" to="/jobs" tone={running.length ? "info" : "muted"}
+        <StatTile title="Задачи сейчас" to={`/jobs${project}`} tone={running.length ? "info" : "muted"}
           value={running.length}
-          status={running.length ? `${ICON.info} выполняется` : "агент свободен"}
+          status={running.length ? `${ICON.info} выполняется` : "нет выполняющихся задач"}
           sub={queued.length ? `в очереди: ${queued.length}` : "очередь пуста"} />
-        <StatTile title="Прошло тестов" to="/stats" tone={rateTone}
+        <StatTile title="Прошло тестов" to={`/stats${project}`} tone={rateTone}
           value={rate === null ? "-" : <>{Math.round(rate * 100)}<small> %</small></>}
           status={rateStatus}
           sub={`последние ${stats.runs} прогонов, ${stats.tests_executed} тестов`}>
           <Sparkline points={stats.trend} />
         </StatTile>
-        <StatTile title="Открытые баги" to="/bugs" tone={bugsTone} value={open.length}
+        <StatTile title="Открытые баги" to={`/bugs${project}&open=1`} tone={bugsTone} value={open.length}
           sub={<span className="sev-row">{bySeverity.map((item) => <span key={item.name}><Severity value={item.name} /> {item.count}</span>)}</span>} />
       </div>
 
       <div className="grid-2">
-        <Panel title="Стенды" to="/stands">
+        <Panel title="Стенды" to={`/stands${project}`}>
           {stands.length === 0 ? <p className="sub">Стенды не описаны</p> : (
-            <ul className="rows">{stands.map((s) => <StandRow key={s.name} stand={s} />)}</ul>
+            <ul className="rows">{stands.map((s) => <StandRow key={s.name} stand={s} project={project} />)}</ul>
           )}
         </Panel>
-        <Panel title="Задачи" to="/jobs">
+        <Panel title="Задачи" to={`/jobs${project}`}>
           {recentJobs.length === 0 ? <p className="sub">Задач пока нет</p> : (
             <ul className="rows">
               {recentJobs.map((job) => {
@@ -216,7 +227,8 @@ function Dashboard({ data }: { data: Data }) {
                   <li key={job.id} className={`row ${s.tone}`}>
                     <span className={`tag ${s.tone}`}>{s.icon}</span>
                     <div>
-                      <Link to={`/jobs/${job.id}`}>{job.title}</Link>
+                      <Link to={`/jobs/${job.id}`}>#{job.id} · {job.title}</Link>
+                      <JobWaitReason job={job} />
                       <div className="sub">{job.created_by}, {formatDate(job.started ?? job.created)}</div>
                     </div>
                   </li>
@@ -227,7 +239,7 @@ function Dashboard({ data }: { data: Data }) {
         </Panel>
       </div>
 
-      <Panel title="Последние прогоны" to="/runs">
+      <Panel title="Последние прогоны" to={`/runs${project}`}>
         {runs.length === 0 ? <p className="sub">Прогонов нет</p> : (
           <div className="table-wrap">
             <table className="gtable">
@@ -250,29 +262,30 @@ function Dashboard({ data }: { data: Data }) {
       </Panel>
 
       {stats.trend.length > 1 && (
-        <Panel title={`Итоги последних ${stats.trend.length} прогонов`} to="/stats" className="flat-chart">
+        <Panel title={`Итоги последних ${stats.trend.length} прогонов`} to={`/stats${project}`} className="flat-chart">
           <Trend points={stats.trend} />
         </Panel>
       )}
 
-      <HelpBlock />
+      <ProjectSummariesTile key={code} project={code} />
     </div>
   );
 }
 
-function StandRow({ stand }: { stand: Stand }) {
-  const health = HEALTH[stand.health.state] ?? HEALTH.unknown;
+function StandRow({ stand, project }: { stand: Stand; project: string }) {
+  const health = standHealth(stand);
+  const tone = health === "ok" ? "good" : health === "broken" ? "critical" : health === "limited" ? "warning" : "muted";
   const versions = (stand.info?.components ?? [])
     .filter((c) => c.name !== "migrations" && (c.api_version || c.version))
     .map((c) => `${c.name} ${c.api_version || c.version}`);
   const last = stand.runs[0];
   return (
-    <li className={`row ${health.tone}`}>
-      <span className={`tag ${health.tone}`}>{health.icon}</span>
+    <li className={`row ${tone}`}>
+      <span className={`tag ${tone}`} aria-hidden="true">{ICON[tone]}</span>
       <div>
         <div className="row-head">
-          <Link to="/stands"><b>{stand.title}</b></Link>
-          <span className={`tag ${health.tone}`}>{health.label}</span>
+          <Link to={`/stands${project}&stand=${encodeURIComponent(stand.name)}`}><b>{stand.title}</b></Link>
+          <StandState stand={stand} />
           {stand.busy && <span className="tag warning">▶ занят</span>}
         </div>
         <div className="sub">
