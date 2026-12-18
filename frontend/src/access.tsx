@@ -253,18 +253,18 @@ export function UsersPage() {
       </form>
       <Loaded state={state}>
         {(users) => (
-          <div className="table-wrap">
+          <div className="table-wrap compact-list">
             <table>
               <thead><tr><th>Логин</th><th>Имя</th><th>E-mail</th><th>Роль</th><th>Состояние</th><th>Последний вход</th></tr></thead>
               <tbody>
                 {users.map((user) => (
                   <tr key={user.login}>
                     <td><Link to={`/settings/users/card/${encodeURIComponent(user.login)}`}>{user.login}</Link></td>
-                    <td>{user.name || "-"}</td>
-                    <td>{user.email || "-"}</td>
-                    <td>{roleTitle(user.role)}</td>
-                    <td className="nowrap"><UserState user={user} /></td>
-                    <td className="nowrap">{formatDate(user.last_login ?? null)}</td>
+                    <td data-label="Имя">{user.name || "-"}</td>
+                    <td data-label="E-mail">{user.email || "-"}</td>
+                    <td data-label="Роль">{roleTitle(user.role)}</td>
+                    <td data-label="Состояние" className="nowrap"><UserState user={user} /></td>
+                    <td data-label="Последний вход" className="nowrap">{formatDate(user.last_login ?? null)}</td>
                   </tr>
                 ))}
               </tbody>

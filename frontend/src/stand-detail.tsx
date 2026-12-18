@@ -211,7 +211,7 @@ function StandDetail({ me, project, id }: { me: Me; project: string; id: string 
 
   return <div className="stand-detail">
     <p className="links">
-      <Link to="/stands">← Стенды</Link>
+      <Link to={`/stands?project=${encodeURIComponent(project)}`}>← Стенды проекта</Link>
       {instance && !me.is_guest && <Link to={standJobsUrl(project, instance.id)}>Задачи стенда</Link>}
     </p>
     <header className="page-head">

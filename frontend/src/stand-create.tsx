@@ -351,7 +351,7 @@ function StandCreateWizard({ me }: { me: Me }) {
   </div>;
 
   return <section className="stand-create">
-    <header className="page-head"><h1>Создать стенд</h1>{!frozen && <Link to="/stands">К стендам</Link>}</header>
+    <header className="page-head"><h1>Создать стенд</h1>{!frozen && <Link to={draft.project ? `/stands?project=${encodeURIComponent(draft.project)}` : "/stands"}>К стендам</Link>}</header>
     <p className="sub">Выберите исходный код и ресурсы. Перед созданием портал проверит конфигурацию и доступность портов.</p>
     <ol className="stand-create-steps" aria-label="Этапы создания стенда">{STEPS.map((title, index) => <li key={title} aria-current={step === index ? "step" : undefined}><span>{index + 1}</span>{title}</li>)}</ol>
     {initialLoading && <p role="status">Загрузка проектов и хостов…</p>}

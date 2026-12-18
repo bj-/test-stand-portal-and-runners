@@ -35,7 +35,7 @@ export function InfrastructureAgents({ agents, admin = false, expanded = false, 
   return <section className={`infra-agents${problem ? " has-problem" : ""}`} aria-label="Агенты и раннеры">
     <button type="button" className="infra-agents-toggle" aria-expanded={open} aria-controls={id} onClick={() => setChoice({ problem, open: !open })}>
       <span aria-hidden="true">{open ? "▾" : "▸"}</span><strong>Агенты и раннеры</strong>
-      <span className="infra-agents-summary">На связи {summary.available} из {summary.total}{summary.busy > 0 && ` · заняты ${summary.busy}`}{summary.disabled > 0 && ` · отключены ${summary.disabled}`}{summary.problems.length > 0 && ` · требуют внимания ${summary.problems.length}`}</span>
+      <span className={`infra-agents-summary${!failed && !problem && summary.available === summary.total ? " online" : ""}`}>На связи {summary.available} из {summary.total}{summary.busy > 0 && ` · заняты ${summary.busy}`}{summary.disabled > 0 && ` · отключены ${summary.disabled}`}{summary.problems.length > 0 && ` · требуют внимания ${summary.problems.length}`}</span>
     </button>
     {summary.problems.length > 0 && <div className="infra-agent-alerts" role="status">{summary.problems.map((agent) => <span key={agent.id}>
       <strong>{agent.name || agent.id}</strong>: {AGENT_STATES[agent.state].label}

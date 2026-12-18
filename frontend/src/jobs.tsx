@@ -1,5 +1,6 @@
+import { PageLinks } from "./pagination";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { projectOwner, getJson, permits, sendJson, type Catalog, type TestCatalog, type Job, type JobDetail, type JobBatch, type JobListItem, type JobProjectFilter, type JobStandFilter, type Me, type Project } from "./api";
 import { Loaded, formatDate, useLoad } from "./common";
 import { ConfirmDialog } from "./confirm";
@@ -250,14 +251,21 @@ export function StartPage({ canDestroy }: { canDestroy: boolean }) {
   </>;
 }
 
+function useJobsReturn() {
+  const from = useLocation().state?.fromJobs;
+  return typeof from === "string" && /^\/jobs(?:\?|$)/.test(from) ? from : "/jobs";
+}
+
 export function BatchPage() {
+  const fromJobs = useJobsReturn();
   const { id = "" } = useParams();
   const state = usePolling<JobBatch>(`/api/job-batches/${encodeURIComponent(id)}`, (batch) => !active(batch.status));
   return <Loaded state={state}>{(batch) => <>
+    <Link to={fromJobs}>← К задачам</Link>
     <header className="page-head"><div><h1>Пакет прогонов</h1><div className="sub">{batch.id} · {batch.project} · {batch.created_by} · {formatDate(batch.created)}</div></div></header>
     <p className="message">Задачи завершены: {batch.finished} из {batch.total}. В очереди: {batch.counts.queued}, выполняются: {batch.counts.running}, завершены: {batch.counts.done}, сбой: {batch.counts.failed}, отменены: {batch.counts.cancelled}.</p>
     <progress value={batch.finished} max={batch.total} aria-label="Завершено задач" />
-    <div className="table-wrap"><table><thead><tr><th>Задача</th><th>Состояние</th><th>Прогон</th></tr></thead><tbody>{batch.jobs.map((job) => <tr key={job.id}><td><Link to={`/jobs/${job.id}`}>{job.title}</Link></td><td data-label="Состояние"><Status value={job.status} /><JobWaitReason job={job} /></td><td data-label="Отчет">{job.run_id ? <Link to={`/runs/${job.run_id}`}>открыть отчёт</Link> : "-"}</td></tr>)}</tbody></table></div>
+    <div className="table-wrap"><table><thead><tr><th>Задача</th><th>Состояние</th><th>Прогон</th></tr></thead><tbody>{batch.jobs.map((job) => <tr key={job.id}><td><Link to={`/jobs/${job.id}`} state={{ fromJobs }}>{job.title}</Link></td><td data-label="Состояние"><Status value={job.status} /><JobWaitReason job={job} /></td><td data-label="Отчет">{job.run_id ? <Link to={`/runs/${job.run_id}`}>открыть отчёт</Link> : "-"}</td></tr>)}</tbody></table></div>
   </>}</Loaded>;
 }
 
@@ -359,6 +367,7 @@ function JobsTable({ url, query, filtered, page, offset, projects }: {
   url: string; query: URLSearchParams; filtered: boolean; page: number; offset: number; projects: JobProjectFilter[];
 }) {
   const state = usePolling<{ total: number; items: JobListItem[] }>(url, (data) => !data.items.some((job) => active(job.status)));
+  const fromJobs = "/jobs" + useLocation().search;
   const projectByCode = new Map(projects.map((item) => [item.code, item]));
   for(const project of projects)for(const profile of project.profiles??[]){
     projectByCode.set(profile.code,{...project,title:project.title+" · "+profile.title});
@@ -378,10 +387,7 @@ function JobsTable({ url, query, filtered, page, offset, projects }: {
         <>
           <div className="job-results">
             <span className="sub" role="status">Показано {offset + 1}–{offset + data.items.length} из {data.total}</span>
-            {data.total > JOB_PAGE_SIZE && <nav className="links" aria-label="Страницы задач">
-              {page > 1 && <Link to={pageUrl(page - 1)}>← Новее</Link>}
-              {offset + data.items.length < data.total && <Link to={pageUrl(page + 1)}>Старее →</Link>}
-            </nav>}
+            <PageLinks label="Страницы задач" page={page} total={data.total} size={JOB_PAGE_SIZE} pageUrl={pageUrl} />
           </div>
           <div className="table-wrap compact-list">
             <table>
@@ -391,9 +397,9 @@ function JobsTable({ url, query, filtered, page, offset, projects }: {
                   const project = projectByCode.get(job.project);
                   const stand = project?.stands.find((item) => item.id === job.stand);
                   return <tr key={job.id}>
-                    <td><Link to={`/jobs/${job.id}`}>{job.id}</Link></td>
+                    <td><Link to={`/jobs/${job.id}`} state={{ fromJobs }}>{job.id}</Link></td>
                     <td className="wide">
-                      {job.title}{job.batch_id && <> · <Link to={`/batches/${job.batch_id}`}>пакет</Link></>}
+                      {job.title}{job.batch_id && <> · <Link to={`/batches/${job.batch_id}`} state={{ fromJobs }}>пакет</Link></>}
                       <div className="sub">{project?.title ?? job.project}{job.stand && <> · {stand ? standFilterTitle(stand) : job.stand}</>}</div>
                     </td>
                     <td data-label="Состояние"><Status value={job.status} /><JobWaitReason job={job} /></td>
@@ -406,6 +412,7 @@ function JobsTable({ url, query, filtered, page, offset, projects }: {
               </tbody>
             </table>
           </div>
+          <PageLinks label="Страницы задач внизу" page={page} total={data.total} size={JOB_PAGE_SIZE} pageUrl={pageUrl} />
         </>
       )}
     </Loaded>
@@ -413,6 +420,7 @@ function JobsTable({ url, query, filtered, page, offset, projects }: {
 }
 
 export function JobPage({ me }: { me: Me }) {
+  const fromJobs = useJobsReturn();
   const { id = "" } = useParams();
   const state = usePolling<JobDetail>(`/api/jobs/${id}`, (job) => !active(job.status));
   const [error, setError] = useState<string | null>(null);
@@ -425,6 +433,7 @@ export function JobPage({ me }: { me: Me }) {
         <>
           <header className="page-head">
             <div>
+              <Link to={fromJobs}>← К задачам</Link>
               <h1>{job.title}</h1>
               <div className="sub">Задача {job.id}, запустил {job.created_by}{job.agent ? `, агент ${job.agent}` : ""}</div>
             </div>
@@ -455,7 +464,7 @@ export function JobPage({ me }: { me: Me }) {
               onConfirm={cancel}
             />
           )}
-          {job.batch_id && <p className="links">Пакет: <Link to={`/batches/${job.batch_id}`}>{job.batch_id}</Link></p>}
+          {job.batch_id && <p className="links">Пакет: <Link to={`/batches/${job.batch_id}`} state={{ fromJobs }}>{job.batch_id}</Link></p>}
           {job.message && <p className="message">{job.message}</p>}
           {job.run_id && <p className="links">Прогон: <Link to={`/runs/${job.run_id}`}>{job.run_id}</Link></p>}
           <JobWaitReason job={job} fallback />

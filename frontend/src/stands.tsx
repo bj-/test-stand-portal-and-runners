@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { projectOwner, getJson, permits, sendJson, type Me, type Project, type Stand, type StandAction, type StandInfo, type StandRun } from "./api";
 import { StandEnergy } from "./stand-energy";
-import { StandPower, StandState, POWER_ACTIONS } from "./stand-power";
+import { StandPower, StandState, standHealth, POWER_ACTIONS } from "./stand-power";
 import { Loaded, Markdown, formatDate, useLoad } from "./common";
-import { ConfirmDialog, type Consequences } from "./confirm";
+import { ConfirmDialog, Modal, type Consequences } from "./confirm";
 import { TestDatasets } from "./test-data";
 import { CommitDate, CommitRef, NewCommits } from "./stand-revisions";
 import { ProjectFilter } from "./pages";
@@ -62,18 +62,22 @@ export function StandsPage({ storageScope, me }: { storageScope: string; me: Me 
   const visible = projects.data?.filter(p => !selected || p.code === selected);
   return (
     <>
-      <header className="page-head">
+      <header className="page-head stands-heading">
         <h1>Стенды</h1>
-        {projects.data && <ProjectFilter projects={projects.data} />}
-        {canCreate && <Link to={selected ? `/stands/new?project=${encodeURIComponent(selected)}` : "/stands/new"}>Создать стенд</Link>}
         {!me.is_guest && me.role === "admin" && <Link to="/stands/projects/new">Создать проект</Link>}
-        <button className="link" onClick={() => setReload((value) => value + 1)}>Обновить</button>
+        {canCreate && <Link className="button" to={selected ? `/stands/new?project=${encodeURIComponent(selected)}` : "/stands/new"}>Создать стенд</Link>}
       </header>
+      <div className="stand-toolbar" role="group" aria-label="Отбор стендов">
+        {projects.data && (projects.data.length > 1 || selected) &&
+          <label>Проект <ProjectFilter projects={projects.data} /></label>}
+        {stand && <Link to={selected ? `/stands?project=${encodeURIComponent(selected)}` : "/stands"}>Все стенды проекта</Link>}
+        {selected && <Link to="/stands">Сбросить фильтр</Link>}
+        <button className="secondary" onClick={() => setReload(value => value + 1)}>Обновить</button>
+      </div>
       {projects.error && <p className="message error" role="alert">Не удалось загрузить проекты: {projects.error}</p>}
-      {projects.loading && <p className="message" role="status">{projects.data ? "Обновление проектов…" : "Загрузка проектов…"}</p>}
+      {projects.loading && !projects.data && <p className="message" role="status">Загрузка проектов…</p>}
       {projects.data?.length === 0 && <p className="message">Проекты в установке не описаны</p>}
       {selected && projects.data && !visible?.length && <p className="message">Проект недоступен. <Link to="/stands">Все проекты</Link></p>}
-      {stand && <p className="links"><Link to={selected ? `/stands?project=${encodeURIComponent(selected)}` : "/stands"}>← Все стенды проекта</Link></p>}
       <div className="stand-projects">
         {visible?.map((project) => <ProjectStands key={project.code} selectedStand={stand} project={project} reload={reload} storageScope={storageScope} me={me} />)}
       </div>
@@ -89,18 +93,19 @@ function ProjectStands({ project, reload, storageScope, me, selectedStand }: { s
     <details className="stand-project" {...(selectedStand ? { open: true } : disclosure)}>
       <summary className="project-head">
         <h2>{project.title}</h2>
-        {stands.data && <span className="sub">Стендов: {stands.data.length}</span>}
-        {stands.loading && <span className="sub">{stands.data ? "Обновление…" : "Загрузка…"}</span>}
+        {!project.title.toUpperCase().includes(project.code.toUpperCase()) && <span className="project-code">{project.code}</span>}
+        {stands.data && <span className="stand-count">{selectedStand ? `Показано ${stands.data.filter(s => s.name === selectedStand).length} из ${stands.data.length}` : `Стендов: ${stands.data.length}`}</span>}
+        {stands.loading && !stands.data && <span className="sub">Загрузка…</span>}
         {stands.error && <span className="tag critical">Ошибка загрузки</span>}
       </summary>
       <div className="project-stands-body" aria-busy={stands.loading}>
-        {(permits(me, "stand.create") || me.role === "admin") && <p className="links">
+        {(permits(me, "stand.create") || me.role === "admin") && <div className="links project-commands">
           {permits(me, "stand.create") && <Link to={`/stands/new?project=${encodeURIComponent(project.code)}`}>Создать стенд в проекте</Link>}
           {me.role === "admin" && <Link to={`/stands/catalog/${encodeURIComponent(project.code)}`}>Каталог проекта</Link>}
-        </p>}
+        </div>}
         {stands.error && <p className="message error" role="alert">Не удалось загрузить стенды: {stands.error}</p>}
         {stands.loading && !stands.data && <p className="message" role="status">Загрузка стендов…</p>}
-        {stands.data?.length === 0 && <p className="message">Стенды в проекте не описаны</p>}
+        {stands.data?.length === 0 && <p className="sub empty-stands">В проекте пока нет стендов</p>}
         <div className="stands">
           {selectedStand && stands.data && !stands.data.some(s => s.name === selectedStand) && <p className="message">Стенд недоступен</p>}
           {stands.data?.filter(s => !selectedStand || s.name === selectedStand).map((stand) => <StandCard focused={!!selectedStand} key={stand.name} project={project.code} stand={stand} storageScope={storageScope} me={me} disabled={stands.loading || !!stands.error} onRefresh={() => setRefresh((value) => value + 1)} />)}
@@ -112,10 +117,9 @@ function ProjectStands({ project, reload, storageScope, me, selectedStand }: { s
 
 function StandCard({ project, stand, storageScope, me, disabled, onRefresh, focused }: { focused: boolean; project: string; stand: Stand; storageScope: string; me: Me; disabled: boolean; onRefresh: () => void }) {
   const disclosure = useDisclosure(storageScope, ["stand", project, stand.name], false);
-  const limited = stand.health.state === "limited";
-  const broken = stand.health.state === "broken";
+  const health = standHealth(stand);
   return (
-    <details className={`card stand ${limited || broken ? stand.health.state : ""}`} {...(focused ? { open: true } : disclosure)}>
+    <details className={`card stand ${health === "limited" || health === "broken" ? health : ""}`} {...(focused ? { open: true } : disclosure)}>
       <summary className="stand-head">
         <h3>{stand.title}</h3>
         {stand.mode === "ephemeral" && <span className="tag info">Временный{stand.expires && <> · до <time dateTime={stand.expires}>{formatDate(stand.expires)}</time></>}</span>}
@@ -139,7 +143,7 @@ function LegacyStandDetail({ me, project, name }: { me: Me; project: string; nam
   const state = useRefresh<Stand[]>(`/api/projects/${encodeURIComponent(project)}/stands`, reload);
   const stand = state.data?.find((item) => item.name === name);
   return <>
-    <p className="links"><Link to="/stands">← Стенды</Link></p>
+    <p className="links"><Link to={`/stands?project=${encodeURIComponent(project)}`}>← Стенды проекта</Link></p>
     {state.error && <p className="message error" role="alert">{state.error}</p>}
     {state.loading && <p className="sub" role="status">Обновление…</p>}
     {stand?.source === "yaml" ? <>
@@ -157,8 +161,9 @@ function LegacyStandDetail({ me, project, name }: { me: Me; project: string; nam
 }
 
 function StandContents({ project, stand, me, refresh, detailsPage = false }: { refresh: () => void; project: string; stand: Stand; me: Me; detailsPage?: boolean }) {
-  const limited = stand.health.state === "limited";
-  const broken = stand.health.state === "broken";
+  const health = standHealth(stand);
+  const limited = health === "limited";
+  const broken = health === "broken";
   const reasons = stand.health.reasons.filter((reason) => reason !== "известная проблема");
   const managed = stand.source === "database";
   const standUrl = `/stands/${encodeURIComponent(project)}/${encodeURIComponent(stand.name)}${managed ? "" : "/status"}`;
@@ -181,7 +186,7 @@ function StandContents({ project, stand, me, refresh, detailsPage = false }: { r
             )}
           </div>
         )}
-        {stand.health.state === "unknown" && !stand.energy && stand.state !== "stopped" && (
+        {health === "unknown" && !stand.energy && (
           <p className="sub">Нет проверки или прогона после последнего развёртывания.</p>
         )}
 
@@ -520,35 +525,6 @@ const SEED_INFO: Consequences = {
 function TestDataDialog({ project, stand, onClose }: { project: string; stand: Stand; onClose: () => void }) {
   const navigate = useNavigate();
   const [action, setAction] = useState<StandAction | null>(null);
-  const box = useRef<HTMLDivElement>(null);
-  const opener = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    return () => opener.current?.focus();
-  }, []);
-
-  useEffect(() => {
-    // У подтверждения собственный обработчик Escape; окно просмотра в этот момент снято.
-    if (action || !stand.can_view_test_data) return;
-    const element = box.current;
-    element?.focus();
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.preventDefault(); onClose(); }
-      if (event.key !== "Tab" || !element) return;
-      const controls = Array.from(element.querySelectorAll<HTMLElement>('a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [tabindex="0"]')).filter((control) => control.getClientRects().length > 0 && !control.matches(":disabled"));
-      const first = controls[0];
-      const last = controls[controls.length - 1];
-      if (event.shiftKey && (document.activeElement === first || document.activeElement === element)) {
-        event.preventDefault(); last?.focus();
-      } else if (!event.shiftKey && (document.activeElement === last || document.activeElement === element)) {
-        event.preventDefault(); first?.focus();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [action, onClose, stand.can_view_test_data]);
-
   if (!stand.can_view_test_data) return <p className="message">Недостаточно прав для просмотра тестовых данных.</p>;
   const confirmation = action ? (
     <ConfirmDialog
@@ -567,9 +543,7 @@ function TestDataDialog({ project, stand, onClose }: { project: string; stand: S
   const reset = stand.actions.find((a) => a.name === "reset");
   return (
     <>
-    <div className="modal-backdrop" style={action ? { display: "none" } : undefined} onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <div className="modal test-data-dialog" role="dialog" aria-modal="true" aria-labelledby="test-data-title" tabIndex={-1} ref={box}>
-        <header><h2 id="test-data-title">Тестовые данные: {stand.title}</h2></header>
+    <Modal title={`Тестовые данные: ${stand.title}`} className="test-data-dialog" onClose={onClose}>
         <div className="modal-body">
           <p><Link to="/help#test-datasets" onClick={onClose}>Как создавать наборы</Link></p>
           <section>
@@ -592,8 +566,7 @@ function TestDataDialog({ project, stand, onClose }: { project: string; stand: S
           {!seed && <p className="sub">У этого стенда команда засева не описана.</p>}
         </div>
         <footer><button className="secondary" onClick={onClose}>Закрыть</button></footer>
-      </div>
-    </div>
+    </Modal>
     {confirmation}
     </>
   );
@@ -606,7 +579,7 @@ export function SeedPage() {
   const state = useLoad(() => getJson<Stand[]>(`/api/projects/${project}/stands`), [project]);
   return (
     <>
-      <p className="links"><Link to="/stands">← Стенды</Link></p>
+      <p className="links"><Link to={`/stands?project=${encodeURIComponent(project)}`}>← Стенды проекта</Link></p>
       <Loaded state={state}>
         {(stands) => {
           const stand = stands.find((s) => s.name === name);

@@ -49,11 +49,11 @@ export function StandPower({ project, stand, me, disabled = false, onRefresh, on
 
   const stateActions = stand.state === "stopped" ? ["start"] : stand.state === "paused" ? ["resume"]
     : ["ready", "limited"].includes(stand.state ?? "") ? ["pause", "stop"] : [];
-  const allowed = !me.is_guest && !disabled && !stand.busy && !busy && !stand.jobs.some((job) => ACTIVE.has(job.status))
+  const allowed = !me.is_guest && !stand.busy && !busy && !stand.jobs.some((job) => ACTIVE.has(job.status))
     ? stateActions.filter((name) => stand.actions.some((action) => action.name === name && action.allowed === true)) : [];
 
   async function change(action: string) {
-    if (request.current || !allowed.includes(action)) { setConfirmStop(false); return; }
+    if (request.current || disabled || !allowed.includes(action)) { setConfirmStop(false); return; }
     request.current = true;
     setPending(true);
     setError(null);
@@ -73,7 +73,12 @@ export function StandPower({ project, stand, me, disabled = false, onRefresh, on
   const journal = queued ?? (serverActive || stand.power_status === "failed" ? stand.power_job_id : null) ?? activeJob?.id;
   return <span className="stand-power" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()} onKeyUp={(event) => event.stopPropagation()}>
     {allowed.map((action) => <button type="button" className={`secondary stand-power-button${action === "stop" ? " danger" : action === "start" ? " stand-power-start" : ""}`} key={action}
-      title={LABELS[action]} aria-label={LABELS[action]} onClick={() => action === "stop" ? setConfirmStop(true) : void change(action)}>
+      title={LABELS[action]} aria-label={LABELS[action]} aria-disabled={disabled}
+      onClick={() => {
+        if (disabled) return;
+        if (action === "stop") setConfirmStop(true);
+        else void change(action);
+      }}>
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="currentColor">
         {action === "stop" ? <rect x="5" y="5" width="14" height="14" rx="1" />
           : action === "pause" ? <><rect x="5" y="4" width="5" height="16" rx="1" /><rect x="14" y="4" width="5" height="16" rx="1" /></>
@@ -90,6 +95,15 @@ export function StandPower({ project, stand, me, disabled = false, onRefresh, on
           "Если база хранится в памяти, изменения после сборки будут потеряны. Следующий запуск восстановит исходные данные."] }}
       onConfirm={() => change("stop")} onClose={() => setConfirmStop(false)} />, document.body)}
   </span>;
+}
+
+/** Ручная остановка и сон имеют приоритет над последней проверкой доступности. */
+export function standHealth(stand: Stand) {
+  const phase = stand.energy?.phase;
+  if (phase === "error") return "broken";
+  if (["asleep", "sleeping", "waking"].includes(phase ?? "") ||
+      ["stopped", "paused"].includes(stand.state ?? "")) return "inactive";
+  return stand.health.state;
 }
 
 export function StandState({ stand }: { stand: Stand }) {

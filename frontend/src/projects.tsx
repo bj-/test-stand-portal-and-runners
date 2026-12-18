@@ -139,7 +139,7 @@ function ProjectEditor({ initial }: { initial?: ProjectDetail }) {
       navigate(page(code));
     } catch (failure) { setError(errorText(failure)); } finally { setSaving(false); }
   }
-  return <><h2>{initial ? "Изменение проекта" : "Новый проект"}</h2><form className="form project-panel" onSubmit={submit}>
+  return <>{initial ? <h2>Изменение проекта</h2> : <h1>Новый проект</h1>}<form className="form project-panel" onSubmit={submit}>
     <fieldset disabled={saving}><label>Код проекта<input required readOnly={!!initial} value={code} onChange={(event) => setCode(event.target.value)} /></label>
       {!initial && <p className="sub">До 32 символов; / и \\ запрещены. Код используется в прямых ссылках.</p>}
       <label>Название<input required maxLength={200} value={title} onChange={(event) => setTitle(event.target.value)} /></label>

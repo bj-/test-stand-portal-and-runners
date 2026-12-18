@@ -1,3 +1,4 @@
+import { PageLinks } from "./pagination";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { getJson, getText, type Bug, type BugDetail, type Project, type Run, type RunDetail, type Stats, type TrendPoint } from "./api";
@@ -108,10 +109,7 @@ export function RunsPage({ canRun }: { canRun: boolean }) {
         : filtered ? "По выбранным фильтрам прогонов нет" : "Прогонов пока нет"}</p>;
       const navigation = <div className="job-results">
         <span className="sub" role="status">Показано {offset + 1}–{offset + items.length} из {total}</span>
-        {total > PAGE_SIZE && <nav className="links" aria-label="Страницы прогонов">
-          {page > 1 && <Link to={pageUrl(page - 1)}>← Новее</Link>}
-          {offset + items.length < total && <Link to={pageUrl(page + 1)}>Старее →</Link>}
-        </nav>}
+        <PageLinks label="Страницы прогонов" page={page} total={total} size={PAGE_SIZE} pageUrl={pageUrl} />
       </div>;
       return <>
         {navigation}
@@ -131,7 +129,7 @@ export function RunsPage({ canRun }: { canRun: boolean }) {
             })}</tbody>
           </table>
         </div>
-        {total > PAGE_SIZE && navigation}
+        <PageLinks label="Страницы прогонов внизу" page={page} total={total} size={PAGE_SIZE} pageUrl={pageUrl} />
       </>;
     }}</Loaded>
   </>;

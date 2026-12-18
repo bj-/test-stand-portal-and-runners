@@ -110,7 +110,7 @@ function ProjectCatalog({ project }: { project: string }) {
   const title = projects.data?.find((item) => item.code === project)?.title ?? project;
   return <div className="stand-catalog">
     <header className="page-head"><h1>Каталог стендов · {title}</h1><button className="link" onClick={() => setRevision((value) => value + 1)}>Обновить каталог</button></header>
-    <div className="links"><Link to={`/stands/new?project=${encodeURIComponent(project)}`}>Создать стенд</Link><Link to="/stands">К стендам</Link></div>
+    <div className="links"><Link to={`/stands/new?project=${encodeURIComponent(project)}`}>Создать стенд</Link><Link to={`/stands?project=${encodeURIComponent(project)}`}>К стендам проекта</Link></div>
     <ProjectDataBundle project={project} modules={Object.assign({}, ...(templates.data ?? []).map((template) => template.data_modules ?? {}))} />
     {projects.error && <p className="message error" role="alert">Не удалось загрузить название проекта: {projects.error}</p>}
     <GitServers servers={servers.data ?? []} loading={servers.loading} loadError={servers.error} onSaved={() => setRevision((value) => value + 1)} />
@@ -143,7 +143,7 @@ function ProjectCatalog({ project }: { project: string }) {
           <dt>{deployment.title}</dt>
           <dd>{deployment.refs.length ? deployment.refs.map((ref) => <div key={ref.name}>{ref.title} · <code>{ref.default || "указывается при пересборке"}</code></div>) : "Ревизии задаёт установка"}</dd>
         </div>)}</dl>
-        <Link to="/stands">Открыть карточки стендов</Link>
+        <Link to={`/stands?project=${encodeURIComponent(project)}`}>Открыть карточки стендов</Link>
       </div>}
     </section>
   </div>;

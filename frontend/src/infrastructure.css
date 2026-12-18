@@ -37,6 +37,7 @@
 .infra-agents.has-problem { border-color: color-mix(in srgb, var(--warning) 55%, var(--line)); }
 .infra-agents-toggle { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; width: 100%; background: transparent; border: 0; border-radius: 0; padding: 9px 12px; text-align: left; color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; }
 .infra-agents-summary { margin-left: auto; color: var(--ink-2); font-size: 12px; }
+.infra-agents-summary.online { color: var(--good-ink); }
 .infra-agents-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
 .infra-agents-content { padding: 10px 12px 12px; border-top: 1px solid var(--line); }
 .infra-agent-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; }

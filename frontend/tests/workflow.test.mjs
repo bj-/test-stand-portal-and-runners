@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { isAbsolute } from "node:path";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
+import { build } from "esbuild";
+
+const bundle = await build({
+  stdin: {
+    contents: 'export * from "./pagination"; export * from "./stand-power"; export * from "./stand-energy";',
+    resolveDir: fileURLToPath(new URL("../src/", import.meta.url)),
+  },
+  bundle: true, write: false, format: "esm", platform: "node", jsx: "automatic", loader: { ".css": "empty" },
+  plugins: [{ name: "external-packages", setup(builder) {
+    builder.onResolve({ filter: /^[^./]/ }, ({ path }) => isAbsolute(path) ? undefined : ({ path: import.meta.resolve(path), external: true }));
+  } }],
+});
+const { PageLinks, StandState, standHealth, StandEnergy } = await import(
+  `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
+);
+const render = (component, props) => renderToStaticMarkup(createElement(MemoryRouter, null, createElement(component, props)));
+const pages = (page, total) => render(PageLinks, { page, total, size: 50, label: "Прогоны", pageUrl: n => "/runs?q=web&page=" + n });
+
+test("Переходы по номерам, крайние страницы и фильтр", () => {
+  assert.equal(pages(1, 50), "");
+  for (let n = 1; n <= 8; n++) {
+    const html = pages(n, 392);
+    assert.ok(html.includes('aria-current="page">' + n + '</strong>'));
+    assert.equal(html.match(/aria-label="Страница /g)?.length, 7);
+    assert.equal(html.includes('rel="prev"'), n !== 1);
+    assert.equal(html.includes('rel="next"'), n !== 8);
+  }
+  const middle = pages(37, 5000);
+  assert.ok(middle.includes("q=web&amp;page=100"));
+  assert.ok(middle.includes("q=web&amp;page=1\""));
+  assert.equal(middle.match(/page-gap/g)?.length, 2);
+});
+
+test("Статус и оформление учитывают сон, остановку и ошибку управления", () => {
+  for (const [state, phase, text, tone] of [
+    ["stopped", "stopped", "Остановлен", "inactive"], ["paused", "", "На паузе", "inactive"],
+    ["stopped", "asleep", "Спит", "inactive"], ["ready", "error", "Ошибка", "broken"],
+    ["ready", "ready", "не работает", "broken"],
+  ]) {
+    const stand = { state, energy: { phase }, health: { state: "broken" } };
+    assert.equal(standHealth(stand), tone);
+    assert.ok(render(StandState, { stand }).includes(text));
+  }
+});
+
+test("Энергосбережение отделяет режим и состояние, наблюдателю недоступны команды", () => {
+  const energy = { enabled: true, minutes: 60, phase: "ready", activity: "2026-12-01T12:00:00Z", online: true, active: true };
+  const html = render(StandEnergy, { stand: {}, energy });
+  assert.match(html, /Сон через 60 мин простоя/);
+  assert.match(html, /Стенд занят/);
+  assert.doesNotMatch(html, /<button/);
+  const admin = render(StandEnergy, { stand: {}, energy: { ...energy, can_edit: true, online: false } });
+  assert.match(admin, /Шлюз не отвечает/);
+  assert.match(admin, /Сохранить настройки/);
+  assert.match(admin, /Разовые действия/);
+});

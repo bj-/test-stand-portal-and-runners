@@ -4,19 +4,12 @@ import { getJson, type Bug, type HelpPage, type HelpSection, type Job, type Proj
 import { Loaded, Markdown, Severity, formatDate, useLoad } from "./common";
 import { isOpenBug, RunResult, Trend } from "./pages";
 import { ProjectSummariesTile } from "./project-summaries";
-import { StandState } from "./stand-power";
+import { StandState, standHealth } from "./stand-power";
 import { JobWaitReason } from "./job-wait";
 import { InfrastructureOverview } from "./infrastructure";
 
 const REFRESH_MS = 20000;
 const SEVERITY_ORDER = ["critical", "major", "minor", "trivial"];
-
-function standHealth(stand: Stand) {
-  if (stand.energy?.phase === "error") return "broken";
-  if (["asleep", "sleeping", "waking"].includes(stand.energy?.phase ?? "") ||
-      ["stopped", "paused"].includes(stand.state ?? "")) return "inactive";
-  return stand.health.state;
-}
 
 const JOB: Record<string, { icon: string; tone: string }> = {
   queued: { icon: "○", tone: "muted" },
@@ -83,17 +76,16 @@ export function DashboardPage({ canRun, infrastructureAdmin = false }: { canRun:
             {projects?.map((p) => <option key={p.code} value={p.code}>{p.title}</option>)}
           </select>
         )}
-        <a className="sub" href="#host-monitor">Мониторинг хоста ↓</a>
         {updated && <span className="sub">Обновлено в {updated.toLocaleTimeString("ru-RU")}</span>}
         {canRun && code && <Link className="button" to={`/start?project=${encodeURIComponent(code)}`}>Запустить прогон</Link>}
       </header>
+      <InfrastructureOverview admin={infrastructureAdmin} />
       {projectsError && <p className="message error" role="alert">Не удалось загрузить проекты. {projectsError}</p>}
       {projects?.length && !code ? <p className="message">Проект из ссылки недоступен. Выберите другой проект.</p> : null}
       {error && <p className="message error">Не удалось обновить: {error}</p>}
       {projects?.length === 0 && <p className="message">Проектов нет</p>}
       {!data && !error && !projectsError && (!projects || code) && <p className="message">Загрузка…</p>}
       {data && <Dashboard data={data} />}
-      <div id="host-monitor" tabIndex={-1}><InfrastructureOverview admin={infrastructureAdmin} /></div>
       <HelpBlock />
     </>
   );
@@ -241,18 +233,18 @@ function Dashboard({ data }: { data: Data }) {
 
       <Panel title="Последние прогоны" to={`/runs${project}`}>
         {runs.length === 0 ? <p className="sub">Прогонов нет</p> : (
-          <div className="table-wrap">
+          <div className="table-wrap compact-list">
             <table className="gtable">
               <thead><tr><th>Прогон</th><th>Набор</th><th>Окружение</th><th>Итог</th><th>Начат</th><th>Кто</th></tr></thead>
               <tbody>
                 {runs.map((run) => (
                   <tr key={run.id}>
                     <td><Link to={`/runs/${run.id}`}>{run.id}</Link></td>
-                    <td>{run.suite}</td>
-                    <td className="nowrap">{run.stand_name ?? "-"}</td>
-                    <td className="nowrap"><RunResult run={run} /></td>
-                    <td className="nowrap">{formatDate(run.started)}</td>
-                    <td>{run.who ?? "-"}</td>
+                    <td data-label="Набор">{run.suite}</td>
+                    <td data-label="Окружение" className="nowrap">{run.stand_name ?? "-"}</td>
+                    <td data-label="Итог" className="nowrap"><RunResult run={run} /></td>
+                    <td data-label="Начат" className="nowrap">{formatDate(run.started)}</td>
+                    <td data-label="Кто">{run.who ?? "-"}</td>
                   </tr>
                 ))}
               </tbody>

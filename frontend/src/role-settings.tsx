@@ -57,11 +57,11 @@ function RoleMatrix({ matrix }: { matrix: Matrix }) {
   const groups = [...new Set(matrix.permissions.map((p) => p.group))];
   return <>
     <p className="sub">Зависимые права включаются вместе с базовым. Сохраните каждую измененную роль.</p>
-    <div className="table-wrap">
+    <div className="table-wrap role-matrix" role="region" aria-label="Права по ролям" tabIndex={0}>
       <table>
         <thead><tr><th scope="col">Действие</th>{roles.map((role) => <th key={role.role} scope="col">{roleTitle(role.role)}</th>)}</tr></thead>
         {groups.map((group) => <tbody key={group}>
-          <tr><th scope="rowgroup" colSpan={roles.length + 1}>{group}</th></tr>
+          <tr><th scope="rowgroup" colSpan={roles.length + 1}><span>{group}</span></th></tr>
           {matrix.permissions.filter((p) => p.group === group).map((p) => <tr key={p.key}>
             <th scope="row">{p.title}</th>
             {roles.map((role) => <td key={role.role}>{role.available.includes(p.key) ? <input type="checkbox" checked={(drafts[role.role] ?? role.permissions).includes(p.key)}
@@ -72,8 +72,8 @@ function RoleMatrix({ matrix }: { matrix: Matrix }) {
         <tfoot><tr><th scope="row">Изменения</th>{roles.map((role) => {
           const keys = drafts[role.role] ?? role.permissions;
           return <td key={role.role}>{role.editable ? <div className="actions">
-            <button className="primary" disabled={!!saving || keys.join() === role.permissions.join()} onClick={() => save(role, keys)}>Сохранить</button>
-            <button className="secondary" disabled={saving === role.role || keys.join() === role.defaults.join()}
+            <button className="primary" aria-label={`Сохранить права роли «${roleTitle(role.role)}»`} disabled={!!saving || keys.join() === role.permissions.join()} onClick={() => save(role, keys)}>Сохранить</button>
+            <button className="secondary" aria-label={`По умолчанию для роли «${roleTitle(role.role)}»`} disabled={saving === role.role || keys.join() === role.defaults.join()}
               onClick={() => setDrafts({ ...drafts, [role.role]: role.defaults })}>По умолчанию</button>
           </div> : <span className="sub">Все права</span>}</td>;
         })}</tr></tfoot>

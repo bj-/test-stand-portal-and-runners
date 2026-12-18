@@ -1,4 +1,26 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+
+export function Modal({ title, className = "", busy = false, onClose, children }: {
+  title: string; className?: string; busy?: boolean; onClose: () => void; children: ReactNode;
+}) {
+  const box = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const titleId = useId();
+  useLayoutEffect(() => {
+    const dialog = box.current!;
+    dialog.showModal();
+    heading.current?.focus();
+    return () => dialog.close();
+  }, []);
+  return <dialog className="modal-backdrop" ref={box} aria-labelledby={titleId}
+    onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}
+    onClick={event => { if (event.target === event.currentTarget && !busy) onClose(); }}>
+    <div className={`modal ${className}`}>
+      <header><h2 id={titleId} tabIndex={-1} ref={heading}>{title}</h2></header>
+      {children}
+    </div>
+  </dialog>;
+}
 
 export type Consequences = { what: string[]; risks: string[] };
 
@@ -20,29 +42,18 @@ export function ConfirmDialog({ title, info, confirmWord, confirmLabel = "Под
   const [word, setWord] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const box = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => event.key === "Escape" && !busy && onClose();
-    window.addEventListener("keydown", onKey);
-    box.current?.focus();
-    return () => window.removeEventListener("keydown", onKey);
-  }, [busy, onClose]);
-
   const ready = understood && (!confirmWord || word.trim() === confirmWord) && !busy;
   const confirm = () => {
     if (!ready) return;
     setBusy(true);
     setError(null);
-    Promise.resolve(onConfirm())
+    Promise.resolve().then(onConfirm)
       .catch((e: Error) => setError(e.message))
       .finally(() => setBusy(false));
   };
 
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
-      <div className={`modal ${danger ? "danger" : ""}`} role="dialog" aria-modal="true" aria-labelledby="confirm-title" tabIndex={-1} ref={box}>
-        <header><h2 id="confirm-title">{title}</h2></header>
+    <Modal title={title} className={danger ? "danger" : ""} busy={busy} onClose={onClose}>
         <div className="modal-body">
           {children}
           <section>
@@ -63,7 +74,7 @@ export function ConfirmDialog({ title, info, confirmWord, confirmLabel = "Под
               <input value={word} autoComplete="off" spellCheck={false} onChange={(e) => setWord(e.target.value)} />
             </label>
           )}
-          {error && <p className="message error">{error}</p>}
+          {error && <p role="alert" className="message error">{error}</p>}
         </div>
         <footer>
           <button type="button" className="link" disabled={busy} onClick={onClose}>Отмена</button>
@@ -71,8 +82,7 @@ export function ConfirmDialog({ title, info, confirmWord, confirmLabel = "Под
             {busy ? "Отправляю…" : confirmLabel}
           </button>
         </footer>
-      </div>
-    </div>
+    </Modal>
   );
 }
 
