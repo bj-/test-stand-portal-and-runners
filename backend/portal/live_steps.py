@@ -7,9 +7,9 @@ from threading import Lock
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
-from .auth import Principal
+from .auth import Principal, USER_ROLES, require
 from .db import get_session
-from .jobs import _agent_job, agents, people
+from .jobs import _agent_job, agents
 from .models import Job
 
 router = APIRouter(prefix="/api")
@@ -42,7 +42,7 @@ async def publish(job_id: int, number: int, request: Request, principal: Princip
     return Response(status_code=204)
 
 
-@router.get("/jobs/{job_id}/frame", dependencies=[people])
+@router.get("/jobs/{job_id}/frame", dependencies=[Depends(require(*USER_ROLES))])
 def watch(job_id: int, response: Response, after: int = 0, session: Session = Depends(get_session)):
     response.headers["Cache-Control"] = "no-store"
     job = session.get(Job, job_id)

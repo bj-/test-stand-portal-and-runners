@@ -331,7 +331,11 @@ export function BugPage() {
         <>
           {typeof fromBugs === "string" && /^\/bugs(?:\?|$)/.test(fromBugs) && <Link to={fromBugs}>← К багам</Link>}
           {typeof from==="string"&&from.startsWith("/tests?")&&<Link to={from}>← К тесту</Link>}
-          {bug.run_id && <p className="links">Прогон: <Link to={`/runs/${bug.run_id}`}>{bug.run_id}</Link></p>}
+          {bug.run_id && <p className="links">Прогон <Link to={`/runs/${bug.run_id}`}>{bug.run_id}</Link>
+            {bug.has_allure
+              ? <a href={`/api/runs/${bug.run_id}/allure`} target="_blank" rel="noreferrer">Allure</a>
+              : <span className="sub">{bug.has_allure === false ? "Отчет Allure отсутствует на этом портале" : "Доступность Allure не проверена"}</span>}
+          </p>}
           <Markdown>{bug.body}</Markdown>
         </>
       )}

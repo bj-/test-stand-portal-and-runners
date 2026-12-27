@@ -150,6 +150,7 @@ class BugOut(BaseModel):
 class BugDetail(BugOut):
     # restricted_body сюда не входит: ADR 0002, п. 8
     body: str
+    has_allure: bool | None = None
 
 
 class Compare(BaseModel):
@@ -364,8 +365,15 @@ def bug_detail(bug_id: str, session: Session = Depends(get_session)):
     if not bug.restricted and result.run_id:
         from .case_outcomes import bug_keys
         run_id, _ = bug_keys(result.body)
-        if run_id:
+        if run_id and run_id.endswith("-" + result.run_id):
             result.run_id = run_id
+    if result.run_id:
+        run = session.get(Run, result.run_id)
+        try:
+            result.has_allure = run is not None and _allure_file(session, run) is not None
+        except (OSError, HTTPException):
+            # Архивный проект может больше не входить в конфигурацию установки.
+            result.has_allure = None
     return result
 
 

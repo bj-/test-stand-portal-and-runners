@@ -143,6 +143,78 @@ def test_api_never_returns_restricted_body(client, session):
     assert "Закрытая часть" in session.get(Bug, "BUG-ACME-0007").restricted_body
 
 
+def test_bug_links_only_an_existing_allure_report(client, session, tmp_path, monkeypatch):
+    monkeypatch.setenv("PORTAL_ARTIFACTS", str(tmp_path / "uploads"))
+    url = "/api/bugs/BUG-ACME-0007"
+    bug = client.get(url).json()
+    assert bug["has_allure"] is False
+    report = tmp_path / "runs" / "2026" / "01" / bug["run_id"] / "allure-report.html"
+    report.write_text("Allure", encoding="utf-8")
+    assert client.get(url).json()["has_allure"] is True
+    session.get(Bug, bug["id"]).run_id = "archived"
+    session.commit()
+    assert client.get(url).json()["has_allure"] is False
+
+
+def test_rechecks_use_exact_failures_and_keep_history_in_the_index(client, session, project, tmp_path):
+    bug_id = "BUG-ACME-0012"
+    def record(n, verdicts, revision="1515151", message="AssertionError: lost focus", **extra):
+        key = f"ACME-20260106-1{n}0000-focus"
+        write_run(tmp_path, key, f"2026-01-06T1{n}:00:00", verdicts)
+        folder = tmp_path / "runs" / "2026" / "01" / key
+        manifest = folder / "run.yaml"
+        raw = yaml.safe_load(manifest.read_bytes())
+        raw.update(kind="pytest", suite="suites/focus.yaml", product={"commits": {"web": revision}}, **extra)
+        manifest.write_text(yaml.safe_dump(raw), encoding="utf-8")
+        results = folder / "results.json"
+        obj = json.loads(results.read_bytes())
+        for row in obj["executions"]:
+            if row["verdict"] == "failed":
+                row["message"] = message + "\ntrace"
+        results.write_text(json.dumps(obj), encoding="utf-8")
+        return key
+
+    def read():
+        sync_project(session, project)
+        return client.get("/api/bugs/" + bug_id).json()
+
+    failed = dict(escape="failed", cancel="failed")
+    passed = dict(escape="passed", cancel="passed")
+    ref = record(0, failed)
+    source = tmp_path / "bugs" / (bug_id + "-focus.md")
+    text = (f"# {bug_id}. Focus\n| Статус | Стабильно воспроизводится |\n"
+            f"| Частота | 2 из 2 |\n| Найден | [{ref}](/runs/{ref}) |\n\n## AI\nNotes")
+    source.write_text(text, encoding="utf-8", newline="\n")
+    record(1, failed, message="AssertionError: login")
+    record(2, {"escape": "passed"})
+    record(3, passed, gate_failed=True)
+    record(4, passed, stand={"environment": "other"})
+    record(5, dict(escape="skipped", cancel="passed"))
+    rule = tmp_path / "bugs" / "attachments" / bug_id / "reproduction.json"
+    rule.parent.mkdir(parents=True)
+    rule.write_text(json.dumps(dict(component="web", failure="AssertionError: lost focus",
+                                    paths=list(failed))), encoding="utf-8")
+    assert read()["body"] == text
+    same = record(6, failed)
+    stable = read()
+    assert stable["run_id"] == same and "4 из 4" in stable["body"]
+    assert "Отчет Allure отсутствует" in stable["body"]
+    single = record(7, passed)
+    first = read()
+    assert first["status"] == "Плавающий баг" and "Не воспроизвелся в этом прогоне" in first["body"]
+    assert single in first["body"] and "перестал воспроизводиться" not in first["body"]
+    latest = record(8, passed, revision="2626262")
+    (tmp_path / "runs" / "2026" / "01" / latest / "allure-report.html").write_bytes(b"Allure")
+    reset = read()
+    assert reset["status"] == "Требуется разбор" and reset["has_allure"]
+    assert f"/api/runs/{latest}/allure" in reset["body"]
+    assert "перестал воспроизводиться с коммита `1515151`" in reset["body"]
+    assert reset["body"].endswith("## AI\nNotes") and read() == reset
+    assert source.read_text(encoding="utf-8") == text
+    source.write_text(text.replace("Стабильно воспроизводится", "Исправлен"), encoding="utf-8")
+    assert read()["status"] == "Исправлен"
+
+
 def test_runs_list_and_detail(client):
     page = client.get("/api/runs", params={"project": "ACME"}).json()
     assert page["total"] == 4

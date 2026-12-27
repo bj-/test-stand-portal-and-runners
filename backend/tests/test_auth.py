@@ -50,6 +50,9 @@ def test_personal_and_mutating_routes_require_login(client):
         "/api/bugs", "/api/bugs/{bug_id}", "/api/stats", "/api/help", "/api/help/pages/{slug}",
         "/api/projects/{code}/stands", "/api/projects/{code}/catalog", "/api/projects/{code}/catalog/tests",
         "/api/projects/{code}/catalog/branches", "/api/projects/{code}/catalog/test-ids",
+        "/api/projects/{code}/cases", "/api/projects/{code}/cases/branches", "/api/projects/{code}/cases/detail",
+        "/api/projects/{code}/cases/execution", "/api/projects/{code}/cases/execution/screenshot",
+        "/api/projects/{code}/cases/tree", "/api/projects/{code}/cases/outcomes", "/api/projects/{code}/cases/activity",
         "/api/jobs", "/api/jobs/filters", "/api/jobs/{job_id}", "/api/job-batches/{batch_id}",
         "/api/test-system/diagram", "/api/test-system/view", "/api/test-system/drawio-viewer/{asset}",
     }
@@ -59,6 +62,14 @@ def test_personal_and_mutating_routes_require_login(client):
             if path == "/api/infrastructure/metrics":
                 # Prometheus uses its separate installation token, never a browser session.
                 assert client.get(path).status_code == 403
+                continue
+            # План только описывает выбор. Постановка заданий проверяется отдельно от предварительного просмотра.
+            if method == "post" and path == "/api/projects/{code}/cases/plan":
+                assert client.post(path.replace("{code}", "ACME"), json={}).status_code == 422
+                continue
+            if method == "post" and path == "/api/projects/{code}/stands/{name}/energy/pulse":
+                # Управляется отдельным ключом стенда.
+                assert client.post("/api/projects/ACME/stands/dev/energy/pulse", json={}).status_code == 403
                 continue
             if not (method == "get" and path in public_reads) and path not in {"/api/auth/login", "/api/auth/register"}:
                 url = path.replace("{", "").replace("}", "")

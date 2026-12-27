@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from .config import ProjectConfig
 from .models import Bug, Project, Run, TestResult
+from .bug_rechecks import recheck
 
 RESTRICTED_BLOCK = re.compile(r"<!--\s*ai-restricted:begin\s*-->.*?<!--\s*ai-restricted:end\s*-->", re.S)
 HEADER_ROW = re.compile(r"^\|\s*([^|]+?)\s*\|\s*(.*?)\s*\|\s*$")
@@ -161,7 +162,9 @@ def import_bug(session: Session, project: ProjectConfig, file: Path, stats: Impo
     fields = parse_bug(raw.decode("utf-8"))
     restricted_file = project.results / "bugs" / "restricted" / f"{fields['id']}.md"
     extra = _read_optional(restricted_file)
-    source_hash = _digest(raw, extra)
+    public, closed = split_restricted(raw.decode("utf-8"))
+    current = recheck(session, project, fields, public)
+    source_hash = _digest(raw, extra) if current == public else _digest(raw, extra, current.encode("utf-8"))
 
     bug = session.get(Bug, fields["id"])
     if bug is not None and bug.source_hash == source_hash:
@@ -174,12 +177,11 @@ def import_bug(session: Session, project: ProjectConfig, file: Path, stats: Impo
     else:
         stats.bugs_updated += 1
 
-    public, closed = split_restricted(raw.decode("utf-8"))
     if extra:
         closed = "\n\n".join(filter(None, [closed, extra.decode("utf-8")]))
     for key, value in fields.items():
         setattr(bug, key, value)
-    bug.body = public
+    bug.body = current
     bug.restricted_body = closed
     bug.source_hash = source_hash
     session.flush()
@@ -206,6 +208,7 @@ def sync_project(session: Session, project: ProjectConfig) -> ImportStats:
         if run.id not in seen:
             session.delete(run)
 
+    session.flush()  # удаленные прогоны уже не входят в историю перепроверки
     for file in sorted((project.results / "bugs").glob("BUG-*.md")):
         import_bug(session, project, file, stats)
     session.commit()

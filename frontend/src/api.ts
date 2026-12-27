@@ -61,7 +61,7 @@ export type Bug = {
   tracker: string | null;
 };
 
-export type BugDetail = Bug & { body: string };
+export type BugDetail = Bug & { body: string; has_allure: boolean | null };
 
 export type TrendPoint = { id: string; started: string | null; suite: string; passed: number; failed: number; other: number };
 export type CountItem = { name: string; count: number };

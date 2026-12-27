@@ -1147,7 +1147,10 @@ def test_profiles_share_one_stand_and_keep_old_jobs(web, session, installation):
     api=agent(web,session,"api-agent")
     worker=agent(web,session,"web-agent")
     assert claim(api) is None
-    assert browser_claim().json()["id"]==profile_job.id
+    write_info(installation)
+    picked = browser_claim().json()
+    assert picked["id"] == profile_job.id
+    assert picked["spec"]["product"]["commits"] == {"app": "abc1234"}
     assert client.post("/api/projects/ACME/stands/dev/stop",json={"confirm":True}).status_code==409
     card=dev_stand(client)
     assert card["busy"] and card["environments"]==["dev","browser"] and card["runs"][0]["env"]=="browser"
