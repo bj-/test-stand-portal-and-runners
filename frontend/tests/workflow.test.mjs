@@ -9,7 +9,7 @@ import { build } from "esbuild";
 
 const bundle = await build({
   stdin: {
-    contents: 'export * from "./pagination"; export * from "./stand-power"; export * from "./stand-energy";',
+    contents: 'export * from "./pagination"; export * from "./stand-power"; export * from "./stand-energy"; export { StandContents } from "./stands";',
     resolveDir: fileURLToPath(new URL("../src/", import.meta.url)),
   },
   bundle: true, write: false, format: "esm", platform: "node", jsx: "automatic", loader: { ".css": "empty" },
@@ -17,10 +17,34 @@ const bundle = await build({
     builder.onResolve({ filter: /^[^./]/ }, ({ path }) => isAbsolute(path) ? undefined : ({ path: import.meta.resolve(path), external: true }));
   } }],
 });
-const { PageLinks, StandState, standHealth, standStatus, StandEnergy } = await import(
+const { PageLinks, StandState, standHealth, standStatus, StandEnergy, StandContents } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
 );
 const render = (component, props) => renderToStaticMarkup(createElement(MemoryRouter, null, createElement(component, props)));
+
+test("Выделяется недоступный модуль, а результат набора остается в истории окружения", () => {
+  const stand = {
+    source: "yaml", name: "dev", jobs: [], actions: [], links: [], params: [], environments: ["Web"],
+    health: { state: "limited", reasons: ["orders: HTTP 503"], checks: [
+      { component: "orders", name: "API", ok: false },
+      { component: "orders", name: "container", ok: true },
+      { component: "users", name: "API", ok: true },
+    ] },
+    runs: [{ id: "run-1", env: "Web", suite: "regression", passed: 2, tests: 4, errors: 1, failed: 1, gate_failed: true }],
+  };
+  const content = () => render(StandContents, { stand, project: "ACME", me: { is_guest: true, permissions: [] } });
+  const html = content();
+  assert.match(html, /probe-failed"><strong>orders/);
+  assert.match(html, /users<\/strong> отвечает/);
+  assert.doesNotMatch(html, /Стенд не готов к работе/);
+  const line = html.split('class="run-line"')[1].split("</li>")[0];
+  assert.match(line, /Остановлен на стартовой проверке/);
+  assert.match(line, /Прошло 2 из 4 · Не прошли 1 · Ошибки 1/);
+  assert.match(line, /href="\/runs\/run-1"/);
+  assert.doesNotMatch(line, /critical|warning|good/);
+  stand.state = "stopped";
+  assert.doesNotMatch(content(), /module-probes/);
+});
 const pages = (page, total) => render(PageLinks, { page, total, size: 50, label: "Прогоны", pageUrl: n => "/runs?q=web&page=" + n });
 
 test("Переходы по номерам, крайние страницы и фильтр", () => {

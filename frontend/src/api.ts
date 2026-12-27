@@ -161,7 +161,7 @@ export type StandInfo = {
   components?: StandComponent[];
   migrations?: { applied?: number; last?: string | null; in_build?: number };
 };
-export type StandCheck = { name: string; ok: boolean; detail: string };
+export type StandCheck = { name: string; ok: boolean; detail: string; component?: string | null };
 export type StandRun = {
   id: string;
   env: string;

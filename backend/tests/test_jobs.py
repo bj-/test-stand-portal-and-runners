@@ -586,18 +586,24 @@ def test_failed_check_marks_stand_broken(web, session, installation):
     assert "API отвечает: connection refused" in stand["health"]["reasons"]
 
 
-def test_smoke_after_deploy_decides_health(web, session, installation):
+def test_run_verdict_cannot_override_stand_checks(web, session, installation):
     write_info(installation)
     tester = user(web, session, "ann", "tester")
     add_run(session, "ACME-20261105-090000-smoke", datetime(2026, 11, 5, 9, 0), failed=4)  # до развёртывания - не в счёт
-    assert dev_stand(tester)["health"]["state"] == "unknown"
+    assert dev_stand(tester)["health"]["state"] == "ok"
     add_run(session, "ACME-20261105-100500-smoke", datetime(2026, 11, 5, 10, 5), passed=4)
     assert dev_stand(tester)["health"]["state"] == "ok"
     add_run(session, "ACME-20261105-110000-full", datetime(2026, 11, 5, 11, 0), suite="full", kind="full",
             passed=0, gate_failed=True)
     stand = dev_stand(tester)
-    assert stand["health"]["state"] == "broken"
+    assert stand["health"]["state"] == "ok"
+    assert stand["runs"][0]["gate_failed"]
     assert stand["runs"][0]["id"] == "ACME-20261105-110000-full"
+    add_run(session, "ACME-20261105-120000-smoke", datetime(2026, 11, 5, 12, 0), failed=4)
+    assert dev_stand(tester)["health"]["state"] == "ok"
+    write_info(installation, checks_ok=False)
+    add_run(session, "ACME-20261105-130000-smoke", datetime(2026, 11, 5, 13, 0), passed=4)
+    assert dev_stand(tester)["health"]["state"] == "broken"
 
 
 def test_known_problem_marks_stand_broken(web, session, installation):

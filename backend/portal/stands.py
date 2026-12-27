@@ -112,6 +112,7 @@ class Check(BaseModel):
     name: str
     ok: bool
     detail: str = ""
+    component: str | None = None
 
 
 class Health(BaseModel):
@@ -304,12 +305,30 @@ def product_on(stand: StandConfig | None) -> dict | None:
     }
 
 
-def _naive(value: str | None) -> datetime | None:
-    """Время стенда - местное с поясом; время прогонов в индексе - местное без пояса."""
+def _current_checks(info: dict) -> bool:
+    """Обе отметки приходят из файла стенда. При разных поясах сравниваем моменты времени."""
+    if not info.get("deployed"):
+        return True
     try:
-        return datetime.fromisoformat(value).replace(tzinfo=None) if value else None
-    except ValueError:
-        return None
+        return datetime.fromisoformat(info["checked"]) >= datetime.fromisoformat(info["deployed"])
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _legacy_components(checks: list[Check], info: dict) -> None:
+    """Старые файлы состояния называют пробы «компонент: проверка»."""
+    names = {c["name"] for c in info.get("components") or []
+             if isinstance(c, dict) and isinstance(c.get("name"), str) and c["name"]}
+    for check in checks:
+        name, sep, _ = check.name.partition(": ")
+        if not check.component and sep and name in names:
+            check.component = name
+    # Работающий контейнер сам по себе не доказывает доступность API.
+    probed = {c.component for c in checks if c.component}
+    for check in checks:
+        prefix, _, name = check.name.partition(" ")
+        if not check.component and prefix in ("контейнер", "container") and name in probed:
+            check.component = name
 
 
 def _runs(session: Session, project: str, stand: StandConfig) -> list[Run]:
@@ -322,8 +341,8 @@ def _runs(session: Session, project: str, stand: StandConfig) -> list[Run]:
     return latest
 
 
-def _health(stand: StandConfig, info: dict | None, runs: list[Run]) -> Health:
-    """Состояние развёрнутой сборки, проверки и последние прогоны на стенде."""
+def _health(stand: StandConfig, info: dict | None) -> Health:
+    """Доступность определяют проверки стенда. Прогоны имеют собственные результаты."""
     reasons: list[str] = []
     verification: list[str] = []
     managed = stand.source == "database"
@@ -337,26 +356,37 @@ def _health(stand: StandConfig, info: dict | None, runs: list[Run]) -> Health:
         reasons.append("известная проблема")
     if failed and (not verification or liveness == "success"):
         reasons.append("последняя сборка завершилась ошибкой или была отменена")
-    checks = [Check(**c) for c in (info or {}).get("health") or [] if isinstance(c, dict) and "name" in c]
-    reasons += [f"{c.name}: {c.detail}" for c in checks if not c.ok and not (managed and c.name == "smoke")]
-    deployed = _naive((info or {}).get("deployed"))
-    fresh = [run for run in runs if not deployed or (run.started and run.started >= deployed)]
-    for run in fresh:
-        if run.gate_failed:
-            reasons.append(f"{run.stand_name}: прогон {run.id} не прошёл gate (смоук в начале прогона)")
-        elif run.kind == "smoke" and (run.failed or run.errors):
-            reasons.append(f"{run.stand_name}: смоук {run.id} - упало {run.failed + run.errors} из {run.tests}")
+    info = info or {}
+    checks = [Check(**c) for c in info.get("health") or [] if isinstance(c, dict) and "name" in c]
+    if not managed:
+        if not _current_checks(info):
+            checks = []
+        _legacy_components(checks, info)
+    modules = {c.component for c in checks if c.component}
+    failed_modules = {c.component for c in checks if c.component and not c.ok}
+    partial = not managed and bool(failed_modules and modules - failed_modules)
+    for check in checks:
+        if check.ok or (managed and check.name == "smoke"):
+            continue
+        label = check.name
+        if check.component and check.component not in label:
+            label = f"{check.component}: {label}"
+        message = f"{label}: {check.detail}" if check.detail else label
+        if partial and check.component:
+            verification.append(message)
+        else:
+            reasons.append(message)
     if failed or reasons:
         state = "broken"
-    elif managed and stand.state == "limited":
+    elif (managed and stand.state == "limited") or partial:
         state = "limited"
     elif managed and stand.state != "ready":
         state = "unknown"
-    elif checks and (fresh or (managed and stand.build_info)):
+    elif checks and (not managed or stand.build_info):
         state = "ok"
     else:
-        state = "unknown"  # нет проверки или нет прогона после развёртывания
-    return Health(state=state, reasons=verification + reasons, checks=checks, checked=(info or {}).get("checked"))
+        state = "unknown"
+    return Health(state=state, reasons=verification + reasons, checks=checks, checked=info.get("checked"))
 
 
 @router.get("/projects/{code}/stands", response_model=list[StandOut])
@@ -394,7 +424,7 @@ def stands(code: str, principal: Principal = Depends(require_read(*READERS)), se
         energy = describe(session, project, stand, state, power_job, principal, legacy_blocked)
         auto_run = energy and (energy["phase"] == "waking" or
                                energy["phase"] in ("asleep", "sleeping") and energy["wake_run"])
-        health = _health(stand, info, runs)
+        health = _health(stand, info)
         if energy and energy["phase"] in ("asleep", "sleeping", "waking"):
             health = health.model_copy(update={"state": "unknown", "checks": [], "reasons": []})
         if not managed and stand.power_state_file and state is None:

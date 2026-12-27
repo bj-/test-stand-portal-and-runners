@@ -159,10 +159,14 @@ function LegacyStandDetail({ me, project, name }: { me: Me; project: string; nam
   </>;
 }
 
-function StandContents({ project, stand, me, refresh, detailsPage = false }: { refresh: () => void; project: string; stand: Stand; me: Me; detailsPage?: boolean }) {
+export function StandContents({ project, stand, me, refresh, detailsPage = false }: { refresh: () => void; project: string; stand: Stand; me: Me; detailsPage?: boolean }) {
   const health = standHealth(stand);
   const limited = health === "limited";
   const broken = health === "broken";
+  const modules = new Map<string, boolean>();
+  for (const check of stand.health.checks) {
+    if (check.component) modules.set(check.component, check.ok && modules.get(check.component) !== false);
+  }
   const reasons = stand.health.reasons.filter((reason) => reason !== "известная проблема");
   const managed = stand.source === "database";
   const standUrl = `/stands/${encodeURIComponent(project)}/${encodeURIComponent(stand.name)}${managed ? "" : "/status"}`;
@@ -176,6 +180,17 @@ function StandContents({ project, stand, me, refresh, detailsPage = false }: { r
         </p>
 
         {stand.energy && <StandEnergy project={project} stand={stand} energy={stand.energy} refresh={refresh} />}
+        {health !== "inactive" && health !== "unknown" && modules.size > 0 && (
+          <Block title="Доступность модулей">
+            <ul className="module-probes">
+              {[...modules].map(([name, ok]) => (
+                <li key={name} className={ok ? "" : "probe-failed"}>
+                  <strong>{name}</strong> {ok ? "отвечает" : "не прошел проверку доступности"}
+                </li>
+              ))}
+            </ul>
+          </Block>
+        )}
         {(limited || broken) && (
           <div className={`alert ${limited ? "stand-health-limited" : ""}`}>
             {broken && <strong>Стенд не готов к работе</strong>}
@@ -186,7 +201,7 @@ function StandContents({ project, stand, me, refresh, detailsPage = false }: { r
           </div>
         )}
         {health === "unknown" && !stand.energy && (
-          <p className="sub">Нет проверки или прогона после последнего развёртывания.</p>
+          <p className="sub">Доступность текущей сборки пока не подтверждена.</p>
         )}
 
         {stand.description && <Markdown>{stand.description}</Markdown>}
@@ -217,10 +232,10 @@ function StandContents({ project, stand, me, refresh, detailsPage = false }: { r
         {stand.info ? <BuildInfo info={stand.info} /> : detailsPage && <p className="sub">Нет сохраненных сведений о последней сборке.</p>}
 
         <Block title="Окружения тестов и последние прогоны">
-          <ul className="plain">
+          <ul className="plain environment-runs">
             {stand.environments.map((env) => (
               <li key={env}>
-                <code>{env}</code>
+                <span>{env}</span>
                 <RunLine run={stand.runs.find((r) => r.env === env)} />
               </li>
             ))}
@@ -339,16 +354,17 @@ function BuildInfo({ info }: { info: StandInfo }) {
 }
 
 function RunLine({ run }: { run: StandRun | undefined }) {
-  if (!run) return <span className="sub"> - прогонов не было</span>;
-  const bad = run.gate_failed || run.failed + run.errors > 0;
-  const tone = run.gate_failed ? "critical" : bad ? "warning" : "good";
+  if (!run) return <span className="sub">Прогонов не было</span>;
   return (
     <span className="run-line">
-      {" "}
-      <span className={`tag ${tone}`}>
-        {run.gate_failed ? "✕ gate не пройден" : `${run.passed} из ${run.tests}`}
-      </span>{" "}
-      <Link to={`/runs/${run.id}`}>{run.suite}</Link> <span className="sub">{formatDate(run.started)}</span>
+      <Link to={`/runs/${run.id}`}>{run.suite}</Link>
+      <span className="sub">{formatDate(run.started)}</span>
+      <span>
+        {run.gate_failed && "Остановлен на стартовой проверке · "}
+        Прошло {run.passed} из {run.tests}
+        {run.failed > 0 && ` · Не прошли ${run.failed}`}
+        {run.errors > 0 && ` · Ошибки ${run.errors}`}
+      </span>
     </span>
   );
 }
