@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import type { Nodes } from "mdast";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -61,10 +62,23 @@ function portalUrl(url: string) {
   return defaultUrlTransform(url);
 }
 
+// Переносы в таблицах GitLab. Код, экранированный текст и произвольный HTML не интерпретируем.
+function tableBreaks() {
+  return function walk(node: Nodes): void {
+    if (node.type === "tableCell") {
+      node.children = node.children.map(child =>
+        child.type === "html" && /^<br\s*\/?>$/i.test(child.value) ? { type: "break" } : child
+      );
+    } else if ("children" in node) {
+      node.children.forEach(walk);
+    }
+  };
+}
+
 export function Markdown({ children, resolveUrl }: { children: string; resolveUrl?: (url: string) => string | undefined }) {
   return (
     <div className="markdown">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={(url) => portalUrl(resolveUrl?.(url) ?? url)}>
+      <ReactMarkdown remarkPlugins={[remarkGfm, tableBreaks]} urlTransform={(url) => portalUrl(resolveUrl?.(url) ?? url)}>
         {children}
       </ReactMarkdown>
     </div>

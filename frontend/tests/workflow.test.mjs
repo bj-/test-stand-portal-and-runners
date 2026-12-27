@@ -9,7 +9,7 @@ import { build } from "esbuild";
 
 const bundle = await build({
   stdin: {
-    contents: 'export * from "./pagination"; export * from "./stand-power"; export * from "./stand-energy"; export { StandContents } from "./stands";',
+    contents: 'export * from "./pagination"; export * from "./stand-power"; export * from "./stand-energy"; export { StandContents } from "./stands"; export { Markdown } from "./common";',
     resolveDir: fileURLToPath(new URL("../src/", import.meta.url)),
   },
   bundle: true, write: false, format: "esm", platform: "node", jsx: "automatic", loader: { ".css": "empty" },
@@ -17,10 +17,34 @@ const bundle = await build({
     builder.onResolve({ filter: /^[^./]/ }, ({ path }) => isAbsolute(path) ? undefined : ({ path: import.meta.resolve(path), external: true }));
   } }],
 });
-const { PageLinks, StandState, standHealth, standStatus, StandEnergy, StandContents } = await import(
+const { PageLinks, StandState, standHealth, standStatus, StandEnergy, StandContents, Markdown } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
 );
 const render = (component, props) => renderToStaticMarkup(createElement(MemoryRouter, null, createElement(component, props)));
+
+test("Значение в одной ячейке сохраняет ссылку, выделение и переносы GitLab", () => {
+  const html = render(Markdown, { children: [
+    "| Поле | Значение |", "|---|---|",
+    "| Интерфейс | [Приложение](/app)<br>Логин: `demo`<br/>Пароль: `пример`<br />Роль: admin |",
+    "| Окно | **Размер не важен.**<BR>В браузере 1366 × 768<br>В тесте 844 × 390 |",
+  ].join("\n") });
+  assert.equal(html.match(/<tr>/g)?.length, 3);
+  assert.equal(html.match(/<td>/g)?.length, 4);
+  assert.equal(html.match(/<br\s*\/?>/g)?.length, 5);
+  assert.match(html, /<a href="\/app">Приложение<\/a><br/);
+  assert.match(html, /<code>demo<\/code><br/);
+  assert.match(html, /<strong>Размер не важен\.<\/strong><br/);
+});
+
+test("Вне ячейки, внутри кода, с атрибутами и в примерах HTML остается текстом", () => {
+  const html = render(Markdown, { children: [
+    "Текст<br>вне таблицы", "", "| Поле | Значение |", "|---|---|",
+    "| Пример | `<br>` &lt;br&gt; <br class=\"other\"> <em>текст</em> |",
+  ].join("\n") });
+  assert.doesNotMatch(html, /<br\b|<em>/);
+  assert.match(html, /<code>&lt;br&gt;<\/code>/);
+  assert.equal(html.match(/&lt;br&gt;/g)?.length, 3);
+});
 
 test("Выделяется недоступный модуль, а результат набора остается в истории окружения", () => {
   const stand = {
