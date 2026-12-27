@@ -9,7 +9,7 @@ import { build } from "esbuild";
 
 const bundle = await build({
   stdin: {
-    contents: 'export * from "./pagination"; export * from "./stand-power"; export * from "./stand-energy"; export { StandContents } from "./stands"; export { Markdown } from "./common";',
+    contents: 'export * from "./pagination"; export * from "./stand-power"; export * from "./stand-energy"; export { StandContents } from "./stands"; export { SuiteTree } from "./suite-tree"; export { Markdown } from "./common";',
     resolveDir: fileURLToPath(new URL("../src/", import.meta.url)),
   },
   bundle: true, write: false, format: "esm", platform: "node", jsx: "automatic", loader: { ".css": "empty" },
@@ -17,7 +17,7 @@ const bundle = await build({
     builder.onResolve({ filter: /^[^./]/ }, ({ path }) => isAbsolute(path) ? undefined : ({ path: import.meta.resolve(path), external: true }));
   } }],
 });
-const { PageLinks, StandState, standHealth, standStatus, StandEnergy, StandContents, Markdown } = await import(
+const { PageLinks, StandState, standHealth, standStatus, StandEnergy, StandContents, Markdown, SuiteTree } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
 );
 const render = (component, props) => renderToStaticMarkup(createElement(MemoryRouter, null, createElement(component, props)));
@@ -122,4 +122,16 @@ test("Энергосбережение отделяет режим и состо
   assert.match(admin, /Шлюз не отвечает/);
   assert.match(admin, /Сохранить настройки/);
   assert.match(admin, /Разовые действия/);
+});
+
+test("Группы наборов и счетчики отражают выбор без потери обычных наборов", () => {
+  const html = render(SuiteTree, {
+    suites: [{path:"a",title:"Письмо"},{path:"b",title:"Сессия"},{path:"c",title:"Прочее"}],
+    groups:{a:"Шаблоны",b:"Профиль"}, selected:["b"], toggleSuite:()=>{}
+  });
+  assert.match(html, /Профиль .*1\/1/);
+  assert.match(html, /Шаблоны .*0\/1/);
+  assert.match(html, /Другие наборы/);
+  assert.match(html, /Найдено 3 из 3/);
+  assert.match(html, /Только выбранные/);
 });

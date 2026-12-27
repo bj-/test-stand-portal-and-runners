@@ -1,4 +1,5 @@
 """Очередь задач (ADR 0002, п. 2-3). Портал только ведёт задачи, исполняют агенты: сами забирают работу по HTTP."""
+import json
 import logging
 import re
 import subprocess
@@ -23,7 +24,7 @@ from .stand_contract import DATA_CAPABILITY, INPUTS_CAPABILITY, LIVENESS_CAPABIL
 from .stand_power_state import (LEGACY_POWER_CAPABILITY, PAUSE_ACTIONS, PAUSE_CAPABILITY, POWER_ACTIONS,
                                 POWER_CAPABILITY, POWER_FROM, POWER_UPGRADE_REQUIRED, latest_power_job, legacy_state)
 from .stands import _project, deleting_stands, ensure_project, lock_key, locks, product_on, require_executor
-from .test_catalog import suite_metadata, test_catalog
+from .test_catalog import Repository, suite_metadata, test_catalog
 
 router = APIRouter(prefix="/api")
 
@@ -77,6 +78,7 @@ class RunStandOut(BaseModel):
 
 
 class CatalogOut(BaseModel):
+    suite_groups: dict[str, str] = {}
     suites: list[SuiteOut]
     environments: list[str]
     legacy_environments: list[str]
@@ -225,27 +227,99 @@ class FinishIn(BaseModel):
     message: str | None = None
 
 
-def _catalog(project: ProjectConfig, deleting: set[str] | None = None) -> CatalogOut:
+def _picker_index(text):
+    """В манифесте хранятся пути, а не параметры запуска или права."""
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("Нужен объект")
+    for section in ("groups", "bugs"):
+        items = data.get(section, {})
+        if not isinstance(items, dict):
+            raise ValueError("Нужен словарь")
+        for key, paths in items.items():
+            if (not key.strip() or not isinstance(paths, list) or
+                    any(not isinstance(p, str) or not p.startswith("suites/") or not p.endswith(".yaml")
+                        or ".." in p.split("/") or "\\" in p for p in paths)):
+                raise ValueError("Недопустимый путь набора")
+            if section == "bugs" and not BUG_KEY.fullmatch(key):
+                raise ValueError("Недопустимый ID бага")
+    return data.get("groups", {}), data.get("bugs", {})
+
+
+BUG_KEY = re.compile(r"[A-Z][A-Z0-9_.-]{0,64}-[0-9]{1,12}")
+PICKER_INDEX = "suites/portal.json"
+
+
+def _suite_out(path, data):
+    display = data.get("portal")
+    hidden_from_picker = display is False
+    display = display if isinstance(display, dict) else {}
+    title, order = display.get("title"), display.get("order")
+    return SuiteOut(
+        path=path,
+        description=data.get("description") or "",
+        destructive=data.get("only") == "destructive",
+        title=title.strip() if isinstance(title, str) and title.strip() else None,
+        order=order if type(order) is int and order >= 0 else None,
+        hidden_from_picker=hidden_from_picker,
+    )
+
+
+@router.get("/projects/{code}/catalog/bug-suites", dependencies=[people])
+def bug_suites(code: str, bug: str, ref: str = "main", session: Session = Depends(get_session)):
+    project = _project(session, code)
+    key = bug.strip().upper()
+    number = bool(re.fullmatch(r"[0-9]{1,12}", key))
+    if not number and not BUG_KEY.fullmatch(key):
+        raise HTTPException(422, "Укажите полный ID бага или его номер")
+    if not SAFE_REF.fullmatch(ref) or ".." in ref or not project.tests:
+        raise HTTPException(422, "Недоступная ветка тестов")
+    try:
+        repo = Repository(project.tests, ref)
+        bugs = _picker_index(repo.read(PICKER_INDEX))[1] if PICKER_INDEX in repo.files else {}
+        matches = [k for k in bugs if (int(k.rsplit("-", 1)[1]) == int(key) if number else key == k)]
+        if len(matches) > 1:
+            raise HTTPException(409, "Такой номер есть у нескольких багов. Укажите полный ID")
+        found = matches[0] if matches else None
+        paths = list(dict.fromkeys(bugs.get(found, [])))
+        result = []
+        for path in paths:
+            entry = repo.yaml(path)
+            if not isinstance(entry, dict):
+                raise ValueError("Нужен объект")
+            suite = _suite_out(path, entry)
+            if not suite.hidden_from_picker:
+                result.append(suite)
+        return {"bug": found, "commit": repo.commit, "suites": result}
+    except (ValueError, OSError, yaml.YAMLError, subprocess.SubprocessError) as error:
+        raise HTTPException(422, "Не удалось прочитать наборы для бага в этой ветке") from error
+
+
+def _catalog(project: ProjectConfig, deleting: set[str] | None = None, *, picker=False) -> CatalogOut:
     suites = []
+    groups = {}
+    excluded = set()
     if project.tests:
         root = project.tests / "suites"
+        index = project.tests / PICKER_INDEX
+        if picker and index.is_file() and index.resolve().is_relative_to(project.tests.resolve()):
+            try:
+                groups, bugs = _picker_index(index.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as error:
+                raise HTTPException(422, "Проверьте формат suites/portal.json") from error
+            excluded = {path for paths in bugs.values() for path in paths}
         for file in sorted(root.rglob("*.yaml")):
-            data = yaml.safe_load(file.read_text(encoding="utf-8")) or {}
-            display = data.get("portal")
-            hidden_from_picker = display is False
-            display = display if isinstance(display, dict) else {}
-            title, order = display.get("title"), display.get("order")
-            suites.append(SuiteOut(
-                path=file.relative_to(project.tests).as_posix(),
-                description=data.get("description") or "",
-                destructive=data.get("only") == "destructive",
-                title=title.strip() if isinstance(title, str) and title.strip() else None,
-                order=order if type(order) is int and order >= 0 else None,
-                hidden_from_picker=hidden_from_picker,
-            ))
+            path = file.relative_to(project.tests).as_posix()
+            if path in excluded:
+                continue
+            suite = _suite_out(path, yaml.safe_load(file.read_text(encoding="utf-8")) or {})
+            if not picker or not suite.hidden_from_picker:
+                suites.append(suite)
+    visible = {s.path for s in suites}
+    mapping = {path: name for name, paths in groups.items() for path in paths if path in visible}
     managed_envs = {env for stand in project.stands if stand.source == "database" for env in stand.environments}
     return CatalogOut(
-        suites=suites, environments=project.environments,
+        suites=suites, suite_groups=mapping, environments=project.environments,
         legacy_environments=[env for env in project.environments if env not in managed_envs],
         legacy_stands={stand.name: envs for stand in project.stands if (envs := project.legacy_run_environments(stand))},
         run_stands=[
@@ -275,8 +349,8 @@ def _log_text(session: Session, job_id: int) -> str:
 
 
 @router.get("/projects/{code}/catalog", response_model=CatalogOut, dependencies=[people])
-def catalog(code: str, session: Session = Depends(get_session)):
-    return _catalog(_project(session, code), deleting_stands(session, code))
+def catalog(code: str, session: Session = Depends(get_session), picker: bool = False):
+    return _catalog(_project(session, code), deleting_stands(session, code), picker=picker)
 
 
 @router.get("/projects/{code}/catalog/branches", response_model=list[str], dependencies=[people])

@@ -1,4 +1,5 @@
 import asyncio
+import re
 from collections import Counter, defaultdict
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -375,6 +376,31 @@ def bug_detail(bug_id: str, session: Session = Depends(get_session)):
             # Архивный проект может больше не входить в конфигурацию установки.
             result.has_allure = None
     return result
+
+
+@api.get("/bugs/{bug_id}/screens/{name}", response_class=FileResponse)
+def bug_screen(bug_id: str, name: str, session: Session = Depends(get_session)):
+    """Показываем только PNG, на которые явно ссылается открытая карточка."""
+    missing = HTTPException(404, "снимок не найден")
+    bug = session.get(Bug, bug_id)
+    if (not bug or bug.restricted or not re.fullmatch(r"BUG-[A-Z0-9_-]+-[0-9]+", bug_id)
+            or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}\.png", name)
+            or f"/api/bugs/{bug_id}/screens/{name})" not in bug.body):
+        raise missing
+    results = stands._project(session, bug.project).results
+    if not results:
+        raise missing
+    root = results.resolve()
+    folder = root / "bugs" / "attachments" / bug_id / "screens"
+    file = folder / name
+    if file.resolve() != file or not file.is_file() or file.stat().st_size > 8 * 1024 * 1024:
+        raise missing
+    with file.open("rb") as source:
+        if source.read(8) != b"\x89PNG\r\n\x1a\n":
+            raise missing
+    return FileResponse(file, media_type="image/png", headers={
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
+    })
 
 
 @api.get("/stats", response_model=Stats)

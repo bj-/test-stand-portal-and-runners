@@ -1,7 +1,7 @@
 import { PageLinks } from "./pagination";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { projectOwner, getJson, permits, sendJson, type Catalog, type TestCatalog, type Job, type JobDetail, type JobBatch, type JobListItem, type JobProjectFilter, type JobStandFilter, type Me, type Project } from "./api";
+import { projectOwner, getJson, permits, sendJson, type Catalog, type BugSuites, type TestCatalog, type Job, type JobDetail, type JobBatch, type JobListItem, type JobProjectFilter, type JobStandFilter, type Me, type Project } from "./api";
 import { Loaded, formatDate, useLoad } from "./common";
 import { ConfirmDialog } from "./confirm";
 import { TestTree } from "./test-tree";
@@ -91,7 +91,7 @@ export function StartPage({ canDestroy }: { canDestroy: boolean }) {
     setForm({...form,ref:"",destructive:false});
   }
   // useLoad сохраняет предыдущие данные до запуска эффекта: проверяем их проект.
-  const catalogLoad = useLoad(async () => ({ code, data: code ? await getJson<Catalog>(`/api/projects/${encodeURIComponent(code)}/catalog`) : null }), [code]);
+  const catalogLoad = useLoad(async () => ({ code, data: code ? await getJson<Catalog>(`/api/projects/${encodeURIComponent(code)}/catalog?picker=true`) : null }), [code]);
   const catalog = { ...catalogLoad, data: catalogLoad.data?.code === code ? catalogLoad.data : null };
   const data = catalog.data?.data;
   // В истории задач есть ID стенда, тип назначения определяет актуальный каталог.
@@ -150,13 +150,46 @@ export function StartPage({ canDestroy }: { canDestroy: boolean }) {
   const [filterDraft, setFilterDraft] = useState("");
   const [selected, setSelected] = useState<Record<string, string[]>>({});
   const [search, setSearch] = useState("");
+  const linkedBug = code === requestedProject ? (params.get("bug") || "").trim() : "";
+  const [byBug, setByBug] = useState(!!linkedBug);
+  const [bug, setBug] = useState(linkedBug);
+  const [lookup, setLookup] = useState<{key: string; result?: BugSuites; error?: string}>({key:""});
+  const bugKey = JSON.stringify([code, form.ref, byBug, bug.trim()]);
+  const match = lookup.key === bugKey ? lookup : undefined;
+  const availableSuites = byBug ? match?.result?.suites : data?.suites;
+  const bugReady = !!form.ref && !!currentBranches?.includes(form.ref) && !!bug.trim();
+  function resetSelection() {
+    setSuites([]); setSelected({}); setSearch(""); setFilterDraft(""); setMode("all");
+    setForm(prev => ({...prev, destructive:false, tags:"", groups:""}));
+    setError(null);
+  }
   useEffect(() => {
-    if (!data) return;
+    setByBug(!!linkedBug); setBug(linkedBug); resetSelection();
+  }, [code, linkedBug]);
+  useEffect(() => {
+    if (!byBug || !bugReady) return;
+    let live = true;
+    const timer = window.setTimeout(() => {
+      const search = new URLSearchParams({bug:bug.trim(),ref:form.ref});
+      getJson<BugSuites>(`/api/projects/${encodeURIComponent(code)}/catalog/bug-suites?${search}`)
+        .then(result => {
+          if (!live) return;
+          const allowed = result.suites.filter(s => !s.hidden_from_picker && (canDestroy || !s.destructive));
+          setLookup({ key:bugKey, result:{...result,suites:allowed} });
+          // Только однозначный безопасный вариант. Запуск всегда отдельным действием.
+          setSuites(allowed.length === 1 && !allowed[0].destructive ? [allowed[0].path] : []);
+        })
+        .catch((e: Error) => { if (live) setLookup({key:bugKey,error:e.message}); });
+    }, 300);
+    return () => { live=false; window.clearTimeout(timer); };
+  }, [bugKey, bugReady, canDestroy]);
+  useEffect(() => {
+    if (!data || byBug) return;
     const available = new Set(data.suites.filter((suite) => !suite.hidden_from_picker && (canDestroy || !suite.destructive)).map((suite) => suite.path));
     setSuites((previous) => previous.every((path) => available.has(path)) ? previous : previous.filter((path) => available.has(path)));
     setSelected((previous) => Object.keys(previous).every((path) => available.has(path)) ? previous
       : Object.fromEntries(Object.entries(previous).filter(([path]) => available.has(path))));
-  }, [data, canDestroy]);
+  }, [data, canDestroy, byBug]);
   useEffect(() => {
     setSuites([]);
     setSelected({});
@@ -180,8 +213,8 @@ export function StartPage({ canDestroy }: { canDestroy: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const navigate = useNavigate();
-  const destructive = suites.some((name) => data?.suites.find((s) => s.path === name)?.destructive || currentCatalog?.[name]?.destructive);
-  const blocked = !validTarget || !suites.length || suites.length > 20 || suites.some((path) => !data?.suites.some((suite) => suite.path === path && !suite.hidden_from_picker)) || !currentBranches?.includes(form.ref) || submitting ||
+  const destructive = suites.some((name) => availableSuites?.find((s) => s.path === name)?.destructive || currentCatalog?.[name]?.destructive);
+  const blocked = !validTarget || !suites.length || suites.length > 20 || suites.some((path) => !availableSuites?.some((suite) => suite.path === path && !suite.hidden_from_picker)) || !currentBranches?.includes(form.ref) || submitting ||
     (destructive && (!canDestroy || !form.destructive)) ||
     (mode === "exact" && (!currentCatalog || !!catalogError || suites.some((name) => !selected[name]?.length || selected[name].length > 500)));
   const words = (value: string) => value.split(/[\s,]+/).filter(Boolean);
@@ -193,7 +226,7 @@ export function StartPage({ canDestroy }: { canDestroy: boolean }) {
     event.preventDefault();
     if (blocked) return;
     setError(null); setSubmitting(true);
-    const entries = suites.map((suite) => ({ suite, ...(mode === "exact" ? { test_ids: selected[suite], tests_commit: currentCatalog?.[suite]?.commit } : mode === "filter" ? { tests: filterDraft.split(/\r?\n/).map((x) => x.trim()).filter(Boolean) } : {}) }));
+    const entries = suites.map((suite) => ({ suite, ...(byBug && match?.result?.commit ? {tests_commit: match.result.commit} : {}), ...(mode === "exact" ? { test_ids: selected[suite], tests_commit: currentCatalog?.[suite]?.commit } : mode === "filter" ? { tests: filterDraft.split(/\r?\n/).map((x) => x.trim()).filter(Boolean) } : {}) }));
     const common = { project: owner?.code??code, ...(owner?.profiles?{profile:code}:{}), env: selectedBinding?.id ?? selectedEnv!, ...(selectedStand ? { stand_id: selectedStand.id } : {}), ref: form.ref, tags: words(form.tags), groups: words(form.groups), destructive: form.destructive };
     const request = entries.length === 1
       ? sendJson<Job>("/api/jobs", "POST", { ...common, ...entries[0] }).then((job) => navigate(`/jobs/${job.id}`))
@@ -214,11 +247,32 @@ export function StartPage({ canDestroy }: { canDestroy: boolean }) {
         </option>)}
       </select></label>}
     </div>}
-    <Loaded state={catalog}>{({ data }) => !data ? <p className="message">Проектов нет</p> : <form className="card form" onSubmit={submit}>
+    <Loaded state={catalog}>{({ data }) => !data ? <p className="message">Проектов нет</p> : <form className="card form run-form" onSubmit={submit}>
       <fieldset className="test-picker"><legend>Наборы (выбрано {suites.length} из 20)</legend>
         <p className="sub">Каждый набор запускается отдельной задачей с собственным отчётом. Общий тест в двух наборах выполнится дважды.</p>
-        <SuiteTree key={code} suites={data.suites.filter((s) => !s.hidden_from_picker && (canDestroy || !s.destructive))} selected={suites} toggleSuite={toggleSuite} />
-        {suites.length > 0 && <p className="sub">Выбрано: {suites.map((path) => data.suites.find((suite) => suite.path === path)?.title || path).join("; ")}</p>}
+        <div className="selection-actions" role="group" aria-label="Способ выбора набора">
+          <label className="check"><input type="radio" name="source" checked={!byBug} onChange={()=>{resetSelection();setByBug(false);}} /> Из каталога</label>
+          <label className="check"><input type="radio" name="source" checked={byBug} onChange={()=>{resetSelection();setByBug(true);setLookup({key:""});}} /> По ID бага</label>
+        </div>
+        {byBug ? <>
+          <label>ID или номер бага<input type="search" placeholder="BUG-BFF-0225 или 225" value={bug}
+            onKeyDown={e=>{if (e.key==="Enter") e.preventDefault();}}
+            onChange={e=>{resetSelection();setLookup({key:""});setBug(e.target.value);}} /></label>
+          <div role="status" className={match?.error ? "message error" : "sub"}>
+            {!bug.trim() ? "Введите полный ID или номер. Поиск выполняется в выбранной ветке тестов."
+              : !bugReady ? "Выберите ветку тестов." : match?.error || (!match?.result ? "Ищем наборы…" :
+              !availableSuites?.length ? "В этой ветке нет доступных наборов для указанного бага." :
+              <><Link to={`/bugs/${encodeURIComponent(match.result.bug!)}`}>{match.result.bug}</Link> · Ветка {form.ref} · Наборов {availableSuites.length}</>)}
+          </div>
+          {availableSuites?.map(s=><label key={s.path} className="check test-option">
+            <input type="checkbox" checked={suites.includes(s.path)} disabled={!suites.includes(s.path) && suites.length>=20}
+              onChange={e=>toggleSuite(s.path,e.target.checked)} />
+            <span><strong>{s.title || s.path}{s.destructive ? " · разрушающий" : ""}</strong>
+              <span className="sub suite-description">{s.description}</span><span className="sub suite-description">{s.path}</span>
+            </span>
+          </label>)}
+        </> : <SuiteTree key={code} groups={data.suite_groups} suites={data.suites.filter(s => !s.hidden_from_picker && (canDestroy || !s.destructive))} selected={suites} toggleSuite={toggleSuite} />}
+        {suites.length > 0 && <p className="sub">Выбрано: {suites.map((path) => availableSuites?.find((suite) => suite.path === path)?.title || path).join("; ")}</p>}
       </fieldset>
       <label>Окружение или стенд<select required value={validTarget ? targetValue : ""} onChange={(e) => setTarget({ key: targetKey, value: e.target.value })}>
         <option value="">Выберите окружение или сервис стенда</option>
@@ -229,7 +283,7 @@ export function StartPage({ canDestroy }: { canDestroy: boolean }) {
       </select></label>
       {target.key === targetKey && target.message && <p className="message">{target.message}</p>}
       {targetValue && !validTarget && <p className="message">Выбранное окружение или сервис больше недоступны. Сделайте выбор вручную.</p>}
-      <label>Ветка тестов<select required value={form.ref} disabled={!currentBranches?.length} onChange={(e) => { setForm({ ...form, ref: e.target.value }); setSelected({}); setSearch(""); }}><option value="">{branchesError ? "Ветки недоступны" : !currentBranches ? "Загрузка веток…" : !currentBranches.length ? "Ветки не найдены" : "Выберите ветку"}</option>{currentBranches?.map((branch) => <option key={branch} value={branch}>{branch}</option>)}</select></label>
+      <label>Ветка тестов<select required value={form.ref} disabled={!currentBranches?.length} onChange={(e) => { setForm({ ...form, ref: e.target.value }); setSelected({}); setSearch(""); if (byBug) {resetSelection();setLookup({key:""});} }}><option value="">{branchesError ? "Ветки недоступны" : !currentBranches ? "Загрузка веток…" : !currentBranches.length ? "Ветки не найдены" : "Выберите ветку"}</option>{currentBranches?.map((branch) => <option key={branch} value={branch}>{branch}</option>)}</select></label>
       {branchesError && <p className="message error">Не удалось загрузить ветки: {branchesError}</p>}
       <label>Метки, через пробел (необязательно)<input value={form.tags} onChange={(e) => setForm({ ...form, tags: e.target.value })} /></label>
       <label>Группы безопасности sg-..., через пробел (необязательно)<input value={form.groups} onChange={(e) => setForm({ ...form, groups: e.target.value })} /></label>

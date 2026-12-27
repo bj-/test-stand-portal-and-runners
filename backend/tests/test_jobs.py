@@ -1189,3 +1189,54 @@ def test_invalid_profile_cannot_replace_another_project(session, installation, c
     (installation/"projects.yaml").write_text(yaml.safe_dump(config))
     registry=load_registry(session)
     assert "ACME" in registry.errors and set(registry.projects)=={"MOB"}
+
+
+def test_picker_and_bug_lookup(web, session, installation):
+    index = installation / "tests" / "suites" / "portal.json"
+    client = user(web, session, "ann", "tester")
+    url = "/api/projects/ACME/catalog"
+    lookup = url + "/bug-suites"
+    assert client.get(lookup, params={"bug": "225"}).json()["suites"] == []
+    data = {"groups": {"Заказы": [SUITE, DANGEROUS]}, "bugs": {"BUG-ACME-0225": [DANGEROUS]}}
+    index.write_text(json.dumps(data))
+    catalog = client.get(url + "?picker=true").json()
+    assert catalog["suite_groups"] == {SUITE: "Заказы"}
+    assert [s["path"] for s in catalog["suites"]] == [SUITE]
+    assert len(client.get(url).json()["suites"]) == 2
+    for key in ("225", "0225", "bug-acme-0225"):
+        result = client.get(lookup, params={"bug": key}).json()
+        assert result["bug"] == "BUG-ACME-0225"
+        assert result["suites"][0]["path"] == DANGEROUS
+        assert result["suites"][0]["destructive"]
+    assert client.get(lookup, params={"bug": "22"}).json()["suites"] == []
+    assert client.get(lookup, params={"bug": "225", "ref": "../main"}).status_code == 422
+    data["bugs"]["OTHER-225"] = [SUITE]
+    index.write_text(json.dumps(data))
+    assert client.get(lookup, params={"bug": "225"}).status_code == 409
+    data["bugs"]["OTHER-225"] = ["suites/../secrets.yaml"]
+    index.write_text(json.dumps(data))
+    assert client.get(lookup, params={"bug": "OTHER-225"}).status_code == 422
+
+
+def test_only_linked_public_bug_screens(web, session, installation):
+    from portal.models import Bug
+    key = "BUG-ACME-0225"
+    base = f"/api/bugs/{key}/screens/"
+    folder = installation / "results" / "bugs" / "attachments" / key / "screens"
+    folder.mkdir(parents=True)
+    image = b"\x89PNG\r\n\x1a\n"
+    (folder / "step-02.png").write_bytes(image)
+    (folder / "extra.png").write_bytes(image)
+    (folder / "text.png").write_text("not png")
+    bug = Bug(id=key, number=225, project="ACME", title="Тест", source_hash="1",
+              body=f"[Вход]({base}step-02.png) [Текст]({base}text.png)")
+    session.add(bug)
+    session.commit()
+    client = user(web, session, "ann", "viewer")
+    result = client.get(base + "step-02.png")
+    assert result.content == image and result.headers["content-type"] == "image/png"
+    for name in ("extra.png", "text.png", "step-02.html"):
+        assert client.get(base + name).status_code == 404
+    bug.restricted = True
+    session.commit()
+    assert client.get(base + "step-02.png").status_code == 404

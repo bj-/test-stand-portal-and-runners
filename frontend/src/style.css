@@ -698,3 +698,17 @@ button.stand-power-start { color: var(--good-ink); }
 button.stand-power-start:hover { border-color: var(--good-ink); }
 .stand-power-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .stand-power-error { color: var(--critical-ink); font-size: 14px; max-width: 38em; }
+
+.form.run-form { max-width: 850px; }
+.suite-controls { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 32%); gap: 10px; }
+.suite-controls > label, .suite-controls input, .suite-controls select { min-width: 0; }
+.suite-sections { max-height: min(47vh, 440px); overflow: auto; border-block: 1px solid var(--line); }
+.suite-sections details + details { border-top: 1px solid var(--line); }
+.suite-sections summary { padding: 9px 6px; cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+.suite-sections summary:hover, .suite-sections summary:focus-visible { background: color-mix(in srgb, var(--primary) 10%, transparent); }
+.suite-sections .curated-suites { padding: 0 10px 10px 18px; }
+.run-form .sub { overflow-wrap: anywhere; }
+@media (max-width: 680px) {
+  .suite-controls { grid-template-columns: minmax(0, 1fr); }
+  .suite-sections .curated-suites { padding-inline: 4px; }
+}
