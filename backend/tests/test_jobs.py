@@ -1240,3 +1240,35 @@ def test_only_linked_public_bug_screens(web, session, installation):
     bug.restricted = True
     session.commit()
     assert client.get(base + "step-02.png").status_code == 404
+
+
+def test_bug_screen_from_separate_results_mirror(web, session, installation):
+    from portal.models import Bug
+    key = "BUG-ACME-0051"
+    base = f"/api/bugs/{key}/screens/"
+    mirror = installation / "separate-results" / "bugs"
+    folder = mirror / "attachments" / key / "screens"
+    folder.mkdir(parents=True)
+    image = b"\x89PNG\r\n\x1a\n"
+    (folder / "screen.png").write_bytes(image)
+    # Windows позволяет создать точку соединения каталогов без прав на символьную ссылку.
+    def link_dir(link, target):
+        import os
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(target), str(link))
+        else:
+            link.symlink_to(target, target_is_directory=True)
+
+    link_dir(installation / "results" / "bugs", mirror)
+    link_dir(mirror / "attachments" / "BUG-ACME-0052", folder.parent)
+    other = "BUG-ACME-0052"
+    alias = f"/api/bugs/{other}/screens/screen.png"
+    session.add(Bug(id=other, number=52, project="ACME", title="Ссылка", source_hash="2",
+                    body=f"[Экран]({alias})"))
+    session.add(Bug(id=key, number=51, project="ACME", title="Снимок", source_hash="1",
+                    body=f"[Экран]({base}screen.png)"))
+    session.commit()
+    client = user(web, session, "ann", "viewer")
+    assert client.get(base + "screen.png").content == image
+    assert client.get(alias).status_code == 404

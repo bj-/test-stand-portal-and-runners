@@ -390,8 +390,10 @@ def bug_screen(bug_id: str, name: str, session: Session = Depends(get_session)):
     results = stands._project(session, bug.project).results
     if not results:
         raise missing
-    root = results.resolve()
-    folder = root / "bugs" / "attachments" / bug_id / "screens"
+    # Как и при импорте карточек, каталог bugs может быть отдельным зеркалом.
+    # Вложенные ссылки в самом дереве вложений не разрешаем.
+    root = (results / "bugs").resolve()
+    folder = root / "attachments" / bug_id / "screens"
     file = folder / name
     if file.resolve() != file or not file.is_file() or file.stat().st_size > 8 * 1024 * 1024:
         raise missing
