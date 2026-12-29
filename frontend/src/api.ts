@@ -142,13 +142,16 @@ export function getStand(project: string, name: string): Promise<Stand | null> {
     .then((stands) => stands.find((stand) => stand.name === name) ?? null);
 }
 export type StandComponent = {
+  behind_count?: number | null
+  branch_tip?: string | null
+  revision_pinned?: boolean
   name: string;
   ref?: string;
   commit?: string;
   commit_date?: string | null;
   commit_url?: string | null;
   has_new_commits?: boolean | null;
-  revision_source?: "local" | "origin" | null;
+  revision_source?: "local" | "origin" | "remote" | null
   revision_checked_at?: string | null;
   version?: string;
   api_version?: string | null;

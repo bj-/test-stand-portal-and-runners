@@ -6,7 +6,7 @@ import { StandPower, StandState, standHealth, standStatus, POWER_ACTIONS } from 
 import { Loaded, Markdown, formatDate, useLoad } from "./common";
 import { ConfirmDialog, Modal, type Consequences } from "./confirm";
 import { TestDatasets } from "./test-data";
-import { CommitDate, CommitRef, NewCommits } from "./stand-revisions";
+import { BranchRef, CommitDate, CommitRef, RevisionStatus } from "./stand-revisions"
 import { ProjectFilter } from "./pages";
 import { standJobsUrl } from "./jobs";
 
@@ -307,7 +307,7 @@ function AccessRow({ title, value, secret }: { title: string; value: string; sec
   );
 }
 
-function BuildInfo({ info }: { info: StandInfo }) {
+export function BuildInfo({ info }: { info: StandInfo }) {
   const components = info.components ?? [];
   return (
     <Block title="Что на стенде">
@@ -330,14 +330,15 @@ function BuildInfo({ info }: { info: StandInfo }) {
         <div className="table-wrap">
           <table className="components">
             <thead>
-              <tr><th>Компонент</th><th>Ветка</th><th>Коммит</th><th>Дата коммита</th><th>Версия</th><th>API</th></tr>
+              <tr><th>Компонент</th><th>Ветка</th><th>Коммит</th><th>Состояние</th><th>Дата коммита</th><th>Версия</th><th>API</th></tr>
             </thead>
             <tbody>
               {components.map((c) => (
                 <tr key={c.name}>
                   <td>{c.name}</td>
-                  <td>{c.ref ?? "-"} <NewCommits revision={c} /></td>
+                  <td><BranchRef value={c.ref} /></td>
                   <td><CommitRef sha={c.commit} href={c.commit_url} subject={c.subject} /></td>
+                  <td><RevisionStatus revision={c} /></td>
                   <td className="nowrap"><CommitDate value={c.commit_date} /></td>
                   <td>{c.version || "-"}</td>
                   <td>{c.api_version || "-"}</td>

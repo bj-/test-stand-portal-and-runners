@@ -1,0 +1,10 @@
+.revision-branch { display: inline-block; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+.revision-fixed { display: inline-flex; flex-direction: column; gap: 2px; color: var(--ink-2); font-size: 12px; }
+.revision-status { display: inline-flex; align-items: center; gap: 6px; max-width: 12rem; padding: 4px 7px; border: 1px solid color-mix(in srgb, var(--revision-tone, var(--line)) 45%, var(--line)); border-radius: 6px; background: color-mix(in srgb, var(--revision-tone, var(--line)) 10%, var(--surface)); color: var(--revision-ink, var(--ink-2)); font-size: 12px; line-height: 1.3; white-space: nowrap; }
+.revision-status-current { --revision-tone: var(--good); --revision-ink: var(--good-ink); }
+.revision-status-behind { --revision-tone: var(--serious); --revision-ink: var(--serious-ink); }
+.revision-status-pinned { --revision-tone: var(--accent); --revision-ink: var(--ink); }
+.revision-status-icon { flex-shrink: 0; font-size: 14px; font-weight: 700; }
+.revision-status small { display: block; font-size: inherit; font-weight: 400; }
+.revision-status:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 600px) { .revision-branch { max-width: 10rem; } }

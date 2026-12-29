@@ -61,7 +61,7 @@ export type StandBuild = {
   template_key: string; template_version: string; profile: string | null;
   components: { id: string; repository: string; requested_ref: string; sha: string;
     commit_date?: string | null; commit_url?: string | null; has_new_commits?: boolean | null;
-    revision_source?: "local" | "origin" | null; revision_checked_at?: string | null }[];
+    revision_source?: "local" | "origin" | "remote" | null; revision_checked_at?: string | null }[];
   stages: { name: string; status: string; started_at?: string; finished_at?: string }[];
   images: { id: string; repo_digests: string[]; repo_tags: string[] }[];
   output_bindings: Record<string, string>; output_binding_titles?: Record<string, string>; artifacts: { name: string; url: string }[];
