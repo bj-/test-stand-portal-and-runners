@@ -134,7 +134,7 @@ def request_info(digest, raw):
     return info
 
 
-def newman_ids(repo, suite, *, public=False):
+def newman_ids(repo, suite, *, public=False, tags=None, tests=None):
     config = repo.yaml("autotest.yaml") if "autotest.yaml" in repo.files else {}
     root = str(PurePosixPath(config.get("collections", "postman/collections")) / suite["collection"])
     if PurePosixPath(root).is_absolute() or ".." in PurePosixPath(root).parts:
@@ -164,7 +164,10 @@ def newman_ids(repo, suite, *, public=False):
             continue
         if suite.get("max_priority") and (meta["priority"] is None or meta["priority"] > suite["max_priority"]):
             continue
-        if suite.get("tags") and not set(suite["tags"]) & set(meta["tags"]):
+        wanted_tags = tags or suite.get("tags") or []
+        if wanted_tags and not set(wanted_tags) & set(meta["tags"]):
+            continue
+        if tests and not any(t.lower() in ident.lower() for t in tests):
             continue
         repo.sources[ident] = path
         out.append(ident)
@@ -230,15 +233,36 @@ def _suite(repo, suite_path):
     return suite
 
 
-def suite_metadata(root, suite_path, ref):
+def suite_metadata(root, suite_path, ref, *, repository=None):
     """Проверка набора в выбранном ref без discovery/AST полного каталога тестов."""
-    repo = Repository(root, ref, batch=False)
+    repo = repository if repository is not None else Repository(root, ref, batch=False)
     suite = _suite(repo, suite_path)
     return {"destructive": suite.get("only") == "destructive", "commit": repo.commit}
 
 
-def test_catalog(root, runner, suite_path, ref):
-    repo = Repository(root, ref)
+def selection_preview(root, runner, suite_path, ref, *, tags=None, tests=None, test_ids=None, repository=None):
+    """Объем выбранных тестов без импорта кода или выполнения collection hooks."""
+    repo = repository if repository is not None else Repository(root, ref)
+    suite = _suite(repo, suite_path)
+    if runner == "pytest":
+        # Количество runtime/параметризованных pytest-тестов статически неизвестно.
+        destructive = suite.get("only") == "destructive"
+        return {"suite": suite_path, "commit": repo.commit,
+                "destructive_count": None if destructive else 0,
+                "safe_count": 0 if destructive else None}
+    ids = newman_ids(repo, suite, tags=tags, tests=tests)
+    if test_ids is not None:
+        if not set(test_ids) <= set(ids):
+            raise ValueError("выбранные тесты отсутствуют после применения фильтров")
+        ids = [ident for ident in ids if ident in test_ids]
+    destructive = sum(repo.requests[repo.sources[ident]]["destructive"] for ident in ids)
+    return {"suite": suite_path, "commit": repo.commit,
+            "destructive_count": None if not ids and suite.get("only") == "destructive" else destructive,
+            "safe_count": len(ids) - destructive}
+
+
+def test_catalog(root, runner, suite_path, ref, *, repository=None):
+    repo = repository if repository is not None else Repository(root, ref)
     suite = _suite(repo, suite_path)
     ids = pytest_ids(repo, suite) if runner == "pytest" else newman_ids(repo, suite)
     return {"runner": runner, "ref": ref, "commit": repo.commit, "gate": suite.get("gate"),

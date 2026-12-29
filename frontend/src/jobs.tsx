@@ -3,10 +3,11 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { projectOwner, getJson, permits, sendJson, type Catalog, type BugSuites, type TestCatalog, type Job, type JobDetail, type JobBatch, type JobListItem, type JobProjectFilter, type JobStandFilter, type Me, type Project } from "./api";
 import { Loaded, formatDate, useLoad } from "./common";
-import { ConfirmDialog } from "./confirm";
+import { ConfirmDialog, Modal } from "./confirm";
 import { TestTree } from "./test-tree";
 import { SuiteTree } from "./suite-tree";
 import { JobWaitReason } from "./job-wait";
+import { launchPlan, type LaunchPreview, type LaunchRequest } from "./job-launch";
 
 const STATUS: Record<string, { icon: string; label: string; tone: string }> = {
   queued: { icon: "○", label: "в очереди", tone: "muted" },
@@ -72,6 +73,34 @@ function usePolling<T>(url: string, stop: (value: T) => boolean) {
     };
   }, [url]);
   return { data, error };
+}
+
+export function DestructiveLaunchDialog({ plan, canDestroy, busy, error, onChoose, onClose }: {
+  plan: ReturnType<typeof launchPlan>; canDestroy: boolean; busy: boolean; error: string | null;
+  onChoose: (destructive: boolean) => void; onClose: () => void;
+}) {
+  const hasSafe = plan.safe.suites.length > 0;
+  return <Modal className="launch-choice" title="Выберите состав прогона" busy={busy} onClose={onClose}>
+    <div className="modal-body">
+      <p>{plan.destructiveCount === null ? "В выбранных наборах могут быть разрушающие тесты."
+        : `Разрушающих тестов в выбранных наборах — ${plan.destructiveCount}.`}</p>
+      <p className="message">Разрушающие тесты могут заблокировать учетные записи на стенде или изменить его данные.</p>
+      {plan.uncertain && <p>Точный состав части наборов определить не удалось. Без разрешения разрушающие тесты будут отключены при выполнении.</p>}
+      {hasSafe ? <p>При запуске без разрушающих тестов остальные проверки выполнятся как обычно.</p>
+        : <p role="status">В выбранных наборах нет безопасных тестов. Измените выбор или отмените запуск.</p>}
+      {plan.skipped.length > 0 && <div>
+        <p>Эти наборы будут пропущены целиком ({plan.skipped.length})</p>
+        <ul>{plan.skipped.map(suite => <li key={suite}>{suite}</li>)}</ul>
+      </div>}
+      {!canDestroy && <p>У вас нет права на запуск разрушающих тестов.</p>}
+      {error && <p className="message error" role="alert">{error}</p>}
+    </div>
+    <footer>
+      <button type="button" className="primary" disabled={busy || !hasSafe} onClick={() => onChoose(false)}>Запустить без разрушающих</button>
+      {canDestroy && <button type="button" className="secondary danger" disabled={busy} onClick={() => onChoose(true)}>Запустить с разрушающими</button>}
+      <button type="button" className="link" disabled={busy} onClick={onClose}>Отмена</button>
+    </footer>
+  </Modal>;
 }
 
 export function StartPage({ canDestroy }: { canDestroy: boolean }) {
@@ -174,7 +203,7 @@ export function StartPage({ canDestroy }: { canDestroy: boolean }) {
       getJson<BugSuites>(`/api/projects/${encodeURIComponent(code)}/catalog/bug-suites?${search}`)
         .then(result => {
           if (!live) return;
-          const allowed = result.suites.filter(s => !s.hidden_from_picker && (canDestroy || !s.destructive));
+          const allowed = result.suites.filter(s => !s.hidden_from_picker);
           setLookup({ key:bugKey, result:{...result,suites:allowed} });
           // Только однозначный безопасный вариант. Запуск всегда отдельным действием.
           setSuites(allowed.length === 1 && !allowed[0].destructive ? [allowed[0].path] : []);
@@ -185,7 +214,7 @@ export function StartPage({ canDestroy }: { canDestroy: boolean }) {
   }, [bugKey, bugReady, canDestroy]);
   useEffect(() => {
     if (!data || byBug) return;
-    const available = new Set(data.suites.filter((suite) => !suite.hidden_from_picker && (canDestroy || !suite.destructive)).map((suite) => suite.path));
+    const available = new Set(data.suites.filter((suite) => !suite.hidden_from_picker).map((suite) => suite.path));
     setSuites((previous) => previous.every((path) => available.has(path)) ? previous : previous.filter((path) => available.has(path)));
     setSelected((previous) => Object.keys(previous).every((path) => available.has(path)) ? previous
       : Object.fromEntries(Object.entries(previous).filter(([path]) => available.has(path))));
@@ -212,26 +241,83 @@ export function StartPage({ canDestroy }: { canDestroy: boolean }) {
   const catalogError = testCatalog.key === catalogKey ? testCatalog.error : undefined;
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [pendingLaunch, setPendingLaunch] = useState<{ key: string; plan: ReturnType<typeof launchPlan> } | null>(null);
+  const inFlight = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    if (!canDestroy) setForm(previous => previous.destructive ? { ...previous, destructive: false } : previous);
+  }, [canDestroy]);
   const navigate = useNavigate();
-  const destructive = suites.some((name) => availableSuites?.find((s) => s.path === name)?.destructive || currentCatalog?.[name]?.destructive);
-  const blocked = !validTarget || !suites.length || suites.length > 20 || suites.some((path) => !availableSuites?.some((suite) => suite.path === path && !suite.hidden_from_picker)) || !currentBranches?.includes(form.ref) || submitting ||
-    (destructive && (!canDestroy || !form.destructive)) ||
+  const invalidSelection = !validTarget || !suites.length || suites.length > 20 || suites.some((path) => !availableSuites?.some((suite) => suite.path === path && !suite.hidden_from_picker)) || !currentBranches?.includes(form.ref) ||
+    (form.destructive && !canDestroy) ||
     (mode === "exact" && (!currentCatalog || !!catalogError || suites.some((name) => !selected[name]?.length || selected[name].length > 500)));
   const words = (value: string) => value.split(/[\s,]+/).filter(Boolean);
+  const launchRequest: LaunchRequest = {
+    project: owner?.code ?? code, ...(owner?.profiles ? { profile: code } : {}),
+    env: selectedBinding?.id ?? selectedEnv!, ...(selectedStand ? { stand_id: selectedStand.id } : {}),
+    ref: form.ref, tags: words(form.tags), groups: words(form.groups), destructive: form.destructive && canDestroy,
+    suites: suites.map(suite => ({ suite, ...(byBug && match?.result?.commit ? { tests_commit: match.result.commit } : {}),
+      ...(mode === "exact" ? { test_ids: selected[suite], tests_commit: currentCatalog?.[suite]?.commit }
+        : mode === "filter" ? { tests: filterDraft.split(/\r?\n/).map(value => value.trim()).filter(Boolean) } : {}) })),
+  };
+  const launchKey = JSON.stringify([launchRequest, code, query, byBug, bugKey, mode, canDestroy, catalogKey]);
+  const launchVersion = useRef({ key: launchKey, revision: 0 });
+  if (launchVersion.current.key !== launchKey) launchVersion.current = { key: launchKey, revision: launchVersion.current.revision + 1 };
+  const launchToken = `${launchVersion.current.revision}:${launchKey}`;
+  const launchState = useRef({ key: launchToken, valid: !invalidSelection, canDestroy });
+  launchState.current = { key: launchToken, valid: !invalidSelection, canDestroy };
+  const currentLaunch = (key: string) => mounted.current && launchState.current.valid && launchState.current.key === key;
+  useEffect(() => { setPendingLaunch(null); }, [launchToken]);
+  const blocked = invalidSelection || submitting || !!pendingLaunch;
   const toggleSuite = (name: string, checked: boolean) => {
     setSuites((previous) => checked ? [...previous, name] : previous.filter((s) => s !== name));
     if (!checked) setSelected((previous) => { const next = { ...previous }; delete next[name]; return next; });
   };
-  const submit = (event: FormEvent) => {
+  const enqueue = async (request: LaunchRequest, key: string) => {
+    if (!currentLaunch(key) || (request.destructive && !launchState.current.canDestroy)) return;
+    if (!request.suites.length) throw new Error("В выбранных наборах нет безопасных тестов. Задачи не созданы.");
+    const { suites: entries, ...common } = request;
+    if (entries.length === 1) {
+      const job = await sendJson<Job>("/api/jobs", "POST", { ...common, ...entries[0] });
+      if (mounted.current) navigate(`/jobs/${job.id}`);
+    } else {
+      const batch = await sendJson<JobBatch>("/api/job-batches", "POST", request);
+      if (mounted.current) navigate(`/batches/${batch.id}`);
+    }
+  };
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (blocked) return;
+    if (blocked || inFlight.current) return;
+    const key = launchToken;
+    inFlight.current = true;
     setError(null); setSubmitting(true);
-    const entries = suites.map((suite) => ({ suite, ...(byBug && match?.result?.commit ? {tests_commit: match.result.commit} : {}), ...(mode === "exact" ? { test_ids: selected[suite], tests_commit: currentCatalog?.[suite]?.commit } : mode === "filter" ? { tests: filterDraft.split(/\r?\n/).map((x) => x.trim()).filter(Boolean) } : {}) }));
-    const common = { project: owner?.code??code, ...(owner?.profiles?{profile:code}:{}), env: selectedBinding?.id ?? selectedEnv!, ...(selectedStand ? { stand_id: selectedStand.id } : {}), ref: form.ref, tags: words(form.tags), groups: words(form.groups), destructive: form.destructive };
-    const request = entries.length === 1
-      ? sendJson<Job>("/api/jobs", "POST", { ...common, ...entries[0] }).then((job) => navigate(`/jobs/${job.id}`))
-      : sendJson<JobBatch>("/api/job-batches", "POST", { ...common, suites: entries }).then((batch) => navigate(`/batches/${batch.id}`));
-    request.catch((e: Error) => setError(e.message)).finally(() => setSubmitting(false));
+    try {
+      const preview = await sendJson<LaunchPreview>("/api/job-batches/preview", "POST", launchRequest);
+      if (!currentLaunch(key)) return;
+      const plan = launchPlan(launchRequest, preview);
+      if (plan.hasDestructive && !launchRequest.destructive) setPendingLaunch({ key, plan });
+      else await enqueue(launchRequest.destructive ? plan.withDestructive : plan.safe, key);
+    } catch (e) {
+      if (currentLaunch(key)) setError((e as Error).message);
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setSubmitting(false);
+    }
+  };
+  const confirmLaunch = async (destructive: boolean) => {
+    if (!pendingLaunch || !currentLaunch(pendingLaunch.key) || inFlight.current || (destructive && !launchState.current.canDestroy)) return;
+    inFlight.current = true;
+    setSubmitting(true); setError(null);
+    try {
+      await enqueue(destructive ? pendingLaunch.plan.withDestructive : pendingLaunch.plan.safe, pendingLaunch.key);
+      if (mounted.current) setPendingLaunch(null);
+    } catch (e) {
+      if (currentLaunch(pendingLaunch.key)) setError((e as Error).message);
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) setSubmitting(false);
+    }
   };
   return <>
     <header className="page-head"><h1>Запуск прогона</h1><Link to={`/tests?project=${encodeURIComponent(code)}`}>Каталог тестов</Link></header>
@@ -271,7 +357,7 @@ export function StartPage({ canDestroy }: { canDestroy: boolean }) {
               <span className="sub suite-description">{s.description}</span><span className="sub suite-description">{s.path}</span>
             </span>
           </label>)}
-        </> : <SuiteTree key={code} groups={data.suite_groups} suites={data.suites.filter(s => !s.hidden_from_picker && (canDestroy || !s.destructive))} selected={suites} toggleSuite={toggleSuite} />}
+        </> : <SuiteTree key={code} groups={data.suite_groups} suites={data.suites.filter(s => !s.hidden_from_picker)} selected={suites} toggleSuite={toggleSuite} />}
         {suites.length > 0 && <p className="sub">Выбрано: {suites.map((path) => availableSuites?.find((suite) => suite.path === path)?.title || path).join("; ")}</p>}
       </fieldset>
       <label>Окружение или стенд<select required value={validTarget ? targetValue : ""} onChange={(e) => setTarget({ key: targetKey, value: e.target.value })}>
@@ -296,14 +382,17 @@ export function StartPage({ canDestroy }: { canDestroy: boolean }) {
           <p className="sub">Выберите хотя бы один тест в каждом наборе, не более 500 на набор.</p><label>Поиск по списку<input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Название или путь теста" /></label>
           {suites.map((name) => { const c = currentCatalog[name]; const ids = selected[name] ?? []; const visible = c.items.filter((item) => `${item.label} ${item.id}`.toLowerCase().includes(search.toLowerCase()));
             return <details className="test-selection" key={name} open><summary>{data.suites.find((suite) => suite.path === name)?.title || name}</summary><p className="sub">{name}</p><p className="sub">Ветка: {c.ref}{c.commit ? ` · ${c.commit.slice(0, 12)}` : ""}. {c.gate && "Gate запустится дополнительно. "}{c.runner === "pytest" && "Выбор теста pytest включает все варианты его параметров."}</p>
-              {c.destructive && <p className="message">Набор содержит разрушающие тесты. {canDestroy ? "Для запуска отметьте разрешение ниже." : "Для запуска нужно отдельное право."}</p>}
+              {c.destructive && <p className="message">Набор содержит разрушающие тесты. Перед запуском портал проверит выбранные тесты. {canDestroy ? "Можно разрешить разрушающие тесты ниже или выбрать безопасный запуск." : "Разрешен только безопасный запуск."}</p>}
               <div className="selection-actions"><span>Выбрано: {ids.length} из {c.items.length} (не более 500){!ids.length && " · выберите хотя бы один тест"}</span><button type="button" className="secondary" disabled={!visible.length} onClick={() => setSelected((previous) => ({ ...previous, [name]: [...new Set([...(previous[name] ?? []), ...visible.map((item) => item.id)])].slice(0, 500) }))}>Выбрать видимые</button><button type="button" className="secondary" disabled={!ids.length} onClick={() => setSelected((previous) => ({ ...previous, [name]: [] }))}>Очистить</button></div><TestTree items={c.items} visible={visible} runner={c.runner} selected={ids} setSelected={(value) => setSelected((previous) => ({ ...previous, [name]: value }))} searching={search.length > 0} />
             </details>; })}
         </>)}
       </fieldset>
-      {canDestroy && <label className="check"><input type="checkbox" checked={form.destructive} onChange={(e) => setForm({ ...form, destructive: e.target.checked })} /> Разрешить разрушающие тесты: они могут заблокировать учётки на стенде</label>}
-      {error && <p className="message error">{error}</p>}<button className="primary" disabled={blocked}>Запустить</button>
+      {canDestroy && <label className="check"><input type="checkbox" checked={form.destructive} onChange={(e) => setForm({ ...form, destructive: e.target.checked })} /> Разрешить разрушающие тесты. Возможна блокировка учетных записей на стенде</label>}
+      {error && <p className="message error" role="alert">{error}</p>}<button className="primary" disabled={blocked}>{submitting ? "Проверяем и отправляем…" : "Запустить"}</button>
     </form>}</Loaded>
+    {pendingLaunch?.key === launchToken && !invalidSelection && <DestructiveLaunchDialog plan={pendingLaunch.plan}
+      canDestroy={canDestroy} busy={submitting} error={error} onChoose={confirmLaunch}
+      onClose={() => { if (!inFlight.current) { setPendingLaunch(null); setError(null); } }} />}
   </>;
 }
 

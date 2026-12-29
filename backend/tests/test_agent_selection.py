@@ -32,8 +32,8 @@ def test_managed_claim_is_opt_in(agent_module, monkeypatch, host):
     spec.loader.exec_module(module)
     def claim(method, path, body):
         assert (method, path) == ("POST", "/api/agent/claim")
-        assert body == ({"capabilities": ["newman", "fixture", "test-revision-v1", "managed-newman-v1"], "host_id": host, "version": "0.9.0"}
-                        if host else {"capabilities": ["newman", "fixture", "test-revision-v1"], "version": "0.9.0"})
+        assert body == ({"capabilities": ["newman", "fixture", "test-revision-v1", "managed-newman-v1"], "host_id": host, "version": "0.10.0"}
+                        if host else {"capabilities": ["newman", "fixture", "test-revision-v1"], "version": "0.10.0"})
         raise RuntimeError("stop fixture")
     monkeypatch.setattr(module, "api", claim)
     with pytest.raises(RuntimeError, match="stop fixture"):
@@ -156,7 +156,7 @@ def test_agent_rejects_invalid_selection(agent_module, spec):
     (["P01"], ["P01", "P010"], False, 0),
     (["missing"], ["P01"], False, None),
     (["P01"], [], False, None),
-    (["P01"], ["P01"], True, None),
+    (["P01"], ["P01"], True, 0),
 ])
 def test_newman_exact_adapter_preserves_gate(agent_module, monkeypatch, selected, allowed, destructive, expected):
     calls = []
@@ -179,6 +179,45 @@ def test_newman_exact_adapter_preserves_gate(agent_module, monkeypatch, selected
         assert error.value.code != 0 and not calls
     else:
         assert error.value.code == expected and calls == [["P01"], ["gate"]]
+
+
+@pytest.mark.parametrize("consent", ["no", "yes"])
+def test_newman_exact_mixed_skips_destructive_without_losing_gate(agent_module, monkeypatch, capsys, consent):
+    scan = {"safe": [], "unsafe": ["allowDestructive"], "gate": []}
+    ran = []
+    fake = SimpleNamespace(suite_items=lambda suite, scan, metas, volume: list(suite["items"]),
+                           yaml=SimpleNamespace(safe_load=lambda text: {}),
+                           Path=lambda path: SimpleNamespace(read_text=lambda **kwargs: ""),
+                           project=SimpleNamespace(VERSION="unit"))
+
+    def main():
+        items = fake.suite_items({"items": ["safe", "unsafe"]}, scan, {}, {})
+        assert items == ["safe", "unsafe"]  # движок сохраняет unsafe в not_run
+        gate = fake.suite_items({"items": ["gate"]}, scan, {}, {})
+        ran.extend(i for i in gate + items if consent == "yes" or "allowDestructive" not in scan[i])
+        return 0
+
+    fake.main = main
+    monkeypatch.setitem(sys.modules, "run", fake)
+    monkeypatch.setattr(sys, "argv", ["-c", json.dumps(["unsafe", "safe"]), "suite.yaml", "--destructive", consent])
+    with pytest.raises(SystemExit) as error:
+        exec(agent_module.NEWMAN_SELECTION, {})
+    assert error.value.code == 0
+    assert ran == (["gate", "safe", "unsafe"] if consent == "yes" else ["gate", "safe"])
+    assert ("разрушающие тесты пропущены" in capsys.readouterr().out) is (consent == "no")
+
+
+def test_newman_exact_destructive_only_still_requires_consent(agent_module, monkeypatch):
+    fake = SimpleNamespace(suite_items=lambda suite, *args: list(suite["items"]),
+                           yaml=SimpleNamespace(safe_load=lambda text: {}),
+                           Path=lambda path: SimpleNamespace(read_text=lambda **kwargs: ""),
+                           project=SimpleNamespace(VERSION="unit"))
+    fake.main = lambda: fake.suite_items({"items": ["unsafe"], "only": "destructive"},
+                                         {"unsafe": ["allowDestructive"]}, {}, {})
+    monkeypatch.setitem(sys.modules, "run", fake)
+    monkeypatch.setattr(sys, "argv", ["-c", '["unsafe"]', "suite.yaml", "--destructive", "no"])
+    with pytest.raises(SystemExit, match="набор без разрешения"):
+        exec(agent_module.NEWMAN_SELECTION, {})
 
 
 @pytest.mark.parametrize(("selected", "marker", "success"), [

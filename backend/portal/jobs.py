@@ -24,7 +24,7 @@ from .stand_contract import DATA_CAPABILITY, INPUTS_CAPABILITY, LIVENESS_CAPABIL
 from .stand_power_state import (LEGACY_POWER_CAPABILITY, PAUSE_ACTIONS, PAUSE_CAPABILITY, POWER_ACTIONS,
                                 POWER_CAPABILITY, POWER_FROM, POWER_UPGRADE_REQUIRED, latest_power_job, legacy_state)
 from .stands import _project, deleting_stands, ensure_project, lock_key, locks, product_on, require_executor
-from .test_catalog import Repository, suite_metadata, test_catalog
+from .test_catalog import Repository, selection_preview, suite_metadata, test_catalog
 
 router = APIRouter(prefix="/api")
 
@@ -117,6 +117,17 @@ class JobBatchIn(RunOptions):
         if len({item.suite for item in value}) != len(value):
             raise ValueError("наборы в пакете не должны повторяться")
         return value
+
+
+class SuitePreviewOut(BaseModel):
+    suite: str
+    destructive_count: int | None
+    safe_count: int | None
+    commit: str | None
+
+
+class JobBatchPreviewOut(BaseModel):
+    suites: list[SuitePreviewOut]
 
 
 class JobOut(BaseModel):
@@ -425,7 +436,7 @@ def _run_stand(project: ProjectConfig, stand_id: str, binding: str) -> StandConf
     return stand
 
 
-def validate_run(project: ProjectConfig, data: JobIn, principal: Principal) -> list[str]:
+def validate_run(project: ProjectConfig, data: JobIn, principal: Principal, *, preview=False, metadata=None) -> list[str]:
     """Общий для одиночного запуска и пакета этап, ничего не ставит в очередь."""
     # Окружения - белый список установки: так PROD не запустить из формы.
     if data.stand_id is None:
@@ -448,16 +459,17 @@ def validate_run(project: ProjectConfig, data: JobIn, principal: Principal) -> l
             raise HTTPException(422, "test_ids и tests нельзя использовать вместе")
         if not data.test_ids or len(data.test_ids) > 500 or len(set(data.test_ids)) != len(data.test_ids):
             raise HTTPException(422, "выберите от 1 до 500 различных тестов")
-    metadata = (_exact_catalog(project, data.suite, data.ref) if data.test_ids is not None
-                else _ref_catalog(project, data.suite, data.ref))
+    if metadata is None:
+        metadata = (_exact_catalog(project, data.suite, data.ref) if data.test_ids is not None
+                    else _ref_catalog(project, data.suite, data.ref))
     if data.test_ids is not None:
         if not set(data.test_ids) <= {item["id"] for item in metadata["items"]}:
             raise HTTPException(422, "выбранные тесты отсутствуют в каталоге набора и ветки")
     if data.tests_commit and data.tests_commit != metadata.get("commit"):
         raise HTTPException(409, "Ветка тестов изменилась. Повторите выбор.")
-    if (data.destructive or metadata["destructive"]) and not principal.permits(RUN_DESTRUCTIVE):
+    if (data.destructive or metadata["destructive"] and not preview) and not principal.permits(RUN_DESTRUCTIVE):
         raise HTTPException(403, "нет права запускать разрушающие тесты")
-    if metadata["destructive"] and not data.destructive:
+    if metadata["destructive"] and not data.destructive and not preview:
         raise HTTPException(422, "набор разрушающий: нужно явное подтверждение")
     return tests
 
@@ -539,6 +551,41 @@ def _batch_out(batch_id: str, members: list[Job], reasons: dict[int, str] | None
         counts={state: counts[state] for state in JOB_STATES},
         jobs=[job_out(job, reasons) for job in members],
     )
+
+
+@router.post("/job-batches/preview", response_model=JobBatchPreviewOut)
+def preview_job_batch(data: JobBatchIn, principal: Principal = Depends(runners), session: Session = Depends(get_session)):
+    project = _run_profile(session, data)
+    if not SAFE_REF.fullmatch(data.ref) or ".." in data.ref:
+        raise HTTPException(422, "недопустимая ветка")
+    if not project.tests:
+        raise HTTPException(422, "репозиторий тестов недоступен")
+    options = data.model_dump(exclude={"suites"})
+    previews = []
+    try:
+        # Один снимок ветки и общий кеш запросов для пересекающихся наборов пакета.
+        repository = Repository(project.tests, data.ref)
+        for suite in data.suites:
+            selection = JobIn(**options, **suite.model_dump())
+            metadata = (test_catalog(project.tests, project.runner, selection.suite, selection.ref, repository=repository)
+                        if selection.test_ids is not None else
+                        suite_metadata(project.tests, selection.suite, selection.ref, repository=repository))
+            tests = validate_run(project, selection, principal, preview=True, metadata=metadata)
+            try:
+                result = selection_preview(project.tests, project.runner, selection.suite, selection.ref,
+                                           tags=[*selection.tags, *selection.groups], tests=tests,
+                                           test_ids=selection.test_ids, repository=repository)
+            except (ValueError, OSError, KeyError, yaml.YAMLError, SyntaxError):
+                if selection.test_ids is not None:
+                    raise
+                # Полный/legacy-запуск не требует статического discovery. Не блокируем
+                # ранее допустимые наборы, если их объем можно выяснить только в runtime.
+                result = {"suite": selection.suite, "commit": metadata["commit"],
+                          "destructive_count": None, "safe_count": 0 if metadata["destructive"] else None}
+            previews.append(result)
+    except (ValueError, OSError, KeyError, yaml.YAMLError, SyntaxError, subprocess.SubprocessError) as error:
+        raise HTTPException(422, "каталог недоступен: проверьте ветку, набор и выбранные тесты") from error
+    return {"suites": previews}
 
 
 @router.post("/job-batches", response_model=JobBatchOut, status_code=201)

@@ -315,8 +315,13 @@ def exact(suite, scan, metas, volume):
     first = False
     if not selected or len(set(selected)) != len(selected) or not set(selected) <= set(allowed) & set(scan):
         raise SystemExit("выбранные ID отсутствуют в наборе после применения ограничений; запуск отменён")
-    if "no" == sys.argv[sys.argv.index("--destructive") + 1] and (suite.get("only") == "destructive" or any("allowDestructive" in scan.get(i, []) for i in selected)):
-        raise SystemExit("выбран разрушающий тест без разрешения; запуск отменён")
+    if "no" == sys.argv[sys.argv.index("--destructive") + 1]:
+        if suite.get("only") == "destructive":
+            raise SystemExit("выбран разрушающий набор без разрешения; запуск отменен")
+        skipped = [i for i in allowed if i in selected and "allowDestructive" in scan.get(i, [])]
+        if skipped:
+            print("== разрушающие тесты пропущены (--destructive no): " + ", ".join(skipped), flush=True)
+        # Движок сохраняет not_run в отчете и пропускает запросы через allowDestructive=false.
     return [i for i in allowed if i in selected]
 if selected is not None:
     run.suite_items = exact
@@ -998,7 +1003,7 @@ def main(dispatch=execute) -> None:
     print(f"агент: {URL}, возможности: {CAPABILITIES}", flush=True)
     while True:
         try:
-            claim = {"capabilities": CAPABILITIES, "version": "0.9.0"}
+            claim = {"capabilities": CAPABILITIES, "version": "0.10.0"}
             if MANAGED_STAND_HOST:
                 claim["host_id"] = MANAGED_STAND_HOST
             job = api("POST", "/api/agent/claim", claim)
