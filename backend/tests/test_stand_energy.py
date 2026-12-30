@@ -112,3 +112,92 @@ def test_wake_disabled(clients, installation):
     complete(worker, installation, "stop", "stopped")
     assert pulse(wake=True) == "asleep"
     assert ui.post("/api/jobs",json=run_request()).status_code == 409
+
+
+@pytest.mark.parametrize("broken", ["missing", "incomplete", "stale"])
+def test_profile_waits_for_fresh_observation(clients, installation, session, broken):
+    ui, worker, _ = clients
+    request = run_request(profile="ACME-WEB", env="browser", suite="suites/android.yaml")
+    created = ui.post("/api/jobs", json=request)
+    assert created.status_code == 201, created.text
+    ident = created.json()["id"]
+    path = installation / "power.json"
+    if broken == "missing":
+        path.rename(installation / "power-prev.json")
+    elif broken == "incomplete":
+        path.write_text('{"state":"ready"')
+    else:
+        path.write_text(json.dumps(dict(state="ready", observed_at=(datetime.now(UTC)-timedelta(minutes=3)).isoformat())))
+    # An unrelated executor polling the shared queue must not reject a waiting profile.
+    assert claim(worker) is None
+    session.expire_all()
+    job = session.get(Job, ident)
+    assert job.status == "queued" and not job.agent and job.started is None
+    body = {"capabilities": ["ui-test"]}
+    assert worker.post("/api/agent/claim", json=body).status_code == 204
+    session.expire_all()
+    assert job.status == "queued" and not job.agent and job.started is None
+    observation(installation, "ready")
+    claimed = worker.post("/api/agent/claim", json=body)
+    assert claimed.status_code == 200 and claimed.json()["id"] == ident
+    assert "_missing_observation" not in claimed.json()["spec"]
+    assert worker.post("/api/agent/claim", json=body).status_code == 204
+
+
+@pytest.mark.parametrize("state", ["stopped", "paused"])
+def test_profile_must_not_start_on_known_unavailable_stand(clients, installation, session, state):
+    ui, worker, _ = clients
+    ident = ui.post("/api/jobs", json=run_request()).json()["id"]
+    observation(installation, state)
+    assert claim(worker) is None
+    session.expire_all()
+    job = session.get(Job, ident)
+    assert job.status == "failed" and job.started is None and job.agent is None
+
+
+def test_missing_observation_deadline_does_not_move(clients, installation, session, monkeypatch):
+    from portal import stand_energy
+    from portal.stand_power_state import OBSERVATION_TTL
+
+    ui, worker, _ = clients
+    ident = ui.post("/api/jobs", json=run_request()).json()["id"]
+    (installation/"power.json").write_text("{}")
+    instant = now()
+    monkeypatch.setattr(stand_energy, "now", lambda: instant)
+    assert claim(worker) is None
+    instant += OBSERVATION_TTL/2
+    assert claim(worker) is None
+    session.expire_all()
+    assert session.get(Job, ident).status == "queued"
+    instant += OBSERVATION_TTL/2 + timedelta(seconds=1)
+    assert claim(worker) is None
+    session.expire_all()
+    job = session.get(Job, ident)
+    assert job.status == "failed" and job.started is None and job.agent is None
+
+
+def test_shared_stand_not_checked_until_released(clients, installation, session):
+    ui, worker, _ = clients
+    active = ui.post("/api/jobs", json=run_request()).json()["id"]
+    assert claim(worker)["id"] == active
+    request = run_request(profile="ACME-WEB", env="browser", suite="suites/android.yaml")
+    other = ui.post("/api/jobs", json=request).json()["id"]
+    (installation / "power.json").write_text("{}")
+    body = {"capabilities": ["ui-test"]}
+    assert worker.post("/api/agent/claim", json=body).status_code == 204
+    session.expire_all()
+    queued = session.get(Job, other)
+    assert queued.status == "queued" and "_missing_observation" not in queued.spec
+    assert session.get(Job, active).status == "running"
+
+
+def test_waiting_does_not_change_real_stop_to_ready(clients, installation, session):
+    ui, worker, _ = clients
+    ident = ui.post("/api/jobs", json=run_request()).json()["id"]
+    (installation / "power.json").write_text("{}")
+    assert claim(worker) is None
+    observation(installation, "stopped")
+    assert claim(worker) is None
+    session.expire_all()
+    job = session.get(Job, ident)
+    assert job.status == "failed" and job.agent is None and "_missing_observation" not in job.spec

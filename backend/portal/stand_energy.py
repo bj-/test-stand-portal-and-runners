@@ -1,5 +1,5 @@
 """Opt-in host gateway. Only the regular stand executor may operate the stack."""
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from hmac import compare_digest
 from typing import Literal
@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from .auth import ADMIN, TESTER, Principal, now, require
 from .db import get_session
 from .models import Job, StandEnergy
-from .stand_power_state import latest_power_job, legacy_state
+from .stand_power_state import OBSERVATION_TTL, latest_power_job, legacy_state
 from .stands import _busy, _project, _stand, ensure_project
 
 router = APIRouter(prefix="/api/projects/{code}/stands/{name}/energy")
@@ -105,7 +105,25 @@ def dependency(session, job, stand, project):
                 return "waiting"
             if power.spec["action"] == "start" and power.status != "done":
                 return "failed"
-        if legacy_state(stand) != "ready":
+        state = legacy_state(stand)
+        # Keep the same job while the host refreshes its observation. A fresh
+        # positive observation is still mandatory. Never infer ready from a run.
+        stamp = spec.get("_missing_observation")
+        if state is None:
+            instant = now()
+            if stamp is None:
+                job.spec = {**spec, "_missing_observation": instant.isoformat()}
+                job.message = "Ожидает свежих сведений о состоянии стенда"
+                return "waiting"
+            try:
+                elapsed = instant - datetime.fromisoformat(stamp)
+            except (ValueError, TypeError, OverflowError):
+                return "failed"
+            if timedelta(0) <= elapsed < OBSERVATION_TTL:
+                return "waiting"
+        if stamp is not None:
+            job.spec = {k: v for k, v in spec.items() if k != "_missing_observation"}
+        if state != "ready":
             return "failed"
     elif spec.get("energy"):
         if spec["action"] == "stop":

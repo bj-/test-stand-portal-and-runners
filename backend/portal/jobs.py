@@ -878,6 +878,7 @@ def _claim(data, response, principal, session, parent_id=None):
         query = query.where(Job.parent_job_id == parent_id)
     waiting: set[str] = set()
     for job in session.scalars(query).all():
+        confirm_stand = None
         if job.kind in ("stand-build", "stand-delete", "stand-control"):
             if not bound_host or bound_host != (job.spec or {}).get("target_host"):
                 continue
@@ -931,7 +932,11 @@ def _claim(data, response, principal, session, parent_id=None):
             if job.kind == "stand" and stand is None:
                 job.message = "конфигурация стенда недоступна; задача ожидает настройки"
                 continue
-            if stand is not None and stand.power_state_file and (job.kind == "run" or job.kind == "stand" and locks(job)):
+            if stand is not None and stand.power_state_file and stand.sleep_key_sha256 and job.kind == "run":
+                # Only the matching runner at the head of a free stand queue
+                # can start the observation deadline. An unrelated claim cannot fail this run.
+                confirm_stand = stand
+            elif stand is not None and stand.power_state_file and (job.kind == "run" or job.kind == "stand" and locks(job)):
                 if stand.sleep_key_sha256 or job.spec.get("energy"):
                     from .stand_energy import dependency
 
@@ -986,6 +991,17 @@ def _claim(data, response, principal, session, parent_id=None):
             if job.kind in ("stand-build", "stand-delete", "stand-control"):
                 job.message = "Ожидает освобождения стенда"
             continue
+        if confirm_stand is not None:
+            from .stand_energy import dependency
+
+            gate = dependency(session, job, confirm_stand, project)
+            if gate == "waiting":
+                if locks(job):
+                    waiting.add(key(job))
+                continue
+            if gate == "failed":
+                job.status, job.finished, job.message = "failed", now(), "Истек срок операции или стенд не подтвердил готовность"
+                continue
         test_data = []
         if has_test_data:
             from .stand_test_data import seed_payload
