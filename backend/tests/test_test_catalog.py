@@ -35,6 +35,44 @@ def test_static_python_catalog_rejects_escape(tmp_path):
         repo.read("../outside")
 
 
+def test_exact_variant_in_suite_keeps_card_and_full_plan(tmp_path):
+    from portal.cases import collect
+    from portal.case_tree import plan
+
+    (tmp_path / "test_page.py").write_text(
+        "raise RuntimeError('must not import')\nclass TestForm:\n"
+        "    def test_edit(self): pass\n    def test_cancel(self): pass\n", encoding="utf-8")
+    suites = tmp_path / "suites"
+    suites.mkdir()
+    base = "test_page.py::TestForm::test_edit"
+    (suites / "all.yaml").write_text("paths: [test_page.py]\n")
+    (suites / "alias.yaml").write_text(yaml.safe_dump(dict(
+        paths=[base + "[one]", base + "[x-y]", base + "[one]"], portal={"order": 1})))
+    repo = Repository(tmp_path, "main")
+    items, issues, _ = collect(repo, "pytest", "web")
+    assert issues == [] and len(items) == 2
+    edit, = [i for i in items if i["selector"] == base]
+    assert edit["variants"] == {"suites/alias.yaml": ["one", "x-y"]}
+    cancel, = [i for i in items if i["selector"].endswith("::test_cancel")]
+    assert [s["path"] for s in cancel["suites"]] == ["suites/all.yaml"]
+    assert plan([edit])[0][0]["suite"] == "suites/all.yaml"
+    assert plan([edit], "suites/alias.yaml")[0][0]["suite"] == "suites/alias.yaml"
+    selected = {}
+    assert pytest_ids(repo, {"paths": [base + "[one]", base]}, parameter_map=selected) == [base]
+    assert selected == {}
+
+
+@pytest.mark.parametrize("target", [
+    "../test_page.py::test_x", "/test_page.py::test_x", "C:/test_page.py::test_x",
+    "test_page.py::test_absent", "test_page.py::test_x[", "test_page.py::test_x[abc]suffix",
+    "test_page.py::test_x[one][two]", "test_page.py::test_x[x\n]", "test_page.py::",
+])
+def test_invalid_exact_variant_does_not_expand_scope(tmp_path, target):
+    (tmp_path / "test_page.py").write_text("def test_x(): pass\n")
+    with pytest.raises(ValueError):
+        pytest_ids(Repository(tmp_path, "main"), {"paths": [target]})
+
+
 def test_git_catalog_reads_requested_ref_in_one_batch(tmp_path, monkeypatch):
     (tmp_path / ".git").mkdir()
     paths = {"custom/тест.request.yaml": "method: GET\n", "suites/x.yaml": "collection: Заказы\n"}

@@ -55,6 +55,8 @@ def plan(items, preferred=None):
             continue
         if any(not s["destructive"] for s in choices):
             choices = [s for s in choices if not s["destructive"]]
+        if not preferred and any(not s.get("partial") for s in choices):
+            choices = [s for s in choices if not s.get("partial")]
         remaining[item["id"]] = (item, choices)
     while remaining:
         candidates = defaultdict(list)

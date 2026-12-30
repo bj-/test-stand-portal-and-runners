@@ -124,7 +124,9 @@ def collect(repo, runner, capability):
                 continue
             display = suite.get("portal")
             name = (display.get("title") if isinstance(display, dict) else None) or path[7:-5]
-            ids = (pytest_ids if runner == "pytest" else newman_ids)(repo, suite, public=True)
+            selected = {}
+            ids = (pytest_ids(repo, suite, public=True, parameter_map=selected) if runner == "pytest"
+                   else newman_ids(repo, suite, public=True))
         except (ValueError, SyntaxError, TypeError, KeyError, AttributeError, yaml.YAMLError):
             issues.append(path)
             continue
@@ -137,12 +139,15 @@ def collect(repo, runner, capability):
             if not item["documented"] and item["kind"] == "Other" and re.search(
                     r"(^|[-_.])(appium|android|ios|mobile)([-_.]|$)", capability, re.I):
                 item["kind"] = item["tree"][0] = "Mobile"
+            if ident in selected:
+                item["variants"] = {**item["variants"], path: selected[ident]}
             variants = item["variants"].get(path, [])
             if variants and (runner != "pytest" or len(set(variants)) != len(variants)
                              or any(not re.fullmatch(r"[^\[\]\r\n\x00]{1,160}", x) for x in variants)):
                 raise ValueError("варианты")
             destructive = suite.get("only") == "destructive" or repo.requests.get(file, {}).get("destructive", False)
             item["suites"].append(dict(path=path, name=name, gate=bool(suite.get("gate")),
+                                       **({"partial": True} if ident in selected else {}),
                                        hidden=display is False, destructive=destructive,
                                        order=display["order"] if isinstance(display, dict) and
                                        type(display.get("order")) is int else 100000))
@@ -156,7 +161,7 @@ def inventory(session, project, ref):
         raise HTTPException(422, "Проверьте ветку и доступность репозитория тестов.")
     try:
         repo = Repository(project.tests, ref, lazy=True)
-        base = f"v4:{project.code}:{project.runner}:{project.run_capability}:{repo.root}:"
+        base = f"v5:{project.code}:{project.runner}:{project.run_capability}:{repo.root}:"
         base += json.dumps(project.case_sections)
         key = digest(base + (repo.commit or ref))
         with locks[int(key[:4], 16) % len(locks)]:

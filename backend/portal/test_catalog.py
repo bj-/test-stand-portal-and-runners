@@ -204,13 +204,23 @@ def definitions(path, raw):
     return found
 
 
-def pytest_ids(repo, suite, *, public=False):
+def pytest_ids(repo, suite, *, public=False, parameter_map=None):
+    """Сохраняем одну карточку функции. Явный nodeid ограничивает запуск в самом pytest."""
     out = set()
+    entire, explicit = set(), {}
     for target in suite.get("paths") or ["."]:
-        target = str(target).replace("\\", "/").rstrip("/")
-        if "::" in target or ".." in PurePosixPath(target).parts or PurePosixPath(target).is_absolute():
+        raw, sep, selector = str(target).partition("::")
+        target = raw.replace("\\", "/").rstrip("/")
+        if (not target or ".." in PurePosixPath(target).parts or PurePosixPath(target).is_absolute()
+                or ":" in target or target.startswith("-")):
             raise ValueError("для статического каталога paths должны быть путями внутри репозитория")
-        for path in sorted(repo.files):
+        if sep:
+            symbol, bracket, tail = selector.partition("[")
+            if (not target.endswith(".py") or target not in repo.files or
+                    not all(part.isidentifier() for part in symbol.split("::")) or
+                    bracket and not re.fullmatch(r"[^\[\]\r\n\x00]{1,160}\]", tail)):
+                raise ValueError("некорректный селектор pytest")
+        for path in ([target] if sep else sorted(repo.files)):
             if not (target == "." or path == target or path.startswith(target + "/")) or not path.endswith(".py"):
                 continue
             if path != target and not any(fnmatch.fnmatch(PurePosixPath(path).name, pattern) for pattern in ("test_*.py", "*_test.py")):
@@ -220,7 +230,20 @@ def pytest_ids(repo, suite, *, public=False):
             if path not in repo.functions:
                 raw = repo.read(path)
                 repo.functions[path] = {} if public and private(raw) else definitions(path, raw)
-            out.update(repo.functions[path])
+            if not sep:
+                out.update(repo.functions[path])
+                entire.update(repo.functions[path])
+                continue
+            ident = f"{path}::{symbol}"
+            if ident not in repo.functions[path]:
+                raise ValueError("функция pytest отсутствует в каталоге")
+            out.add(ident)
+            if bracket:
+                explicit.setdefault(ident, set()).add(tail[:-1])
+            else:
+                entire.add(ident)
+    if parameter_map is not None:
+        parameter_map.update({k: sorted(v) for k, v in explicit.items() if k not in entire})
     return sorted(out)
 
 
