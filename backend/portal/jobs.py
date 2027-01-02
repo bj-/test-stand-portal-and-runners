@@ -4,6 +4,7 @@ import logging
 import re
 import subprocess
 from collections import Counter
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -1071,18 +1072,26 @@ def job_log(job_id: int, data: LogIn, principal: Principal = Depends(agents), se
     return LogOut(cancel=job.cancel_requested)
 
 
-def _index_local_run(session, job):
-    """Файл результата доступен до finish у локальных исполнителей. Удаленные сохраняют обычный sync."""
-    from .importer import ImportStats, import_run
-    from .models import Run
+@dataclass(frozen=True)
+class _LocalRun:
+    project: ProjectConfig
+    root: Path
+    failure: str | None
 
-    match = re.fullmatch(re.escape(job.project) + r"-(\d{4})(0[1-9]|1[0-2])\d{2}-\d{6}-[A-Za-z0-9._-]+", job.run_id)
-    if not match or session.get(Run, job.run_id):
+
+def _local_run(session: Session, job_id: int, agent: str, run_id: str) -> _LocalRun | None:
+    """Проверяем локальный отчет до блокировки очереди. Удаленные агенты передают свой итог."""
+    job = session.execute(select(Job.project, Job.spec).where(
+        Job.id == job_id, Job.kind == "run", Job.status == "running", Job.agent == agent)).first()
+    if job is None:
+        return
+    match = re.fullmatch(re.escape(job.project) + r"-(\d{4})(0[1-9]|1[0-2])\d{2}-\d{6}-[A-Za-z0-9._-]+", run_id)
+    if not match:
         return
     project = _project(session, job.project)
     if not project.results:
         return
-    root = project.results / "runs" / match[1] / match[2] / job.run_id
+    root = project.results / "runs" / match[1] / match[2] / run_id
     if not root.resolve().is_relative_to(project.results.resolve()):
         return
     files = [root / name for name in ("run.yaml", "results.json", "report.md")]
@@ -1091,18 +1100,43 @@ def _index_local_run(session, job):
     manifest = yaml.safe_load(files[0].read_bytes())
     # Newman сохраняет номер задания строкой, pytest - числом.
     if (manifest.get("project"), manifest.get("id"), str((manifest.get("trigger") or {}).get("job"))) != (
-            job.project, job.run_id, str(job.id)):
+            job.project, run_id, str(job_id)):
         return
     pinned = job.spec.get("tests_commit")
     actual = str((manifest.get("tests") or {}).get("commit") or "")
     if pinned and (len(actual) < 7 or not pinned.startswith(actual)):
         return
-    import_run(session, project, root, ImportStats())
-    session.commit()
+    return _LocalRun(project, root, _run_failure(manifest))
+
+
+def _run_failure(manifest: dict) -> str | None:
+    if manifest.get("gate_failed"):
+        return "Не пройдены обязательные проверки (gate)"
+    summary = manifest.get("summary")
+    if not isinstance(summary, dict) or any(
+        type(summary.get(key, 0)) is not int or summary.get(key, 0) < 0
+        for key in ("tests", "failed", "error", "checks_failed")
+    ):
+        return "Некорректная сводка прогона"
+    failures = [f"{label}: {summary[key]}" for key, label in (
+        ("failed", "Упало тестов"), ("error", "Ошибок"), ("checks_failed", "Упало проверок")
+    ) if summary.get(key)]
+    if failures:
+        return ", ".join(failures)
+    if not summary.get("tests"):
+        return "В отчете нет тестов"
+    return None
 
 
 @router.post("/agent/jobs/{job_id}/finish", response_model=JobOut)
 def finish_job(job_id: int, data: FinishIn, principal: Principal = Depends(agents), session: Session = Depends(get_session)):
+    local = None
+    if data.run_id and data.status in ("done", "failed"):
+        try:
+            local = _local_run(session, job_id, principal.name, data.run_id)
+        except Exception as exc:
+            session.rollback()
+            logging.warning("Не удалось прочитать прогон задания %s (%s)", job_id, type(exc).__name__)
     _claim_lock(session)
     job = _agent_job(session, job_id, principal)
     if job.kind in ("stand-build", "stand-delete"):
@@ -1121,6 +1155,9 @@ def finish_job(job_id: int, data: FinishIn, principal: Principal = Depends(agent
     power = job.kind in ("stand-control", "stand") and (job.spec or {}).get("action") in POWER_ACTIONS
     outcome = "done" if recovery else data.status
     job.status = outcome if power and data.status == "done" else "cancelled" if cancelled else outcome
+    # Старые агенты считали достаточной успешную публикацию отчета.
+    if local and local.failure and job.status == "done":
+        job.status, data.message = "failed", local.failure
     if job.status == "done":
         from .models import DataOperation
 
@@ -1152,9 +1189,14 @@ def finish_job(job_id: int, data: FinishIn, principal: Principal = Depends(agent
         _smoke_after(session, job)
     session.commit()
     # Индексируем после освобождения общей блокировки очереди. Отказ индекса не меняет итог задания.
-    if job.kind == "run" and job.run_id and job.status in ("done", "failed"):
+    if local and job.status in ("done", "failed"):
+        from .importer import ImportStats, import_run
+        from .models import Run
+
         try:
-            _index_local_run(session, job)
+            if not session.get(Run, job.run_id):
+                import_run(session, local.project, local.root, ImportStats())
+                session.commit()
         except Exception as exc:
             session.rollback()
             logging.warning("Не удалось проиндексировать прогон задания %s (%s)", job_id, type(exc).__name__)

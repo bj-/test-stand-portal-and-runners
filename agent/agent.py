@@ -957,6 +957,20 @@ def pump_data_children(parent_id: int, stop: threading.Event) -> None:
         stop.wait(1)
 
 
+def run_outcome(runner: str, code: int, run_id: str | None) -> tuple[str, str | None]:
+    if not run_id:
+        return "failed", f"прогон не создан, код {code}"
+    if code == 0:
+        return "done", None
+    reason = {
+        ("pytest", 1): "есть упавшие тесты или ошибки",
+        ("pytest", 5): "не найдено тестов",
+        ("newman", 1): "есть упавшие тесты или ошибки",
+        ("newman", 3): "не пройдены обязательные проверки (gate)",
+    }.get((runner, code), "сбой исполнителя")
+    return "failed", f"{runner}, код {code}: {reason}"
+
+
 def execute(job: dict) -> None:
     if job["kind"] == "stand":
         execute_stand(job)
@@ -982,9 +996,7 @@ def execute(job: dict) -> None:
         else:
             run_id = (publish_results(log, job_id, results, spec["requested_by"], generated_run)
                       if not pytest_runner or generated_run is not None else None)
-            # Упавшие тесты - штатный итог прогона; сбой - когда прогона нет вообще.
-            status = "done" if run_id else "failed"
-            message = None if run_id else f"прогон не создан, код {code}"
+            status, message = run_outcome("pytest" if pytest_runner else "newman", code, run_id)
     except Exception as error:  # noqa: BLE001
         log.write(f"== ошибка агента: {error}\n")
         message = str(error)

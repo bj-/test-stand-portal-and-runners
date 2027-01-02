@@ -1,5 +1,6 @@
 """Переносимый агент: только искусственные локальные Git-репозитории, без сети и Docker."""
 import importlib.util
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -286,12 +287,20 @@ def test_overlay_rejects_windows_junctions(agent, job, tmp_path, monkeypatch, li
         agent.apply_tests_overlay(Mock(), "FIXTURE", tests)
 
 
-def test_execute_local_result_still_uploads_and_runs_after_job(agent, job, monkeypatch):
+@pytest.mark.parametrize("runner,code,expected", [
+    ("newman", 0, "done"), ("newman", 1, "failed"), ("newman", 3, "failed"),
+    ("pytest", 0, "done"), ("pytest", 1, "failed"), ("pytest", 2, "failed"), ("pytest", 5, "failed"),
+])
+def test_execute_local_result_still_uploads_and_runs_after_job(agent, job, monkeypatch, runner, code, expected):
     agent.AFTER_JOB = "fixture sync"
+    job["runner"] = runner
     def run(log, job_id, spec, tests, results):
-        run_file(results, 1)
-        return 0
-    monkeypatch.setattr(agent, "run_tests", run)
+        run_id, root = run_file(results, 1)
+        if runner == "pytest":
+            (root / "run.yaml").write_text(json.dumps({"id": run_id, "trigger": {"job": job_id}}))
+            return code, run_id
+        return code
+    monkeypatch.setattr(agent, "run_pytest" if runner == "pytest" else "run_tests", run)
     original = agent.subprocess.run
     after = []
     def subprocess_run(command, **kwargs):
@@ -303,5 +312,11 @@ def test_execute_local_result_still_uploads_and_runs_after_job(agent, job, monke
     agent.execute({"id": 1, "kind": "run", "spec": job})
     assert after == ["fixture sync"]
     finish = [call for call in agent.api.call_args_list if call.args[1].endswith("/finish")]
-    assert finish[0].args[2]["status"] == "done"
+    result = finish[0].args[2]
+    assert result["status"] == expected
+    assert result["run_id"] == "FIXTURE-20261118-120001-smoke"
+    if code:
+        assert str(code) in result["message"]
+    else:
+        assert result["message"] is None
     assert any("/artifact/" in call.args[1] for call in agent.api.call_args_list)

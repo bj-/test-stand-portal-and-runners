@@ -342,12 +342,56 @@ def test_local_result_on_finish(web, session, installation, own, number):
     root = installation / "results" / "runs" / "2026" / "12" / run_id
     root.mkdir(parents=True)
     (root / "run.yaml").write_text(json.dumps({"id": run_id, "project": "ACME",
-        "trigger": {"job": number(job_id if own else job_id + 1)}, "summary": {"tests": 1}}))
+        "trigger": {"job": number(job_id if own else job_id + 1)}, "summary": {"tests": 1, "failed": 1}}))
     (root / "report.md").write_text("fixture")
-    (root / "results.json").write_text(json.dumps({"executions": [{"path": "api/example", "verdict": "passed"}]}))
+    (root / "results.json").write_text(json.dumps({"executions": [{"path": "api/example", "verdict": "failed"}]}))
     done = worker.post(f"/api/agent/jobs/{job_id}/finish", json={"status": "done", "run_id": run_id})
     assert done.status_code == 200
     assert bool(session.get(Run, run_id)) == own
+    assert done.json()["status"] == ("failed" if own else "done")
+    assert done.json()["run_id"] == run_id
+    if own:
+        assert "1" in done.json()["message"]
+        assert tester.get(f"/api/jobs/{job_id}").json()["status"] == "failed"
+
+
+@pytest.mark.parametrize("summary,gate,expected", [
+    ({"tests": 14, "passed": 13, "failed": 1}, False, "failed"),
+    ({"tests": 1, "error": 1}, False, "failed"),
+    ({"tests": 1, "checks_failed": 1}, False, "failed"),
+    ({"tests": 1}, True, "failed"),
+    ({"tests": 0}, False, "failed"),
+    ({"tests": 1, "failed": "bad"}, False, "failed"),
+    (None, False, "failed"),
+    ({"tests": 2, "passed": 1, "skipped": 1}, False, "done"),
+])
+def test_run_summary(summary, gate, expected):
+    reason = jobs._run_failure({"summary": summary, "gate_failed": gate})
+    assert ("failed" if reason else "done") == expected
+
+
+@pytest.mark.parametrize("reported,cancel,expected", [
+    ("done", False, "done"), ("failed", False, "failed"), ("failed", True, "cancelled"),
+])
+def test_local_report_does_not_override_failure_or_cancellation(web, session, installation, reported, cancel, expected):
+    tester = user(web, session, "ann", "tester")
+    worker = agent(web, session)
+    job_id = tester.post("/api/jobs", json=run_request()).json()["id"]
+    assert claim(worker)["id"] == job_id
+    run_id = "ACME-20261217-100000-smoke"
+    root = installation / "results" / "runs" / "2026" / "12" / run_id
+    root.mkdir(parents=True)
+    (root / "run.yaml").write_text(json.dumps({"id": run_id, "project": "ACME",
+        "trigger": {"job": job_id}, "summary": {"tests": 1, "passed": 1}}))
+    (root / "report.md").write_text("fixture")
+    (root / "results.json").write_text(json.dumps({"executions": [{"verdict": "passed"}]}))
+    worker.post(f"/api/agent/jobs/{job_id}/log", json={"text": "FAILURES in example text"})
+    if cancel:
+        tester.post(f"/api/jobs/{job_id}/cancel")
+    result = worker.post(f"/api/agent/jobs/{job_id}/finish", json={"status": reported, "run_id": run_id}).json()
+    assert result["status"] == expected
+    assert result["run_id"] == run_id
+    assert bool(session.get(Run, run_id)) == (not cancel)
 
 
 def test_job_lifecycle(web, session):

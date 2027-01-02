@@ -6,6 +6,8 @@
 
 ## Версия
 
+В dev [задача прогона](decisions/0028-run-job-status.md) учитывает код выхода и падения в отчете.
+
 В dev [каталог pytest](../backend/tests/test_test_catalog.py) объединяет повторы.
 Приоритет у полного набора. [Очередь](../backend/tests/test_stand_energy.py)
 ждет свежего состояния стенда до 60 с.
@@ -80,8 +82,6 @@ API 0.24.0, UI 0.27.1. Схема 0029 без изменений.
   [ADR 0003](decisions/0003-library-api-for-newman.md)
 
 Подробности приемки v0.3.0–v0.6.0 перенесены в [архив статуса](status-closed.md).
-
-[Архив прежних проверок](status-closed.md).
 
 ## В работе
 
